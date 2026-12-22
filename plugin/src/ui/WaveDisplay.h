@@ -1,0 +1,120 @@
+#pragma once
+
+#include <functional>
+
+#include <juce_gui_basics/juce_gui_basics.h>
+
+#include "../PluginProcessor.h"
+
+#include <array>
+#include <memory>
+
+namespace moder
+{
+
+/** Snapshot of what one slot plays, as the displays need it. */
+struct SlotView
+{
+    std::shared_ptr<const Wavetable> table;   // nullptr = silent
+    const AnalogTable* analog = nullptr;      // Basic slot with a non-ideal model
+    int type = 0;
+    float index = 0.0f, level = 0.0f, pan = 0.0f;
+    int octave = 0;
+    float phase = 0.0f;
+    float pulseWidth = 0.0f;                  // > 0 only for a Basic pulse
+    WarpStack warp;
+    int unison = 1;
+    float detune = 0.0f, blend = 1.0f, spread = 0.0f;
+    int stack = 0, interval = 0, direction = 0, assign = 0, curve = 0;
+
+    UnisonSettings unisonSettings() const noexcept
+    {
+        UnisonSettings u;
+        u.voices = unison;
+        u.detuneCents = detune;
+        u.blend = blend;
+        u.spread = spread;
+        u.stack = stack;
+        u.interval = (StackInterval) interval;
+        u.direction = (StackDirection) direction;
+        u.assign = (StackAssign) assign;
+        u.curve = (DetuneCurve) curve;
+        return u;
+    }
+
+    bool sounding() const noexcept { return table != nullptr && level > 0.0f; }
+
+    /** Display gain: a pulse (saw - shifted saw) peaks at max(2w, 2 - 2w); scale it back to +-1. */
+    float displayScale() const noexcept
+    {
+        return pulseWidth > 0.0f ? 1.0f / juce::jmax (2.0f * pulseWidth, 2.0f - 2.0f * pulseWidth) : 1.0f;
+    }
+
+    /** Pitch the displays draw analog models at: 110 Hz, moved by the slot octave. */
+    double displayHz() const noexcept { return kModelRefHz * std::exp2 ((double) octave); }
+
+    /** The slot's value at base-oscillator phase t (in base cycles, any range). */
+    float valueAt (double t, double extraPhase = 0.0) const;
+
+    bool operator== (const SlotView& o) const noexcept
+    {
+        return table == o.table && analog == o.analog && type == o.type && octave == o.octave && unison == o.unison
+            && juce::exactlyEqual (index, o.index) && juce::exactlyEqual (level, o.level) && juce::exactlyEqual (pan, o.pan)
+            && juce::exactlyEqual (phase, o.phase) && juce::exactlyEqual (pulseWidth, o.pulseWidth)
+            && warp.mode == o.warp.mode && warp.amount == o.warp.amount
+            && warp.second == o.warp.second && warp.src == o.warp.src
+            && juce::exactlyEqual (detune, o.detune) && juce::exactlyEqual (blend, o.blend)
+            && juce::exactlyEqual (spread, o.spread) && stack == o.stack && interval == o.interval
+            && direction == o.direction && assign == o.assign && curve == o.curve;
+    }
+};
+
+SlotView readSlot (ModerProcessor& processor, int slot);
+
+/** The oscillator's output over two cycles (more when a slot plays octaves down) (aptum's wave display): each sounding slot faintly in its
+    own colour, and their level-weighted mix as a gradient line. All slots share one phase, so this
+    is exactly the shape the voices produce (before the envelope). */
+class WaveDisplay final : public juce::Component, private juce::Timer
+{
+public:
+    explicit WaveDisplay (ModerProcessor&);
+    ~WaveDisplay() override { stopTimer(); }
+
+    void paint (juce::Graphics&) override;
+    void update();   // re-read parameters / sources, repaint if anything changed
+
+private:
+    void timerCallback() override { if (isShowing()) update(); }
+
+    ModerProcessor& processor;
+    std::array<SlotView, kNumGeneratorSlots> slots;
+    std::array<float, 3> tuning { 0.0f, 0.0f, 0.0f };
+};
+
+/** One slot's source: a filled single cycle, or for wavetables a receding stack of frames with the
+    current (morphed) frame highlighted. */
+class SlotPreview final : public juce::Component, private juce::Timer
+{
+public:
+    SlotPreview (ModerProcessor&, int slot);
+    ~SlotPreview() override { stopTimer(); }
+
+    void paint (juce::Graphics&) override;
+    void update();
+
+    std::function<void()> onSculpt;   // set by the owner; called from the SCULPT pill
+
+    void mouseDown (const juce::MouseEvent&) override;
+    void mouseMove (const juce::MouseEvent&) override;
+
+private:
+    void timerCallback() override { if (isShowing()) update(); }
+    void paintContent (juce::Graphics&);
+    juce::Rectangle<float> sculptButton() const { return { 16.0f, 16.0f, 68.0f, 24.0f }; }
+
+    ModerProcessor& processor;
+    const int slot;
+    SlotView view;
+};
+
+} // namespace moder

@@ -1,0 +1,463 @@
+#include "WaveDisplay.h"
+#include "Theme.h"
+#include "Widgets.h"
+#include "../Parameters.h"
+
+namespace moder
+{
+
+namespace
+{
+    constexpr int kOsc = 1;
+
+    float raw (ModerProcessor& p, const juce::String& id)
+    {
+        return p.state().getRawParameterValue (id)->load();
+    }
+
+    void drawBackground (juce::Graphics& g, juce::Rectangle<float> area, juce::Rectangle<float> plot, int verticals)
+    {
+        g.setColour (theme::grid.withAlpha (0.55f));
+        g.fillRoundedRectangle (area, 12.0f);
+
+        g.setColour (theme::panelBorder);
+        for (int i = 1; i < verticals; ++i)
+        {
+            const float x = plot.getX() + plot.getWidth() * (float) i / (float) verticals;
+            g.drawVerticalLine ((int) x, plot.getY(), plot.getBottom());
+        }
+        g.setColour (theme::textMuted.withAlpha (0.35f));
+        g.drawHorizontalLine ((int) plot.getCentreY(), plot.getX(), plot.getRight());
+    }
+
+    void drawBadge (juce::Graphics& g, juce::Rectangle<float> badge, const juce::String& text, juce::Colour c)
+    {
+        g.setColour (theme::panel.withAlpha (0.92f));
+        g.fillRoundedRectangle (badge, badge.getHeight() * 0.5f);
+        g.setColour (c.withAlpha (0.12f));
+        g.fillRoundedRectangle (badge, badge.getHeight() * 0.5f);
+        g.setColour (c);
+        g.setFont (theme::font (11.0f, true));
+        g.drawText (text, badge, juce::Justification::centred);
+    }
+}
+
+SlotView readSlot (ModerProcessor& p, int slot)
+{
+    SlotView v;
+    v.type = juce::roundToInt (raw (p, params::slotId (kOsc, slot, "type")));
+    v.index = raw (p, params::slotId (kOsc, slot, "index"));
+    v.level = raw (p, params::slotId (kOsc, slot, "level"));
+    v.table = p.slotTableForDisplay (slot);
+    v.analog = p.slotAnalogForDisplay (slot);
+    v.pan = raw (p, params::slotId (kOsc, slot, "pan"));
+    v.octave = juce::roundToInt (raw (p, params::slotId (kOsc, slot, "octave")));
+    v.phase = raw (p, params::slotId (kOsc, slot, "phase"));
+    if (v.type == params::TypeBasic && juce::roundToInt (raw (p, params::slotId (kOsc, slot, "shape"))) == params::ShapePulse)
+        v.pulseWidth = raw (p, params::slotId (kOsc, slot, "width"));
+    for (int w = 0; w < kNumWarpStages; ++w)
+    {
+        v.warp.mode[(size_t) w] = (WarpMode) juce::jlimit (0, kNumWarpModes - 1, juce::roundToInt (raw (p, params::warpModeId (kOsc, slot, w))));
+        v.warp.amount[(size_t) w] = raw (p, params::warpAmountId (kOsc, slot, w));
+        v.warp.second[(size_t) w] = raw (p, params::warpSecondId (kOsc, slot, w));
+        v.warp.src[(size_t) w] = juce::roundToInt (raw (p, params::warpSourceId (kOsc, slot, w)));
+    }
+    if (auto baked = p.slotBakedForDisplay (slot))   // spectral stages: show the baked table (the pulse is baked in)
+    {
+        v.table = baked;
+        v.analog = nullptr;
+        v.pulseWidth = 0.0f;
+    }
+    v.unison = juce::roundToInt (raw (p, params::slotId (kOsc, slot, "unison")));
+    v.detune = raw (p, params::slotId (kOsc, slot, "detune"));
+    v.blend = raw (p, params::slotId (kOsc, slot, "blend"));
+    v.spread = raw (p, params::slotId (kOsc, slot, "spread"));
+    v.stack = raw (p, params::slotId (kOsc, slot, "stack_on")) > 0.5f
+                  ? juce::roundToInt (raw (p, params::slotId (kOsc, slot, "stack"))) : 0;
+    v.interval = juce::roundToInt (raw (p, params::slotId (kOsc, slot, "stack_interval")));
+    v.direction = juce::roundToInt (raw (p, params::slotId (kOsc, slot, "stack_direction")));
+    v.assign = juce::roundToInt (raw (p, params::slotId (kOsc, slot, "stack_assign")));
+    v.curve = juce::roundToInt (raw (p, params::slotId (kOsc, slot, "detune_curve")));
+    return v;
+}
+
+float SlotView::valueAt (double t, double extraPhase) const
+{
+    if (table == nullptr)
+        return 0.0f;
+    double ph = t * std::exp2 ((double) octave) + (double) phase + extraPhase;
+    ph -= std::floor (ph);
+    return ui::sampleSlot (*table, index, ph, pulseWidth, analog, displayHz(), warp.active() ? &warp : nullptr);
+}
+
+//==============================================================================
+WaveDisplay::WaveDisplay (ModerProcessor& p) : processor (p)
+{
+    update();
+    startTimerHz (30);
+}
+
+void WaveDisplay::update()
+{
+    bool changed = false;
+    for (int s = 0; s < kNumGeneratorSlots; ++s)
+    {
+        auto v = readSlot (processor, s);
+        if (! (v == slots[(size_t) s]))
+        {
+            slots[(size_t) s] = std::move (v);
+            changed = true;
+        }
+    }
+    const std::array<float, 3> t { raw (processor, params::oscId (kOsc, "octave")), raw (processor, params::oscId (kOsc, "semi")),
+                                   raw (processor, params::oscId (kOsc, "fine")) };
+    changed = changed || t != tuning;
+    tuning = t;
+
+    if (changed)
+        repaint();
+}
+
+void WaveDisplay::paint (juce::Graphics& g)
+{
+    auto area = getLocalBounds().toFloat();
+    auto plot = area.reduced (14.0f, 16.0f);
+    const float midY = plot.getCentreY();
+    const float halfH = plot.getHeight() * 0.5f;
+    // Enough base cycles to show one full cycle of the lowest slot; enough points for the highest one.
+    int minOct = 0, maxOct = 0;
+    for (const auto& v : slots)
+        if (v.sounding())
+        {
+            minOct = juce::jmin (minOct, v.octave);
+            maxOct = juce::jmax (maxOct, v.octave);
+        }
+    const double cycles = juce::jmax (2.0, std::exp2 ((double) -minOct));
+    const int numPoints = juce::jlimit (64, 8192, juce::jmax ((int) plot.getWidth() * 2, (int) (cycles * std::exp2 ((double) maxOct) * 48.0)));
+    drawBackground (g, area, plot, cycles <= 2.0 ? 8 : (int) cycles);
+    std::vector<float> mix ((size_t) numPoints + 1, 0.0f);
+    bool any = false;
+
+    // Individual slots (faint)
+    for (int s = 0; s < kNumGeneratorSlots; ++s)
+    {
+        const auto& v = slots[(size_t) s];
+        if (! v.sounding())
+            continue;
+
+        any = true;
+        juce::Path p;
+        for (int i = 0; i <= numPoints; ++i)
+        {
+            const double t = cycles * (double) i / (double) numPoints;
+            const float x = plot.getX() + plot.getWidth() * (float) i / (float) numPoints;
+            const float val = v.valueAt (t);
+            mix[(size_t) i] += val * v.level;
+            const float y = midY - juce::jlimit (-1.2f, 1.2f, val * v.displayScale()) * halfH * 0.8f;
+            i == 0 ? p.startNewSubPath (x, y) : p.lineTo (x, y);
+        }
+        g.setColour (ui::slotAccent (s).withAlpha (0.35f));
+        g.strokePath (p, juce::PathStrokeType (1.4f));
+    }
+
+    if (! any)
+    {
+        g.setColour (theme::textMuted);
+        g.setFont (theme::font (13.0f, true));
+        g.drawText ("ALL SLOTS OFF", area, juce::Justification::centred);
+        return;
+    }
+
+    float peak = 0.0f;
+    for (auto v : mix)
+        peak = juce::jmax (peak, std::abs (v));
+    const float scale = peak > 0.0f ? 0.9f / peak : 1.0f;
+
+    // Mix: filled area + gradient stroke
+    juce::Path line, fill;
+    for (int i = 0; i <= numPoints; ++i)
+    {
+        const float x = plot.getX() + plot.getWidth() * (float) i / (float) numPoints;
+        const float y = midY - mix[(size_t) i] * scale * halfH;
+        if (i == 0) { line.startNewSubPath (x, y); fill.startNewSubPath (x, midY); }
+        line.lineTo (x, y);
+        fill.lineTo (x, y);
+    }
+    fill.lineTo (plot.getRight(), midY);
+    fill.closeSubPath();
+
+    juce::ColourGradient grad (theme::saw, plot.getX(), 0.0f, theme::tri, plot.getRight(), 0.0f, false);
+    grad.addColour (0.35, theme::pulse);
+    grad.addColour (0.65, theme::sine);
+
+    auto fillGrad = grad;
+    fillGrad.multiplyOpacity (0.12f);
+    g.setGradientFill (fillGrad);
+    g.fillPath (fill);
+
+    g.setGradientFill (grad);
+    g.strokePath (line, { 2.6f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded });
+
+    // Tuning badge
+    const int oct = juce::roundToInt (tuning[0]), semi = juce::roundToInt (tuning[1]);
+    const float fine = tuning[2];
+    juce::StringArray parts;
+    if (oct != 0)  parts.add ((oct > 0 ? "+" : "") + juce::String (oct) + " OCT");
+    if (semi != 0) parts.add ((semi > 0 ? "+" : "") + juce::String (semi) + " ST");
+    if (std::abs (fine) > 0.04f) parts.add ((fine > 0 ? "+" : "") + juce::String (fine, 1) + " CT");
+    if (! parts.isEmpty())
+    {
+        const auto text = parts.joinIntoString ("  ");
+        const float w = juce::GlyphArrangement::getStringWidth (theme::font (11.0f, true), text) + 22.0f;
+        drawBadge (g, area.reduced (10.0f).removeFromTop (20.0f).removeFromRight (w), text, theme::pitch);
+    }
+}
+
+//==============================================================================
+SlotPreview::SlotPreview (ModerProcessor& p, int s) : processor (p), slot (s)
+{
+    setMouseCursor (juce::MouseCursor::CrosshairCursor);
+    update();
+    startTimerHz (30);
+}
+
+void SlotPreview::update()
+{
+    auto v = readSlot (processor, slot);
+    if (! (v == view))
+    {
+        view = std::move (v);
+        repaint();
+    }
+}
+
+void SlotPreview::mouseDown (const juce::MouseEvent& e)
+{
+    if (sculptButton().contains (e.position) && onSculpt)
+        onSculpt();
+}
+
+void SlotPreview::mouseMove (const juce::MouseEvent& e)
+{
+    setMouseCursor (sculptButton().contains (e.position) ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor);
+}
+
+void SlotPreview::paint (juce::Graphics& g)
+{
+    paintContent (g);
+    // SCULPT pill, top left: opens the wave editor
+    const auto r = sculptButton();
+    const auto accent = ui::slotAccent (slot);
+    g.setColour (juce::Colours::white.withAlpha (0.9f));
+    g.fillRoundedRectangle (r, r.getHeight() * 0.5f);
+    g.setColour (accent);
+    g.drawRoundedRectangle (r, r.getHeight() * 0.5f, 1.4f);
+    g.setFont (theme::font (11.0f, true));
+    g.drawText ("SCULPT", r, juce::Justification::centred);
+}
+
+void SlotPreview::paintContent (juce::Graphics& g)
+{
+    const auto accent = ui::slotAccent (slot);
+    auto area = getLocalBounds().toFloat();
+    auto plot = area.reduced (12.0f, 12.0f);
+    drawBackground (g, area, plot, 4);
+
+    if (view.table == nullptr)
+    {
+        g.setColour (theme::textMuted);
+        g.setFont (theme::font (12.0f, true));
+        g.drawText (view.type == params::TypeOff ? "OFF" : "NO SOURCE", area, juce::Justification::centred);
+        return;
+    }
+
+    const auto& table = *view.table;
+    const int frames = table.numFrames();
+    const int numPoints = juce::jmax (48, (int) plot.getWidth() / 2);
+
+    auto wavePath = [&] (juce::Rectangle<float> r, auto&& valueAt, bool closeToMid, float amp)
+    {
+        juce::Path p;
+        const float mid = r.getCentreY(), half = r.getHeight() * 0.5f;
+        for (int i = 0; i <= numPoints; ++i)
+        {
+            const double t = (double) i / (double) numPoints;
+            const float x = r.getX() + r.getWidth() * (float) t;
+            const float y = mid - juce::jlimit (-1.1f, 1.1f, valueAt (t)) * half * amp;
+            if (i == 0) p.startNewSubPath (x, closeToMid ? mid : y);
+            p.lineTo (x, y);
+        }
+        if (closeToMid)
+        {
+            p.lineTo (r.getRight(), mid);
+            p.closeSubPath();
+        }
+        return p;
+    };
+
+    // One cycle of the slot itself (after its octave), starting at its phase offset
+    auto slotValue = [&] (float idx, double t, double extra)
+    {
+        double ph = t + (double) view.phase + extra;
+        return ui::sampleSlot (table, idx, ph - std::floor (ph), view.pulseWidth, view.analog, view.displayHz(), view.warp.active() ? &view.warp : nullptr) * view.displayScale();
+    };
+
+    // Unison: faint copies drifting apart in proportion to detune, as many as voices (up to 8 drawn)
+    auto drawUnisonGhosts = [&] (juce::Rectangle<float> r, float idx, float amp)
+    {
+        if (view.unison <= 1 && view.stack <= 0)
+            return;
+        // The engine's own layout: stacked voices are drawn at their pitch (more cycles), detune as a
+        // small phase drift, and each ghost as loud as its voice.
+        std::array<UnisonVoice, kMaxUnison> layout;
+        const int voices = layoutUnison (view.unisonSettings(), layout);
+        const float mid = r.getCentreY(), half = r.getHeight() * 0.5f;
+        float maxGain = 0.0f;
+        for (int k = 0; k < voices; ++k)
+            maxGain = juce::jmax (maxGain, layout[(size_t) k].gainL + layout[(size_t) k].gainR);
+        for (int k = 0; k < voices; ++k)
+        {
+            const auto& v = layout[(size_t) k];
+            if (v.centre || maxGain <= 0.0f)
+                continue;
+            const float weight = (v.gainL + v.gainR) / maxGain;
+            if (weight <= 0.01f)
+                continue;
+            const double ratio = std::exp2 ((double) v.semitones / 12.0);
+            const double offset = (double) v.pos * 0.015 + 0.10 * (double) v.detuneCents / 100.0;
+            const int points = juce::jlimit (48, 2048, juce::jmax ((int) r.getWidth() / 2, (int) (ratio * 40.0)));
+            juce::Path p;
+            for (int i = 0; i <= points; ++i)
+            {
+                const double t = (double) i / (double) points;
+                const float x = r.getX() + r.getWidth() * (float) t;
+                const float y = mid - juce::jlimit (-1.1f, 1.1f, slotValue (idx, t * ratio, offset)) * half * amp;
+                i == 0 ? p.startNewSubPath (x, y) : p.lineTo (x, y);
+            }
+            g.setColour ((v.semitones != 0 ? theme::unison : accent).withAlpha (0.08f + 0.30f * weight));
+            g.strokePath (p, juce::PathStrokeType (1.1f));
+        }
+    };
+
+    // Badges along the top (left for wavetables, whose frames recede to the top right), wrapping onto
+    // more rows when they don't fit: unison, stack, octave, pan, width.
+    std::vector<std::pair<juce::String, juce::Colour>> badges;
+    {
+        if (view.unison > 1)
+            badges.emplace_back ("UNISON x" + juce::String (view.unison), theme::unison);
+        if (view.stack > 0)
+        {
+            std::array<int, 2 * kMaxStack + 1> degrees {};
+            const int m = stackDegrees (view.unisonSettings(), degrees);
+            std::sort (degrees.begin(), degrees.begin() + m);
+            juce::StringArray parts;
+            for (int i = 0; i < m; ++i)
+                parts.add ((degrees[(size_t) i] > 0 ? "+" : "") + juce::String (degrees[(size_t) i]));
+            badges.emplace_back ("STACK " + parts.joinIntoString (" "), theme::unison);
+        }
+    }
+    if (view.octave != 0)
+        badges.emplace_back ((view.octave > 0 ? "OCT +" : "OCT ") + juce::String (view.octave), theme::pitch);
+    if (const int panPct = juce::roundToInt (view.pan * 100.0f); panPct != 0)
+        badges.emplace_back ((panPct < 0 ? "PAN L " : "PAN R ") + juce::String (std::abs (panPct)), theme::pitch);
+    for (size_t w = 0; w < view.warp.mode.size(); ++w)
+        if (view.warp.mode[w] != WarpMode::Off)
+            badges.emplace_back (params::warpModes[(int) view.warp.mode[w]].toUpperCase() + " "
+                                     + juce::String (juce::roundToInt (view.warp.amount[w] * 100.0f)) + " %", accent);
+    if (view.pulseWidth > 0.0f)
+        badges.emplace_back ("PW " + juce::String (juce::roundToInt (view.pulseWidth * 100.0f)) + " %", accent);
+
+    constexpr float badgeH = 20.0f, badgeGap = 6.0f, rowGap = 4.0f;
+    auto badgeWidth = [] (const juce::String& text)
+    {
+        return juce::GlyphArrangement::getStringWidth (theme::font (11.0f, true), text) + 22.0f;
+    };
+    // Rows each badge lands on (same rule as drawing)
+    std::vector<int> badgeRow;
+    int numBadgeRows = 0;
+    {
+        const float avail = area.reduced (8.0f).getWidth();
+        float used = 0.0f;
+        int row = 0;
+        for (const auto& b : badges)
+        {
+            const float w = badgeWidth (b.first);
+            if (used > 0.0f && used + w > avail)
+            {
+                ++row;
+                used = 0.0f;
+            }
+            badgeRow.push_back (row);
+            used += w + badgeGap;
+            numBadgeRows = row + 1;
+        }
+    }
+
+    auto drawTopBadges = [&] (bool fromLeft)
+    {
+        const auto top = area.reduced (8.0f);
+        int currentRow = -1;
+        juce::Rectangle<float> row;
+        for (size_t i = 0; i < badges.size(); ++i)
+        {
+            if (badgeRow[i] != currentRow)
+            {
+                currentRow = badgeRow[i];
+                row = top.withHeight (badgeH).translated (0.0f, (float) currentRow * (badgeH + rowGap));
+            }
+            const float w = badgeWidth (badges[i].first);
+            drawBadge (g, fromLeft ? row.removeFromLeft (w) : row.removeFromRight (w), badges[i].first, badges[i].second);
+            fromLeft ? row.removeFromLeft (badgeGap) : row.removeFromRight (badgeGap);
+        }
+    };
+
+    if (frames <= 1)
+    {
+        auto value = [&] (double t) { return slotValue (0.0f, t, 0.0); };
+        constexpr float amp = 0.9f;
+        if (numBadgeRows > 0)
+            plot.removeFromTop ((float) numBadgeRows * (badgeH + rowGap) - 2.0f);   // room for the badges
+        drawUnisonGhosts (plot, 0.0f, amp);
+        g.setGradientFill (juce::ColourGradient (accent.withAlpha (0.25f), 0.0f, plot.getY(),
+                                                 accent.withAlpha (0.03f), 0.0f, plot.getBottom(), false));
+        g.fillPath (wavePath (plot, value, true, amp));
+        g.setColour (accent);
+        g.strokePath (wavePath (plot, value, false, amp), { 2.4f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded });
+        drawTopBadges (false);
+        return;
+    }
+
+    // Wavetable: frames recede up and to the right; the current morph frame sits at its depth, in full colour.
+    const int shown = juce::jmin (frames, 14);
+    const float depthX = plot.getWidth() * 0.22f, depthY = plot.getHeight() * 0.38f;
+    auto frameRect = [&] (float depth)   // depth 0 = front .. 1 = back
+    {
+        auto r = plot.withTrimmedRight (depthX).withTrimmedTop (depthY);
+        return r.translated (depthX * depth, -depthY * depth);
+    };
+
+    for (int k = shown - 1; k >= 0; --k)
+    {
+        const float depth = (float) k / (float) (shown - 1);
+        const float idx = depth;   // frame position 0..1
+        auto value = [&] (double t) { return slotValue (idx, t, 0.0); };
+        g.setColour (accent.withAlpha (0.07f + 0.13f * (1.0f - depth)));
+        g.strokePath (wavePath (frameRect (depth), value, false, 0.85f), juce::PathStrokeType (1.0f));
+    }
+
+    auto current = [&] (double t) { return slotValue (view.index, t, 0.0); };
+    const auto rect = frameRect (view.index);
+    drawUnisonGhosts (rect, view.index, 0.85f);
+    g.setGradientFill (juce::ColourGradient (accent.withAlpha (0.22f), 0.0f, rect.getY(),
+                                             accent.withAlpha (0.03f), 0.0f, rect.getBottom(), false));
+    g.fillPath (wavePath (rect, current, true, 0.85f));
+    g.setColour (accent);
+    g.strokePath (wavePath (rect, current, false, 0.85f), { 2.4f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded });
+
+    const auto frameText = "FRAME " + juce::String (1.0f + view.index * (float) (frames - 1), 1) + " / " + juce::String (frames);
+    const float w = juce::GlyphArrangement::getStringWidth (theme::font (11.0f, true), frameText) + 22.0f;
+    drawBadge (g, area.reduced (8.0f).removeFromBottom (20.0f).removeFromRight (w), frameText, accent);
+    drawTopBadges (true);
+}
+
+} // namespace moder
