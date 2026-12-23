@@ -61,6 +61,18 @@ Artefacts: `build/plugin/Moder_artefacts/Release/{AU,VST3,Standalone}`.
     - **Rand**: start-phase randomisation per note (0 = all voices start together).
     - Every voice picks its own mip level, so stacked high voices don't dull the root
       (`engine/include/moder/Unison.h` holds the layout, shared by the engine and the UI).
+  - *FM*: six sine operators with a free routing matrix and the 32 classic algorithms as presets.
+    **DX7 voices**: set a folder of DX7 sysex files under Settings (gear, top right). Moder indexes every
+    bank in it (32-voice dumps, single-voice dumps, bare 4 KB banks) on a background thread, folds
+    duplicates, guesses a category per voice and caches the result. An FM slot then shows a **DX7** pill
+    that opens the voice browser: search, categories, banks, favourites, recently loaded, a preview of
+    the algorithm, operators, envelopes and LFO; selecting a voice auditions it, Cancel puts the slot back.
+    A loaded voice runs in **DX7 mode** (`engine/include/moder/Dx7.h`, after the Music Synthesizer for
+    Android / Dexed model): the DX7's 4-rate / 4-level envelopes, log output levels, keyboard level and
+    rate scaling, velocity sensitivity, detune, feedback scaling, pitch envelope and LFO (one per voice,
+    with delay, PMD / AMD and per-operator amp-mod sensitivity). Unison, the slot's lanes and moder's
+    modulation still apply on top. The DX7 LFO runs per voice (key sync restarts it; without sync each
+    note starts it at a random phase), and the DX7's mod wheel / aftertouch routings are not imported.
 - The output is stereo: unison spread pans the voices with equal power.
 - **Env 1 (amp)**: AHDSR, the aptum envelope plus a Hold stage. Attack, decay and release each have a
   curve (-1..1).

@@ -6,7 +6,9 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 
 #include "SourceManager.h"
+#include "moder/Dx7.h"
 #include "moder/Sculpt.h"
+#include "moder/ArpSeq.h"
 #include "moder/Synth.h"
 
 #include <optional>
@@ -44,9 +46,18 @@ public:
     void setStateInformation(const void* data, int sizeInBytes) override;
 
     juce::AudioProcessorValueTreeState& state() { return apvts_; }
+    // Editor view state (size, selected tabs): kept while the plugin lives, not saved in the state or presets.
+    // Keys are the editor's; absent = its default.
+    juce::NamedValueSet& viewState() { return viewState_; }
 
     // Generator sources (message thread). `slot` is a slot key across all oscillators (params::slotKey).
     static juce::File presetRoot();
+    // presetRoot()/Wavetables, where the waveform / wavetable menus and file browser start.
+    static juce::File wavetableRoot();
+    // presetRoot()/Multisamples, where the multisample (.sfz) menu and file browser start.
+    static juce::File multisampleRoot();
+    // The state property holding a slot's file for `kind`.
+    static juce::Identifier pathProperty(int slot, SourceKind kind);
     void setSlotSource(int slot, SourceKind kind, const juce::File& file);
     juce::File slotSource(int slot, SourceKind kind) const;
     SourceManager::Status slotStatus(int slot, SourceKind kind) const { return sources_.status(slot, kind); }
@@ -73,6 +84,8 @@ public:
 
     // The table a slot currently plays (per its type parameter), for displays. Message thread.
     std::shared_ptr<const moder::Wavetable> slotTableForDisplay(int slot) const;
+    // The slot's loaded multisample (null unless it's a Multisample slot with one loaded).
+    std::shared_ptr<const moder::Multisample> slotMultisampleForDisplay(int slot) const;
     // The analog model table a Basic slot plays (nullptr = ideal / not a Basic slot). Message thread.
     const moder::AnalogTable* slotAnalogForDisplay(int slot) const;
 
@@ -93,6 +106,34 @@ public:
     float fmDefault(int op, int field) const;
     // Everything the engine gets for an FM slot (store and host parameters), for displays.
     moder::FmSettings fmSettings(int slot) const;
+    // Voice-wide FM settings (params::FmVoiceField): DX7 mode, its pitch envelope, LFO and transpose. Threads as fmValue.
+    float fmVoiceValue(int slot, int field) const;
+    void setFmVoiceValue(int slot, int field, float value);
+    juce::RangedAudioParameter& fmVoiceField(int field) const { return *fmVoiceTemplates_[static_cast<size_t>(field)]; }
+    float fmVoiceDefault(int field) const;
+    bool fmIsDx(int slot) const { return fmVoiceValue(slot, params::FmvDx) > 0.5f; }
+
+    // DX7 voices (message thread). Loading replaces the slot's operators, routing and voice settings with the
+    // voice (DX7 mode on, Amount / Feedback at 100 %); with `fitAmpEnvelope` the oscillator's amp envelope is
+    // opened up (instant attack, full sustain, a release as long as the voice's) so it doesn't cut the voice short.
+    void loadDxVoice(int slot, const moder::dx7::VoiceData& voice, const juce::String& source, bool fitAmpEnvelope);
+    // Leaves DX7 mode (the routing and ratios stay; levels and envelopes go back to moder's own).
+    void leaveDxMode(int slot);
+    // The loaded DX7 voice's name and where it came from (empty when none / edited away from DX7 mode).
+    juce::String fmVoiceName(int slot) const { return fmNames_[static_cast<size_t>(slot)].name; }
+    juce::String fmVoiceSource(int slot) const { return fmNames_[static_cast<size_t>(slot)].source; }
+    // Everything a DX7 load touches, to put back (auditioning in the browser, then Cancel).
+    struct FmSnapshot {
+        std::array<std::array<float, params::kNumFmOps + 1>, params::kNumFmOps> route{};
+        std::array<std::array<float, params::kNumFmFields>, params::kNumFmOps> v{};
+        std::array<float, params::kNumFmVoiceFields> voice{};
+        float amount = 1.0f, feedback = 1.0f;
+        juce::String name, source;
+        int ampEnv = -1;                          // the envelope that was fitted (-1 = none)
+        std::array<float, 5> envValues{};         // its attack, hold, decay, sustain, release
+    };
+    FmSnapshot captureFm(int slot) const;
+    void restoreFm(int slot, const FmSnapshot&);
 
     // Inserts (message thread). Path 0..7 = oscillators, params::kVoicePath = voice. A path's inserts sit in
     // a pool of params::kInsertsPerPath slots; a slot keeps its identity (ids, mod routes, automation) while
@@ -151,16 +192,36 @@ public:
     LfoPull lfoPull(int lfo) const;
     void setLfoPull(int lfo, const LfoPull& pull);
 
-    // Step sequencer patterns (seq 0.., pattern 0..params::kSeqPatterns-1), saved in the state. Reads are
-    // safe from any thread; writes and selectSeqPattern belong to the message thread. A MIDI CC
-    // (the seqN_cc parameter) also selects the pattern, see params::seqPatternFromCc.
-    using SeqPattern = std::array<float, moder::kSeqMaxSteps>;
-    static SeqPattern defaultSeqPattern();
-    SeqPattern seqPattern(int seq, int pattern) const;
-    void setSeqPattern(int seq, int pattern, const SeqPattern& steps);
-    void setSeqStep(int seq, int pattern, int step, float value);
-    int seqPatternIndex(int seq) const; // the playing (and edited) pattern
-    void selectSeqPattern(int seq, int pattern);
+    // Mod sequencer patterns (modSeq 0.., pattern 0..params::kModSeqPatterns-1), saved in the state. Reads are
+    // safe from any thread; writes and selectModSeqPattern belong to the message thread. A MIDI CC
+    // (the modSeqN_cc parameter) also selects the pattern, see params::modSeqPatternFromCc.
+    using ModSeqPattern = std::array<float, moder::kModSeqMaxSteps>;
+    static ModSeqPattern defaultModSeqPattern();
+    ModSeqPattern modSeqPattern(int modSeq, int pattern) const;
+    void setModSeqPattern(int modSeq, int pattern, const ModSeqPattern& steps);
+    void setModSeqStep(int modSeq, int pattern, int step, float value);
+    int modSeqPatternIndex(int modSeq) const; // the playing (and edited) pattern
+    void selectModSeqPattern(int modSeq, int pattern);
+
+    // Arp sequencer patterns (arpSeq 0.., pattern 0..params::kArpSeqPatterns-1): semitones from the root or
+    // moder::kArpSeqRest per step, saved in the state. Threading as the mod sequencer patterns.
+    using ArpSeqPattern = std::array<int, moder::kArpSeqMaxSteps>;
+    static ArpSeqPattern defaultArpSeqPattern();
+    ArpSeqPattern arpSeqPattern(int arpSeq, int pattern) const;
+    void setArpSeqPattern(int arpSeq, int pattern, const ArpSeqPattern& steps);
+    void setArpSeqStep(int arpSeq, int pattern, int step, int value);
+    int arpSeqPatternIndex(int arpSeq) const; // the playing (and edited) pattern
+    void selectArpSeqPattern(int arpSeq, int pattern);
+
+    // Envelope sequencer patterns (envSeq 0.., pattern 0..params::kEnvSeqPatterns-1): a drawing, saved in the
+    // state. Threading as the mod sequencer patterns.
+    using EnvSeqPattern = moder::EnvSeqShape;
+    static EnvSeqPattern defaultEnvSeqPattern();
+    static EnvSeqPattern sanitisedEnvSeq(const EnvSeqPattern&); // sorted, clamped, at least 2 points, first at 0
+    EnvSeqPattern envSeqPattern(int envSeq, int pattern) const;
+    void setEnvSeqPattern(int envSeq, int pattern, const EnvSeqPattern& shape);
+    int envSeqPatternIndex(int envSeq) const; // the playing (and edited) pattern
+    void selectEnvSeqPattern(int envSeq, int pattern);
     // Routes `source` (params::modSources index) to a destination: an existing route is kept, otherwise the
     // first free slot gets it (amount 50 %, the source's natural polarity). Returns the slot, -1 if full.
     int addModRoute(int source, const juce::String& destId);
@@ -174,7 +235,9 @@ public:
         std::array<std::atomic<std::uint64_t>, kVoices> age{};                              // note-on order
         std::array<std::atomic<float>, moder::kNumLfos> lfoValue{};     // the newest voice's LFO output
         std::array<std::atomic<float>, moder::kNumLfos> newestLfoPhase{}; // -1 no voice
-        std::array<std::atomic<float>, moder::kNumSeqs> seqPhase{};       // pattern phase for the playhead, -1 none
+        std::array<std::atomic<float>, moder::kNumModSeqs> modSeqPhase{};       // pattern phase for the playhead, -1 none
+        std::array<std::atomic<int>, moder::kNumArpSeqs> arpSeqStep{};          // the step a sequencer plays, -1 none
+        std::array<std::atomic<float>, moder::kNumEnvSeqs> envSeqPos{};        // position in the drawing (units), -1 none
         std::array<std::atomic<float>, moder::kMaxModRoutes> modOffset{}; // per matrix slot: its destination's
                                                                           // offset in the newest voice
 
@@ -222,10 +285,17 @@ private:
     struct FmStore {
         std::array<std::array<std::atomic<float>, params::kNumFmOps + 1>, params::kNumFmOps> route{}; // [to][from | kFmOut]
         std::array<std::array<std::atomic<float>, params::kNumFmFields>, params::kNumFmOps> v{};
+        std::array<std::atomic<float>, params::kNumFmVoiceFields> voice{};
     };
     std::array<FmStore, SourceManager::kNumSlots> fm_{};
-    std::vector<std::unique_ptr<juce::RangedAudioParameter>> fmTemplates_;
+    struct FmNames {
+        juce::String name, source;
+    };
+    std::array<FmNames, SourceManager::kNumSlots> fmNames_{}; // message thread
+    std::vector<std::unique_ptr<juce::RangedAudioParameter>> fmTemplates_, fmVoiceTemplates_;
     static std::vector<std::unique_ptr<juce::RangedAudioParameter>> makeFmFieldTemplates();
+    static std::vector<std::unique_ptr<juce::RangedAudioParameter>> makeFmVoiceTemplates();
+    static constexpr const char* kEnvStages[5] = {"attack", "hold", "decay", "sustain", "release"};
     void clearFm();
     void saveFmToState();
     void loadFmFromState();
@@ -243,7 +313,9 @@ private:
         float index = 0.0f, width = 0.0f;
         moder::WarpStack stack; // spectral stages only
         bool operator==(const WarpKey& o) const {
-            return source == o.source && index == o.index && width == o.width && stack.mode == o.stack.mode
+            // exact match on purpose: this is a cache key, any change must trigger a rebake
+            const std::equal_to<float> same;
+            return source == o.source && same(index, o.index) && same(width, o.width) && stack.mode == o.stack.mode
                    && stack.amount == o.stack.amount && stack.second == o.stack.second;
         }
     };
@@ -272,6 +344,7 @@ private:
     void reloadAllSources();
 
     juce::AudioProcessorValueTreeState apvts_;
+    juce::NamedValueSet viewState_; // message thread only
     SourceManager sources_;
     moder::Synth synth_;
     UiVoices uiVoices_;
@@ -413,8 +486,8 @@ private:
         std::atomic<float>* amount = nullptr;
     };
     std::array<LfoParams, moder::kNumLfos> lfos_{};
-    struct SeqParams {
-        std::atomic<float>* pattern = nullptr; // 1..kSeqPatterns
+    struct ModSeqParams {
+        std::atomic<float>* pattern = nullptr; // 1..kModSeqPatterns
         std::atomic<float>* cc = nullptr;      // 0 = off
         std::atomic<float>* length = nullptr;
         std::atomic<float>* rate = nullptr;
@@ -424,15 +497,66 @@ private:
         std::atomic<float>* swing = nullptr;
         std::atomic<float>* glide = nullptr;
         std::atomic<float>* amount = nullptr;
+        std::atomic<float>* gate = nullptr;
     };
-    std::array<SeqParams, moder::kNumSeqs> seqs_{};
-    std::array<juce::RangedAudioParameter*, moder::kNumSeqs> seqPatternParams_{};
-    std::array<std::array<std::array<std::atomic<float>, moder::kSeqMaxSteps>, params::kSeqPatterns>, moder::kNumSeqs>
-        seqPatterns_{}; // audio-thread copy of the state properties
-    SeqPattern seqPatternFromState(int seq, int pattern) const;
-    SeqPattern playingSeqSteps(int seq) const;            // the steps of the selected pattern
-    void selectSeqPatternFromMidi(int seq, int pattern); // audio thread
-    void loadSeqPatternsFromState();
+    std::array<ModSeqParams, moder::kNumModSeqs> modSeqs_{};
+    std::array<juce::RangedAudioParameter*, moder::kNumModSeqs> modSeqPatternParams_{};
+    std::array<std::array<std::array<std::atomic<float>, moder::kModSeqMaxSteps>, params::kModSeqPatterns>, moder::kNumModSeqs>
+        modSeqPatterns_{}; // audio-thread copy of the state properties
+    ModSeqPattern modSeqPatternFromState(int modSeq, int pattern) const;
+    ModSeqPattern playingModSeqSteps(int modSeq) const;            // the steps of the selected pattern
+    void selectModSeqPatternFromMidi(int modSeq, int pattern); // audio thread
+    void loadModSeqPatternsFromState();
+
+    struct EnvSeqParams {
+        std::atomic<float>* pattern = nullptr; // 1..kEnvSeqPatterns
+        std::atomic<float>* cc = nullptr;      // 0 = off
+        std::atomic<float>* mode = nullptr;
+        std::atomic<float>* rate = nullptr;
+        std::atomic<float>* sync = nullptr;
+        std::atomic<float>* division = nullptr;
+        std::atomic<float>* trigger = nullptr;
+        std::atomic<float>* amount = nullptr;
+        std::atomic<float>* bipolar = nullptr;
+    };
+    std::array<EnvSeqParams, moder::kNumEnvSeqs> envSeqs_{};
+    std::array<juce::RangedAudioParameter*, moder::kNumEnvSeqs> envSeqPatternParams_{};
+    // audio-thread copy of the state properties: per pattern the point count, then x, y, curve per point
+    static constexpr size_t kEnvSeqFloats = 1 + 3 * static_cast<size_t>(moder::kEnvSeqMaxPoints);
+    std::array<std::array<std::array<std::atomic<float>, kEnvSeqFloats>, params::kEnvSeqPatterns>, moder::kNumEnvSeqs>
+        envSeqPatterns_{};
+    EnvSeqPattern envSeqPatternFromState(int envSeq, int pattern) const;
+    void storeEnvSeqPattern(int envSeq, int pattern, const EnvSeqPattern& shape); // into the atomics
+    void selectEnvSeqPatternFromMidi(int envSeq, int pattern); // audio thread
+    void loadEnvSeqPatternsFromState();
+
+    struct ArpSeqParams {
+        std::atomic<float>* arp = nullptr;     // moder::ArpMode
+        std::atomic<float>* octaves = nullptr; // 1..kArpSeqMaxOctaves
+        std::atomic<float>* repeats = nullptr; // 1..kArpSeqMaxRepeats
+        std::atomic<float>* chance = nullptr;  // 0..1
+        std::atomic<float>* pattern = nullptr; // 1..kArpSeqPatterns
+        std::atomic<float>* cc = nullptr;      // 0 = off
+        std::atomic<float>* length = nullptr;
+        std::atomic<float>* rate = nullptr;
+        std::atomic<float>* sync = nullptr;
+        std::atomic<float>* division = nullptr;
+        std::atomic<float>* trigger = nullptr;
+        std::atomic<float>* swing = nullptr;
+        std::atomic<float>* gate = nullptr;
+    };
+    std::array<ArpSeqParams, moder::kNumArpSeqs> arpSeqs_{};
+    std::array<juce::RangedAudioParameter*, moder::kNumArpSeqs> arpSeqPatternParams_{};
+    std::array<std::array<std::array<std::atomic<int>, moder::kArpSeqMaxSteps>, params::kArpSeqPatterns>, moder::kNumArpSeqs>
+        arpSeqPatterns_{}; // audio-thread copy of the state properties
+    ArpSeqPattern arpSeqPatternFromState(int arpSeq, int pattern) const;
+    void selectArpSeqPatternFromMidi(int arpSeq, int pattern); // audio thread
+    void loadArpSeqPatternsFromState();
+    void pullArpSeqParameters();
+    std::array<moder::ArpSeqSettings, moder::kNumArpSeqs> arpSeqSettings_{};
+    moder::ArpSeqPlayer arpSeqPlayer_;
+    void renderSequenced(float* const* channels, float* const* buses, int& pos, int to); // audio thread
+    void pushArpSeqState(); // the arp sequencers' values and gates into the synth
     std::array<std::array<std::atomic<float>, moder::kLfoPullPoints>, moder::kNumLfos> lfoPull_{}; // audio-thread copy
     void loadLfoPullsFromState();
 

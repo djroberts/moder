@@ -77,6 +77,13 @@ SlotView readSlot (ModerProcessor& p, int slot)
     v.direction = juce::roundToInt (raw (p, params::keyId (slot, "stack_direction")));
     v.assign = juce::roundToInt (raw (p, params::keyId (slot, "stack_assign")));
     v.curve = juce::roundToInt (raw (p, params::keyId (slot, "detune_curve")));
+    if (v.type == params::TypeMultisample)
+    {
+        v.multisample = p.slotMultisampleForDisplay (slot);
+        v.table = nullptr;
+        v.analog = nullptr;
+        v.warp = {};
+    }
     if (v.type == params::TypeFm)
     {
         v.fm = true;
@@ -282,17 +289,22 @@ void SlotPreview::update()
 
 void SlotPreview::mouseDown (const juce::MouseEvent& e)
 {
-    if (sculptButton().contains (e.position) && onSculpt)
+    if (hasSculpt() && sculptButton().contains (e.position) && onSculpt)
         onSculpt();
 }
 
 void SlotPreview::mouseMove (const juce::MouseEvent& e)
 {
-    setMouseCursor (sculptButton().contains (e.position) ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor);
+    setMouseCursor (hasSculpt() && sculptButton().contains (e.position) ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor);
 }
 
 void SlotPreview::paint (juce::Graphics& g)
 {
+    if (! hasSculpt())
+    {
+        paintKeyMap (g);
+        return;
+    }
     paintContent (g);
     // SCULPT pill, top left: opens the wave editor
     const auto r = sculptButton();
@@ -303,6 +315,73 @@ void SlotPreview::paint (juce::Graphics& g)
     g.drawRoundedRectangle (r, r.getHeight() * 0.5f, 1.4f);
     g.setFont (theme::font (11.0f, true));
     g.drawText ("SCULPT", r, juce::Justification::centred);
+}
+
+void SlotPreview::paintKeyMap (juce::Graphics& g)
+{
+    const auto accent = ui::slotAccent (slot);
+    auto area = getLocalBounds().toFloat();
+    g.setColour (theme::panel);
+    g.fillRoundedRectangle (area, 12.0f);
+    if (view.multisample == nullptr || view.multisample->regions.empty())
+    {
+        g.setColour (theme::textMuted);
+        g.setFont (theme::font (12.0f, true));
+        g.drawText ("NO MULTISAMPLE", area, juce::Justification::centred);
+        return;
+    }
+    const auto& ms = *view.multisample;
+
+    // Keys across (the mapped range, padded to whole octaves), velocity up; a C label every octave
+    int lo = 127, hi = 0;
+    for (const auto& r : ms.regions)
+    {
+        lo = juce::jmin (lo, r.loKey);
+        hi = juce::jmax (hi, r.hiKey);
+    }
+    lo = juce::jmax (0, lo - lo % 12);
+    hi = juce::jmin (127, hi + 11 - hi % 12);
+    auto plot = area.reduced (14.0f, 12.0f);
+    auto labels = plot.removeFromBottom (14.0f);
+    plot.removeFromBottom (4.0f);
+    const float keyW = plot.getWidth() / (float) (hi - lo + 1);
+    auto keyX = [&] (int key) { return plot.getX() + (float) (key - lo) * keyW; };
+    auto velY = [&] (int vel) { return plot.getBottom() - plot.getHeight() * (float) vel / 127.0f; };
+
+    g.setFont (theme::font (10.0f, true));
+    for (int c = lo; c <= hi; c += 12)
+    {
+        g.setColour (theme::panelBorder);
+        g.drawVerticalLine ((int) keyX (c), plot.getY(), plot.getBottom());
+        g.setColour (theme::textMuted);
+        g.drawText ("C" + juce::String (c / 12 - 1), juce::Rectangle<float> (keyX (c), labels.getY(), 30.0f, labels.getHeight()),
+                    juce::Justification::centredLeft);
+    }
+
+    // Regions: translucent, so overlapping layers build up; a tick at each root key
+    for (const auto& r : ms.regions)
+    {
+        const juce::Rectangle<float> box (keyX (r.loKey), velY (r.hiVel), (float) (r.hiKey - r.loKey + 1) * keyW,
+                                          velY (r.loVel - 1) - velY (r.hiVel));
+        g.setColour (accent.withAlpha (0.16f));
+        g.fillRect (box.reduced (0.5f));
+        g.setColour (accent.withAlpha (0.7f));
+        g.drawRect (box.reduced (0.5f), 1.0f);
+        if (r.keyCenter >= r.loKey && r.keyCenter <= r.hiKey)
+            g.fillRect (juce::Rectangle<float> (keyX (r.keyCenter), box.getBottom() - 4.0f, juce::jmax (2.0f, keyW), 4.0f));
+    }
+
+    juce::String info = juce::String (ms.regions.size()) + " regions";
+    if (ms.layers > 1)
+        info << "  ·  " << ms.layers << " layers";
+    if (ms.velocityZones > 1)
+        info << "  ·  " << ms.velocityZones << " vel zones";
+    g.setColour (theme::textStrong);
+    g.setFont (theme::font (11.0f, true));
+    g.drawText (juce::String (ms.name), plot.reduced (6.0f, 4.0f), juce::Justification::topLeft);
+    g.setColour (theme::textMuted);
+    g.setFont (theme::font (10.0f));
+    g.drawText (info, plot.reduced (6.0f, 4.0f), juce::Justification::topRight);
 }
 
 void SlotPreview::paintContent (juce::Graphics& g)

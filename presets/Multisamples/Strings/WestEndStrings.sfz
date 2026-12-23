@@ -1,0 +1,5 @@
+// Converted from WestEndStrings.talsmpl (TAL-Sampler). One <group> per TAL sample layer; layers sound together.
+// TAL amp envelope, normalized 0..1 in TAL units (not converted): attack=0.0000 decay=0.0000 sustain=1.0000 release=0.3966
+
+<group> // layer A
+<region> sample=WestEndStrings1.flac pitch_keycenter=72 lokey=0 hikey=127 offset=0 end=8191 loop_mode=loop_continuous loop_start=2960 loop_end=7575 loop_crossfade=0.015135

@@ -28,6 +28,26 @@ struct FmOperator {
     float keyScale = 0.0f;    // -1..1: level per octave away from C4 (1 = halved per octave up, doubled per octave down)
     // Defaults: instant, full sustain, so a carrier follows the oscillator's amp envelope until it is shaped.
     AhdsrEnvelope::Parameters env{0.0f, 0.0f, 0.0f, 1.0f, 0.28f, 0.0f, 0.0f, 0.0f};
+
+    // DX7 operator (used instead of level / velocity / keyScale / env / detuneCents while FmSettings::dx.on).
+    // Raw DX7 values: rates and levels 0..99, curves 0..3 (-LIN -EXP +EXP +LIN), detune -7..7.
+    struct Dx {
+        std::array<std::uint8_t, 4> rate{99, 99, 99, 99}, level{99, 99, 99, 0};
+        std::uint8_t outputLevel = 99, velSens = 0, ampModSens = 0, rateScale = 0;
+        std::uint8_t breakPoint = 39, leftDepth = 0, rightDepth = 0, leftCurve = 0, rightCurve = 0;
+        std::int8_t detune = 0;
+    } dx;
+};
+
+// DX7 voice mode: the operators run the DX7's envelopes, level scaling and log levels, with its pitch
+// envelope and LFO; feedback cells (any modulation from an operator into itself or one numbered above it)
+// use the DX7's feedback scaling (a cell of 1 = DX7 feedback 7, each step down halves it).
+struct DxVoiceSettings {
+    bool on = false;
+    std::array<std::uint8_t, 4> pitchRate{99, 99, 99, 99}, pitchLevel{50, 50, 50, 50};
+    std::uint8_t lfoSpeed = 35, lfoDelay = 0, lfoPmd = 0, lfoAmd = 0, lfoWave = 0, pitchModSens = 3;
+    bool lfoSync = true, oscSync = true;
+    std::int8_t transpose = 0; // semitones (DX7 transpose - 24), equal tempered
 };
 
 using FmMatrix = std::array<std::array<float, kNumFmOps>, kNumFmOps>;
@@ -40,6 +60,7 @@ struct FmSettings {
     FmMatrix mod{};
     std::array<float, kNumFmOps> out{}; // 0..1: how much of each operator is heard
     std::array<FmOperator, kNumFmOps> ops{};
+    DxVoiceSettings dx;
 
     FmSettings() { out[0] = 1.0f; } // a plain sine until operators are routed
 };

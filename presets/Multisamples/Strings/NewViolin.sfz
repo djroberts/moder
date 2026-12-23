@@ -1,0 +1,5 @@
+// Converted from NewViolin.talsmpl (TAL-Sampler). One <group> per TAL sample layer; layers sound together.
+// TAL amp envelope, normalized 0..1 in TAL units (not converted): attack=0.1255 decay=0.0000 sustain=1.0000 release=0.5973
+
+<group> // layer A
+<region> sample=NewViolin_S1.flac pitch_keycenter=60 lokey=0 hikey=127 offset=0 end=16383 loop_mode=loop_continuous loop_start=5074 loop_end=16089 loop_crossfade=0.108787

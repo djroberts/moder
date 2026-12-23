@@ -96,6 +96,25 @@ namespace
             }
     }
 
+    // Multisample mode: mirrors the folder tree; every .sfz is an item.
+    void addMultisampleMenu (juce::PopupMenu& menu, const juce::File& dir, std::vector<juce::File>& targets, int depth)
+    {
+        if (depth < 6)
+            for (const auto& sub : sortedChildren (dir, juce::File::findDirectories))
+            {
+                juce::PopupMenu subMenu;
+                addMultisampleMenu (subMenu, sub, targets, depth + 1);
+                if (subMenu.getNumItems() > 0)
+                    menu.addSubMenu (sub.getFileName(), subMenu);
+            }
+
+        for (const auto& f : sortedChildren (dir, juce::File::findFiles, "*.sfz;*.SFZ"))
+        {
+            targets.push_back (f);
+            menu.addItem ((int) targets.size(), f.getFileNameWithoutExtension());
+        }
+    }
+
     float raw (ModerProcessor& p, const juce::String& id) { return p.state().getRawParameterValue (id)->load(); }
 }
 
@@ -236,12 +255,12 @@ SlotCard::SlotCard (ModerProcessor& p, int s)
     refresh();
 }
 
-SlotCard::WarpRow::WarpRow (juce::AudioProcessorValueTreeState& state, int slot, int stage, juce::Colour colour)
-    : mode (state, params::warpModeId (slot, stage), colour,
+SlotCard::WarpRow::WarpRow (juce::AudioProcessorValueTreeState& state, int slotIndex, int stage, juce::Colour colour)
+    : mode (state, params::warpModeId (slotIndex, stage), colour,
             "Modifier " + juce::String (stage + 1) + ". Spectral modes rebuild the table (baked in the background), phase modes bend "
             "the phase before the table is read, amplitude modes shape the value that was read. Within each kind the stages "
             "apply in order; the kinds apply in that order too"),
-      source (state, params::warpSourceId (slot, stage), colour,
+      source (state, params::warpSourceId (slotIndex, stage), colour,
               "Source slot: its output drives this stage. It has to be an earlier slot; a slot at level 0 that is used as a "
               "source is silent but still modulates")
 {
@@ -255,8 +274,8 @@ SlotCard::WarpRow::WarpRow (juce::AudioProcessorValueTreeState& state, int slot,
     }
     amount.setTooltip ("Amount");
     second.setTooltip ("Second parameter: what it does depends on the mode (ratio, harmonic, asymmetry, mix, centre ...)");
-    amountAttachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (state, params::warpAmountId (slot, stage), amount);
-    secondAttachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (state, params::warpSecondId (slot, stage), second);
+    amountAttachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (state, params::warpAmountId (slotIndex, stage), amount);
+    secondAttachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (state, params::warpSecondId (slotIndex, stage), second);
 }
 
 int SlotCard::currentType() const
@@ -266,7 +285,10 @@ int SlotCard::currentType() const
 
 ModerProcessor::SourceKind SlotCard::currentKind() const
 {
-    return currentType() == params::TypeWavetable ? ModerProcessor::SourceKind::Wavetable : ModerProcessor::SourceKind::Waveform;
+    const int t = currentType();
+    return t == params::TypeWavetable     ? ModerProcessor::SourceKind::Wavetable
+         : t == params::TypeMultisample ? ModerProcessor::SourceKind::Multisample
+                                          : ModerProcessor::SourceKind::Waveform;
 }
 
 void SlotCard::ensureFm()
@@ -283,6 +305,8 @@ void SlotCard::ensureFm()
     };
     addChildComponent (*fmView);
     addChildComponent (*fmOps);
+    dxPill = std::make_unique<DxVoicePill> (processor, slot, accent);
+    addChildComponent (*dxPill);
     fmOps->sendLookAndFeelChange();   // built unparented: let its sliders pick up the editor's value boxes
 }
 
@@ -294,10 +318,20 @@ void SlotCard::refresh()
         ensureFm();
         fmView->refresh();
         fmOps->refresh();
+        dxPill->refresh();
+    }
+    {
+        const bool showPill = t == params::TypeFm && (dxLibrary->hasFolder() || processor.fmIsDx (slot));
+        if (dxPill != nullptr && showPill != dxPillShown)
+        {
+            dxPillShown = showPill;
+            dxPill->setVisible (showPill);
+            resized();
+        }
     }
     if (t != params::TypeCustom && sculpt.isVisible())   // the type was changed away from under the editor
         closeSculpt();
-    const bool isFile = t == params::TypeWaveform || t == params::TypeWavetable;
+    const bool isFile = t == params::TypeWaveform || t == params::TypeWavetable || t == params::TypeMultisample;
     const int sh = juce::roundToInt (raw (processor, params::keyId (slot, "shape")));
     const bool uni = juce::roundToInt (raw (processor, params::keyId (slot, "unison"))) > 1;
     const bool stk = raw (processor, params::keyId (slot, "stack_on")) > 0.5f;
@@ -334,9 +368,11 @@ void SlotCard::refresh()
         fmPreset.setVisible (isFm);
         fmAmount.setVisible (isFm);
         fmFeedback.setVisible (isFm);
-        phase.setVisible (! isNoise && ! isFm);
+        const bool isMs = t == params::TypeMultisample;
+        phase.setVisible (! isNoise && ! isFm && ! isMs);
         octave.slider.setTooltip (isNoise ? "Noise rate in octaves, on top of Key Track (plain steps, no phase lock: noise has its own clock)"
                                   : isFm  ? "Octave of the FM slot: every operator's ratio is relative to this pitch"
+                                  : isMs  ? "Multisample octave: transposes the samples, and picks the regions for the transposed note"
                                           : "Slot octave: plays at 2^octave times the oscillator pitch, locked to the shared phase");
         semitones.slider.setTooltip (isNoise ? "Noise rate in semitones, on top of the octave"
                                      : isFm  ? "Semitones of the FM slot above the octave (just intonation), the operators follow"
@@ -386,7 +422,9 @@ void SlotCard::refresh()
     if (isFile)
     {
         const auto st = processor.slotStatus (slot, currentKind());
-        source.setText (juce::String (st.name), t == params::TypeWavetable ? "Choose a wavetable..." : "Choose a waveform...");
+        source.setText (juce::String (st.name), t == params::TypeWavetable     ? "Choose a wavetable..."
+                                                : t == params::TypeMultisample ? "Choose a multisample (.sfz)..."
+                                                                               : "Choose a waveform...");
         if (st.loading)
             text = "Loading...";
         else if (! st.error.empty())
@@ -394,6 +432,19 @@ void SlotCard::refresh()
             text = juce::String (st.error);
             error = true;
         }
+        else if (t == params::TypeMultisample && st.regions > 0)
+        {
+            text = juce::String (st.regions) + (st.regions == 1 ? " region" : " regions");
+            if (st.layers > 1)
+                text << ", " << st.layers << " layers";
+            if (st.velocityZones > 1)
+                text << ", " << st.velocityZones << " velocity zones";
+            text << "  -  volume from the oscillator's envelope";
+            if (! st.warnings.empty())
+                text << ". Not supported: " << juce::String (st.warnings.size()) << " opcodes";
+        }
+        else if (t == params::TypeMultisample)
+            text = "Pick an .sfz from the presets folder or browse";
         else if (st.numFrames > 1)
             text = juce::String (st.numFrames) + " frames  -  Index morphs between them";
         else if (st.numFrames == 1 && t == params::TypeWavetable)
@@ -429,6 +480,19 @@ void SlotCard::refresh()
         text = juce::String (blurbs[nt]) + " Octave / Semi set the rate; Key Trk 0 keeps every note the same."
                + (warpPage ? " Warp: amplitude stages only." : "");
     }
+    else if (t == params::TypeFm && processor.fmIsDx (slot))
+    {
+        static const char* const waves[] = { "triangle", "saw down", "saw up", "square", "sine", "S&H" };
+        int fb = 0;
+        for (int k = 0; k < params::kNumFmOps; ++k)
+            for (int j = 0; j <= k; ++j)
+                fb = juce::jmax (fb, dx7::feedbackFromCell (processor.fmRoute (slot, k, j)));
+        const int pmd = juce::roundToInt (processor.fmVoiceValue (slot, params::FmvLfoPmd));
+        const int amd = juce::roundToInt (processor.fmVoiceValue (slot, params::FmvLfoAmd));
+        text = "DX7 mode: its envelopes, levels and scaling. Feedback " + juce::String (fb) + ", LFO "
+               + waves[juce::jlimit (0, 5, juce::roundToInt (processor.fmVoiceValue (slot, params::FmvLfoWave)))]
+               + (pmd > 0 || amd > 0 ? " (PMD " + juce::String (pmd) + ", AMD " + juce::String (amd) + ")" : juce::String (" (off)"));
+    }
     else if (t == params::TypeFm)
         text = "Six operators, any routing: drag a matrix cell, OUT is heard, the diagonal is feedback. "
                "Click a row number to edit it.";
@@ -462,6 +526,9 @@ void SlotCard::paint (juce::Graphics& g)
         g.fillRoundedRectangle (lp, 8.0f);
         g.setColour (on ? accent.withAlpha (0.22f) : theme::panelBorder);
         g.drawRoundedRectangle (lp, 8.0f, 1.0f);
+        g.setColour (theme::textMuted.withMultipliedAlpha (on ? 1.0f : theme::disabledAlpha));
+        g.setFont (theme::font (10.5f, true));
+        g.drawText ("LANES", lanesTitle, juce::Justification::centredLeft);
     }
 
     // Header: icon + name
@@ -634,7 +701,8 @@ void SlotCard::resized()
         lanesPanel = b.removeFromBottom (h);
         b.removeFromBottom (4);
         auto inner = lanesPanel.reduced (6, 4);
-        const int kw = juce::jmin (56, inner.getWidth() / kNumLanes);
+        lanesTitle = inner.removeFromTop (14).withTrimmedLeft (4);
+        const int kw = juce::jmin (46, inner.getWidth() / kNumLanes);
         inner = inner.withSizeKeepingCentre (kw * kNumLanes, inner.getHeight());
         laneMask.setBounds (inner.getX(), inner.getY() - 1, inner.getWidth(), 16);
         auto knobs = inner;
@@ -672,6 +740,11 @@ void SlotCard::resized()
     else if (source.isVisible())
     {
         source.setBounds (left.removeFromTop (30));
+        left.removeFromTop (8);
+    }
+    else if (dxPill != nullptr && dxPillShown)
+    {
+        dxPill->setBounds (left.removeFromTop (30));
         left.removeFromTop (8);
     }
     statusArea = left;
@@ -741,6 +814,7 @@ void SlotCard::showPage (bool warp)
 // A noise slot has no unison or stack, and only some warp stages (the amplitude ones). Its bottom band is SPECTRUM | WARP:
 // the preview shows the noise, the spectrum panel its spectrum.
 // An FM slot has no warp: its bottom band is OPERATOR (the operator editor) | UNISON, the matrix takes the preview's place.
+// A multisample slot has no warp either: its bottom band is the unison page alone, the preview shows its key map.
 bool SlotCard::unisonShown() const
 {
     return ! isNoiseSlot() && (isFmSlot() ? fmUnisonPage : ! warpPage);
@@ -759,13 +833,14 @@ void SlotCard::applyNoiseLayout()
 {
     const bool noise = isNoiseSlot();
     const bool fm = isFmSlot();
-    if (fm && warpPage)
+    const bool ms = isMultisampleSlot();
+    if ((fm || ms) && warpPage)
     {
-        warpPage = false;   // no warp page for FM (switching back shows the unison page)
+        warpPage = false;   // no warp page for FM or multisamples (switching back shows the unison page)
         groupTabs.setSelected (0);
         noiseTabs.setSelected (0);
     }
-    groupTabs.setVisible (! noise && ! fm);
+    groupTabs.setVisible (! noise && ! fm && ! ms);   // a multisample has only the unison page: no tabs
     fmTabs.setVisible (fm);
     noiseTabs.setVisible (noise);
     preview.setVisible (! noise && ! fm);
@@ -793,19 +868,22 @@ void SlotCard::applyNoiseLayout()
 void SlotCard::showSourceMenu()
 {
     const auto kind = currentKind();
-    const auto root = ModerProcessor::presetRoot();
+    const bool multisample = kind == ModerProcessor::SourceKind::Multisample;
+    const auto root = multisample ? ModerProcessor::multisampleRoot() : ModerProcessor::wavetableRoot();
 
     auto targets = std::make_shared<std::vector<juce::File>>();
     juce::PopupMenu menu;
     if (root.isDirectory())
     {
-        if (kind == ModerProcessor::SourceKind::Wavetable)
+        if (multisample)
+            addMultisampleMenu (menu, root, *targets, 0);
+        else if (kind == ModerProcessor::SourceKind::Wavetable)
             addWavetableMenu (menu, root, *targets, 0);
         else
             addWaveformMenu (menu, root, *targets, 0);
     }
     else
-        menu.addItem (-1, "No presets at " + root.getFullPathName(), false);
+        menu.addItem (-1, (multisample ? "No multisamples at " : "No wavetables at ") + root.getFullPathName(), false);
 
     menu.addSeparator();
     menu.addItem (kBrowseId, "Browse...");
@@ -828,12 +906,14 @@ void SlotCard::showSourceMenu()
 void SlotCard::browse (ModerProcessor::SourceKind kind)
 {
     const bool wavetable = kind == ModerProcessor::SourceKind::Wavetable;
+    const bool multisample = kind == ModerProcessor::SourceKind::Multisample;
     auto start = processor.slotSource (slot, kind);
     if (start == juce::File {})
-        start = ModerProcessor::presetRoot();
+        start = multisample ? ModerProcessor::multisampleRoot() : ModerProcessor::wavetableRoot();
 
-    chooser = std::make_unique<juce::FileChooser> (wavetable ? "Choose a wavetable (.wav or folder)" : "Choose a single-cycle waveform",
-                                                   start, "*.wav");
+    chooser = std::make_unique<juce::FileChooser> (multisample ? "Choose a multisample (.sfz)"
+                                                   : wavetable ? "Choose a wavetable (.wav or folder)" : "Choose a single-cycle waveform",
+                                                   start, multisample ? "*.sfz" : "*.wav");
     auto flags = juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles;
     if (wavetable)
         flags |= juce::FileBrowserComponent::canSelectDirectories;

@@ -1,7 +1,9 @@
 #pragma once
 
 #include "moder/AnalogModels.h"
+#include "moder/Dx7.h"
 #include "moder/Fm.h"
+#include "moder/Multisample.h"
 #include "moder/Noise.h"
 #include "moder/Oversample.h"
 #include "moder/Unison.h"
@@ -68,6 +70,12 @@ struct GeneratorSlot {
     // Each operator has its own envelope, triggered with the note (SlotOscillator::noteOn / noteOff).
     bool fm = false;
     FmSettings fmSettings;
+    // Multisample: plays the regions of an SFZ instrument (see Multisample.h) instead of `table` (which must still
+    // be non-null so the slot counts as active). The regions are picked at note start from the played pitch
+    // (oscillator and slot transposition included) and the velocity; each runs at its own sample rate and follows
+    // the pitch from there (glide, bends). Volume comes from the oscillator's envelope. Unison and stack play
+    // detuned / stacked copies of the regions (each with its own playhead); phase, pulse width and warps do not apply.
+    const Multisample* multisample = nullptr;
     std::uint8_t lanes = 1;     // the oscillator lanes this slot feeds (bit l = lane l; 0 = none)
     std::array<float, kNumLanes> laneGain{1.0f, 1.0f, 1.0f, 1.0f}; // send level into each lane it feeds
 };
@@ -103,6 +111,7 @@ struct SlotRamp {
     const FmSettings* fm = nullptr; // set: an FM slot (GeneratorSlot::fm). The values below override its own
     float fmAmount = 1.0f, fmFeedback = 0.0f;   // (the modulation matrix moves them; ramped by the oscillator)
     std::array<float, kNumFmOps> fmLevel{};
+    const Multisample* multisample = nullptr; // as GeneratorSlot::multisample
     std::uint8_t lanes = 1; // as GeneratorSlot::lanes
     std::array<float, kNumLanes> laneGain{1.0f, 1.0f, 1.0f, 1.0f}; // as GeneratorSlot::laneGain
 
@@ -161,21 +170,38 @@ public:
     }
 
     // Note start / end for the FM operators' envelopes (every slot's, so a slot switched to FM mid-note waits for the next one).
+    // Multisample slots pick their regions again at the next chunk.
     void noteOn(float velocity) noexcept {
         velocity_ = std::clamp(velocity, 0.0f, 1.0f);
-        for (auto& f : fm_)
+        for (auto& m : samples_) {
+            m.start = true;
+            m.released = false;
+        }
+        for (auto& f : fm_) {
             for (auto& e : f.env)
                 e.noteOn();
+            f.dxStart = true;
+            f.dxReleased = false;
+        }
     }
     void noteOff() noexcept {
-        for (auto& f : fm_)
+        for (auto& m : samples_)
+            m.released = true; // loop_sustain regions play on past their loop
+        for (auto& f : fm_) {
             for (auto& e : f.env)
                 e.noteOff();
+            for (auto& e : f.dxEnv)
+                e.keyUp();
+            f.dxPitch.keyUp();
+            f.dxReleased = true;
+        }
     }
     void resetEnvelopes() noexcept {
-        for (auto& f : fm_)
+        for (auto& f : fm_) {
             for (auto& e : f.env)
                 e.reset();
+            f.dxReady = false;
+        }
     }
 
     void setFrequency(double hz) noexcept { increment_ = hz / sampleRate_; }
@@ -293,6 +319,13 @@ public:
 
             if (s.fm != nullptr) {
                 renderFm(si, s, left, right, n, isSource[si]);
+                spread();
+                continue;
+            }
+
+            if (s.multisample != nullptr) {
+                wasOversampled_[si] = false;
+                renderMultisample(si, s, left, right, n, isSource[si]);
                 spread();
                 continue;
             }
@@ -535,7 +568,7 @@ public:
                         } else {
                             const float noise = set.needNoise ? static_cast<float>(2.0 * nextRandom() - 1.0) : 0.0f;
                             const float jFrac = static_cast<float>(j * osInv);
-                            auto readQ = [&](double p) { return readAt(p, idx); };
+                            auto readQ = [&](double pq) { return readAt(pq, idx); };
                             auto modAt = [&](int src) { // another slot's output, interpolated up to this rate
                                 const auto& m = mono_[static_cast<size_t>(src)];
                                 const float a0 = m[static_cast<size_t>(i)], a1 = m[static_cast<size_t>(std::min(i + 1, n - 1))];
@@ -543,8 +576,8 @@ public:
                             };
                             auto phaseChain = [&](double p0) {
                                 double q = p0;
-                                for (int k = 0; k < set.nPhase; ++k) {
-                                    const auto& st = set.phase[static_cast<size_t>(k)];
+                                for (int st_i = 0; st_i < set.nPhase; ++st_i) {
+                                    const auto& st = set.phase[static_cast<size_t>(st_i)];
                                     q = st.apply(q, readQ, static_cast<double>(noise), warpUsesSource(st.mode) ? static_cast<double>(modAt(st.src)) : 0.0);
                                 }
                                 return q;
@@ -619,7 +652,176 @@ private:
         bool primed = false;                   // false: the next chunk starts its ramps at their end
         float amount = 0.0f, feedback = 0.0f;  // last chunk's values (ramp starts)
         std::array<float, kNumFmOps> level{};
+        // DX7 mode (FmSettings::dx): the DX7's envelopes, pitch envelope and LFO, set up at the note's first chunk
+        std::array<dx7::Envelope, kNumFmOps> dxEnv{};
+        dx7::PitchEnvelope dxPitch;
+        dx7::Lfo dxLfo;
+        bool dxStart = false;    // a note started: (re)initialise at the next chunk
+        bool dxReady = false;    // initialised for the current note
+        bool dxReleased = false; // the note was released before (or since) the setup
     };
+
+public:
+    static constexpr int kMaxSampleLayers = 16; // regions one multisample slot plays at once
+private:
+    // A multisample slot's playing regions.
+    struct SamplePlayer {
+        const SampleRegion* region = nullptr;
+        std::array<double, kMaxUnison> pos{}; // frames into the sample, per unison / stack voice
+        std::array<bool, kMaxUnison> done{};
+        float gainL = 1.0f, gainR = 1.0f;
+    };
+    struct SampleState {
+        std::array<SamplePlayer, kMaxSampleLayers> player{};
+        int count = 0;
+        const Multisample* set = nullptr; // what the players point into (a new set restarts them)
+        bool start = true;                // a note started: pick the regions at the next chunk
+        bool released = false;
+        int voices = 0;                   // unison / stack voices the playheads are set up for
+    };
+
+    // Adds a multisample slot's output (see GeneratorSlot::multisample) to left / right; with `source`, its unpanned output to mono_.
+    void renderMultisample(size_t si, const SlotRamp& s, float* left, float* right, int n, bool source) noexcept {
+        auto& st = samples_[si];
+        const auto& ms = *s.multisample;
+        const int octave = std::clamp(s.octave, kMinSlotOctave, kMaxSlotOctave);
+        const int semitone = std::clamp(s.semitones, 0, kNumSlotSemitones - 1);
+        const double octMul = std::exp2(static_cast<double>(octave)) * kJustRatios[static_cast<size_t>(semitone)];
+        const double hz = std::max(increment_ * sampleRate_ * octMul, 1.0e-3);
+        const double played = 69.0 + 12.0 * std::log2(hz / 440.0); // fractional MIDI note
+
+        std::array<UnisonVoice, kMaxUnison> layout;
+        const int voices = layoutUnison(s.unisonSettings(), layout);
+        if (st.start || st.set != &ms) {
+            st.start = false;
+            st.voices = voices;
+            st.set = &ms;
+            st.count = 0;
+            const int key = std::clamp(static_cast<int>(std::lround(played)), 0, 127);
+            const int vel = std::clamp(static_cast<int>(std::lround(velocity_ * 127.0f)), 1, 127);
+            const float v = static_cast<float>(vel) / 127.0f;
+            for (const auto& r : ms.regions) {
+                if (!r.matches(key, vel) || st.count >= kMaxSampleLayers)
+                    continue;
+                auto& p = st.player[static_cast<size_t>(st.count++)];
+                p.region = &r;
+                p.pos.fill(static_cast<double>(r.start));
+                p.done.fill(false);
+                const float g = r.gain * (1.0f - r.velTrack + r.velTrack * v * v);
+                p.gainL = g * std::sqrt(1.0f - r.pan);
+                p.gainR = g * std::sqrt(1.0f + r.pan);
+            }
+        }
+
+        const float invN = 1.0f / static_cast<float>(n);
+        const float dLevel = (s.levelEnd - s.levelStart) * invN;
+        const float dPan = (s.panEnd - s.panStart) * invN;
+        for (int i = 0; i < n; ++i) {
+            const float pan = std::clamp(s.panStart + dPan * static_cast<float>(i), -1.0f, 1.0f);
+            const float gain = s.levelStart + dLevel * static_cast<float>(i);
+            panL_[static_cast<size_t>(i)] = gain * std::sqrt(1.0f - pan);
+            panR_[static_cast<size_t>(i)] = gain * std::sqrt(1.0f + pan);
+        }
+
+        if (voices != st.voices) { // unison changed mid-note: new voices start where the first one is
+            for (int k = 0; k < st.count; ++k) {
+                auto& p = st.player[static_cast<size_t>(k)];
+                for (int v = st.voices; v < voices; ++v) {
+                    p.pos[static_cast<size_t>(v)] = p.pos[0];
+                    p.done[static_cast<size_t>(v)] = p.done[0];
+                }
+            }
+            st.voices = voices;
+        }
+
+        for (int kv = 0; kv < st.count * voices; ++kv) { // every region, in every unison / stack voice
+            const int vi = kv % voices;
+            auto& p = st.player[static_cast<size_t>(kv / voices)];
+            const auto& voice = layout[static_cast<size_t>(vi)];
+            auto& pos = p.pos[static_cast<size_t>(vi)];
+            if (p.done[static_cast<size_t>(vi)])
+                continue;
+            const auto& r = *p.region;
+            const auto& b = ms.samples[static_cast<size_t>(r.sample)];
+            const double semis = (played - static_cast<double>(r.keyCenter)) * static_cast<double>(r.keyTrack) + static_cast<double>(r.tuneCents) / 100.0;
+            const double rate = std::exp2(semis / 12.0) * voice.rate * b.sampleRate / sampleRate_;
+            const bool looping = r.loops() && !(r.loop == SampleLoop::Sustain && st.released);
+            const double loopLen = static_cast<double>(r.loopEnd - r.loopStart + 1);
+            const double xfLen = static_cast<double>(r.crossfade);
+            const double xfStart = r.crossfade > 0 ? static_cast<double>(r.loopEnd) + 1.0 - xfLen : 1.0e300;
+            const float* dl = b.left.data();
+            const float* dr = b.stereo() ? b.right.data() : dl;
+            // A frame of the sample; past the loop end it wraps into the loop while looping, else it holds the ends
+            auto at = [&](const float* d, int idx) {
+                if (looping && idx > r.loopEnd)
+                    idx -= r.loopEnd - r.loopStart + 1;
+                return d[std::clamp(idx, r.start, r.end)];
+            };
+            auto hermite = [&](const float* d, int i0, float t) {
+                const float xm = at(d, i0 - 1), x0 = at(d, i0), x1 = at(d, i0 + 1), x2 = at(d, i0 + 2);
+                const float c1 = 0.5f * (x1 - xm);
+                const float c2 = xm - 2.5f * x0 + 2.0f * x1 - 0.5f * x2;
+                const float c3 = 0.5f * (x2 - xm) + 1.5f * (x0 - x1);
+                return ((c3 * t + c2) * t + c1) * t + x0;
+            };
+            for (int i = 0; i < n; ++i) {
+                if (looping) {
+                    while (pos >= static_cast<double>(r.loopEnd) + 1.0)
+                        pos -= loopLen;
+                } else if (pos > static_cast<double>(r.end)) {
+                    p.done[static_cast<size_t>(vi)] = true;
+                    break;
+                }
+                const int i0 = static_cast<int>(pos);
+                const float t = static_cast<float>(pos - static_cast<double>(i0));
+                float vl = hermite(dl, i0, t);
+                float vr = dr != dl ? hermite(dr, i0, t) : vl;
+                if (looping && pos >= xfStart) {
+                    // Loop crossfade: fade (equal power) into the audio one loop length back, which runs on into loopStart
+                    const double back = pos - loopLen;
+                    const int j0 = static_cast<int>(back);
+                    const float u = static_cast<float>(back - static_cast<double>(j0));
+                    const float x = static_cast<float>((pos - xfStart) / xfLen);
+                    const float out = std::cos(x * 1.5707963f), in = std::sin(x * 1.5707963f);
+                    const float bl = hermite(dl, j0, u);
+                    vl = vl * out + bl * in;
+                    vr = dr != dl ? vr * out + hermite(dr, j0, u) * in : vl;
+                }
+                const float l = vl * p.gainL * voice.gainL;
+                const float rr = vr * p.gainR * voice.gainR;
+                left[i] += l * panL_[static_cast<size_t>(i)];
+                right[i] += rr * panR_[static_cast<size_t>(i)];
+                if (source)
+                    mono_[si][static_cast<size_t>(i)] += 0.5f * (l + rr);
+                pos += rate;
+            }
+        }
+    }
+
+    // DX7 mode note setup: key and velocity scaling, envelopes, LFO. `baseHz`: the transposed slot pitch.
+    // A retrigger (the note restarts while the voice still sounds) keeps the envelopes' current levels.
+    void dxNoteStart(FmState& st, const FmSettings& fs, double baseHz) noexcept {
+        const bool retrigger = st.dxReady;
+        const int midinote = std::clamp(static_cast<int>(std::lround(69.0 + 12.0 * std::log2(std::max(baseHz, 1.0) / 440.0))), 0, 127);
+        const int vel = std::clamp(static_cast<int>(std::lround(velocity_ * 127.0f)), 0, 127);
+        for (size_t k = 0; k < static_cast<size_t>(kNumFmOps); ++k) {
+            const auto& d = fs.ops[k].dx;
+            const int ol = dx7::operatorOutLevel(d.outputLevel, midinote, vel, d.breakPoint, d.leftDepth, d.rightDepth,
+                                                 d.leftCurve, d.rightCurve, d.velSens);
+            st.dxEnv[k].init(d.rate, d.level, ol, dx7::scaleRate(midinote, d.rateScale), sampleRate_, retrigger);
+        }
+        const auto& x = fs.dx;
+        st.dxPitch.init(x.pitchRate, x.pitchLevel, sampleRate_, retrigger);
+        st.dxLfo.set(x.lfoSpeed, x.lfoDelay, x.lfoWave, x.lfoSync, sampleRate_);
+        st.dxLfo.keyDown(nextRandom());
+        if (st.dxReleased) {
+            for (auto& e : st.dxEnv)
+                e.keyUp();
+            st.dxPitch.keyUp();
+        }
+        st.dxStart = false;
+        st.dxReady = true;
+    }
 
     // Adds an FM slot's output (see GeneratorSlot::fm) to left / right; with `source`, its unpanned output to mono_.
     void renderFm(size_t si, const SlotRamp& s, float* left, float* right, int n, bool source) noexcept {
@@ -630,6 +832,12 @@ private:
         const double slotInc = increment_ * std::exp2(static_cast<double>(octave)) * kJustRatios[static_cast<size_t>(semitone)];
         const double octFromC4 = std::log2(std::max(slotInc * sampleRate_, 1.0e-3) / 261.6255653005986);
         constexpr auto kOps = static_cast<size_t>(kNumFmOps);
+        const bool dx = fs.dx.on;
+        const double dxInc = slotInc * std::exp2(static_cast<double>(fs.dx.transpose) / 12.0); // the DX7's transposed note
+        // A DX7 note restarting on a voice that still sounds keeps its phases and last outputs too (no step)
+        const bool dxRetrigger = dx && st.dxStart && st.dxReady;
+        if (dx && (st.dxStart || !st.dxReady))
+            dxNoteStart(st, fs, dxInc * sampleRate_);
 
         // Unison / stack: every voice is a whole copy of the operators at its own rate
         std::array<UnisonVoice, kMaxUnison> layout;
@@ -643,8 +851,11 @@ private:
             for (int v = st.voices; v < kMaxUnison; ++v) {
                 auto& fv = st.voice[static_cast<size_t>(v)];
                 const bool centre = v < voices && layout[static_cast<size_t>(v)].centre;
+                if (dxRetrigger && v < voices) // (voices beyond those that played are seeded as usual)
+                    continue;
+                const bool keep = dx && !fs.dx.oscSync && centre; // DX7 key sync off: the operators run freely
                 for (size_t k = 0; k < kOps; ++k)
-                    fv.phase[k] = centre ? 0.0 : static_cast<double>(rnd) * nextRandom();
+                    fv.phase[k] = keep ? fv.phase[k] : centre ? 0.0 : static_cast<double>(rnd) * nextRandom();
                 fv.out.fill(0.0f);
                 fv.prev.fill(0.0f);
             }
@@ -657,12 +868,19 @@ private:
         std::array<bool, kNumFmOps> on{};
         for (size_t k = 0; k < kOps; ++k) {
             const auto& op = fs.ops[k];
-            const double detune = std::exp2(static_cast<double>(op.detuneCents) / 1200.0);
-            inc[k] = (op.fixed ? static_cast<double>(std::max(op.fixedHz, 0.0f)) / sampleRate_
-                               : slotInc * static_cast<double>(std::clamp(op.ratio, 0.0f, 64.0f))) * detune;
-            const float vel = std::clamp(op.velocity, 0.0f, 1.0f);
-            const float key = std::clamp(static_cast<float>(std::exp2(-static_cast<double>(op.keyScale) * octFromC4)), 0.0f, 4.0f);
-            gain[k] = (1.0f - vel + vel * velocity_) * key;
+            if (dx) {
+                const double det = std::exp2(dx7::detuneOctaves(op.dx.detune + 7, dxInc * sampleRate_, op.fixed));
+                inc[k] = (op.fixed ? static_cast<double>(std::max(op.fixedHz, 0.0f)) / sampleRate_
+                                   : dxInc * static_cast<double>(std::clamp(op.ratio, 0.0f, 64.0f))) * det;
+                gain[k] = 1.0f; // velocity and key scaling are in the DX7 envelope's level
+            } else {
+                const double detune = std::exp2(static_cast<double>(op.detuneCents) / 1200.0);
+                inc[k] = (op.fixed ? static_cast<double>(std::max(op.fixedHz, 0.0f)) / sampleRate_
+                                   : slotInc * static_cast<double>(std::clamp(op.ratio, 0.0f, 64.0f))) * detune;
+                const float vel = std::clamp(op.velocity, 0.0f, 1.0f);
+                const float key = std::clamp(static_cast<float>(std::exp2(-static_cast<double>(op.keyScale) * octFromC4)), 0.0f, 4.0f);
+                gain[k] = (1.0f - vel + vel * velocity_) * key;
+            }
             st.env[k].setParameters(op.env);
             on[k] = s.fmLevel[k] > 0.0f || st.level[k] > 0.0f;
         }
@@ -681,6 +899,10 @@ private:
         std::array<std::array<float, kNumFmOps>, kNumFmOps> srcAmt{};
         std::array<int, kNumFmOps> nSrc{};
         std::array<float, kNumFmOps> self{};
+        // DX7 mode: modulation from an operator numbered at or below the target is feedback (its last two outputs, averaged)
+        std::array<std::array<std::uint8_t, kNumFmOps>, kNumFmOps> fbIdx{};
+        std::array<std::array<float, kNumFmOps>, kNumFmOps> fbAmt{};
+        std::array<int, kNumFmOps> nFb{};
         double maxInc = 0.0;
         bool modulates = false;
         for (size_t k = 0; k < kOps; ++k) {
@@ -693,6 +915,10 @@ private:
                     continue;
                 if (j == k) {
                     self[k] = a;
+                    modulates = modulates || s.fmFeedback > 0.0f || st.feedback > 0.0f;
+                } else if (dx && j < k) {
+                    fbIdx[k][static_cast<size_t>(nFb[k])] = static_cast<std::uint8_t>(j);
+                    fbAmt[k][static_cast<size_t>(nFb[k]++)] = a;
                     modulates = modulates || s.fmFeedback > 0.0f || st.feedback > 0.0f;
                 } else {
                     srcIdx[k][static_cast<size_t>(nSrc[k])] = static_cast<std::uint8_t>(j);
@@ -765,13 +991,30 @@ private:
         const float dLevel = (s.levelEnd - s.levelStart) * invN;
         const float dPan = (s.panEnd - s.panStart) * invN;
         constexpr auto kIndex = static_cast<float>(kFmIndexTurns);
-        constexpr auto kFeedback = static_cast<float>(kFmFeedbackTurns * 0.5); // (times the sum of two outputs)
+        // (times the sum of two outputs). DX7: a cell of 1 is its feedback 7, half the averaged output in turns
+        const auto kFeedback = static_cast<float>(dx ? 0.5 : kFmFeedbackTurns * 0.5);
         std::array<float, kNumFmOps> opGain{}, selfGain{};
+        std::array<double, kNumFmOps> opRate{};
+        opRate.fill(1.0);
         for (int i = 0; i < n; ++i) {
             const float fi = static_cast<float>(i);
-            for (size_t k = 0; k < kOps; ++k) {
-                const float e = st.env[k].process(); // (envelopes run at 1x, shared by the voices)
-                opGain[k] = need[k] ? (lvl0[k] + dLvl[k] * fi) * gain[k] * e : 0.0f;
+            if (dx) {
+                // (envelopes and LFO run at 1x, shared by the voices)
+                double lfo = 0.5, delay = 0.0;
+                st.dxLfo.process(lfo, delay);
+                const auto& x = fs.dx;
+                const double pitch = std::exp2(st.dxPitch.process() + dx7::lfoPitch(x.lfoPmd, x.pitchModSens, lfo, delay));
+                for (size_t k = 0; k < kOps; ++k) {
+                    const auto& d = fs.ops[k].dx;
+                    const double l = dx7::lfoAmp(st.dxEnv[k].process(), x.lfoAmd, d.ampModSens, lfo, delay);
+                    opGain[k] = need[k] ? (lvl0[k] + dLvl[k] * fi) * static_cast<float>(0.5 * dx7::levelGain(l)) : 0.0f;
+                    opRate[k] = fs.ops[k].fixed ? 1.0 : pitch;
+                }
+            } else {
+                for (size_t k = 0; k < kOps; ++k) {
+                    const float e = st.env[k].process(); // (envelopes run at 1x, shared by the voices)
+                    opGain[k] = need[k] ? (lvl0[k] + dLvl[k] * fi) * gain[k] * e : 0.0f;
+                }
             }
             const float index = (amt0 + dAmt * fi) * kIndex;
             const float feedback = (fbk0 + dFb * fi) * kFeedback;
@@ -790,7 +1033,7 @@ private:
                     float y = 0.0f;
                     for (int kk = kNumFmOps - 1; kk >= 0; --kk) { // higher operators first: their output is this sample's for lower ones
                         const auto k = static_cast<size_t>(kk);
-                        double ph = fv.phase[k] + vinc[vs][k];
+                        double ph = fv.phase[k] + vinc[vs][k] * opRate[k];
                         ph -= std::floor(ph);
                         fv.phase[k] = ph;
                         const float g = opGain[k] * audible[vs][k];
@@ -801,7 +1044,12 @@ private:
                         float m = 0.0f;
                         for (int q = 0; q < nSrc[k]; ++q)
                             m += fv.out[srcIdx[k][static_cast<size_t>(q)]] * srcAmt[k][static_cast<size_t>(q)];
-                        const double pm = static_cast<double>(m * index + (fv.out[k] + fv.prev[k]) * selfGain[k]);
+                        float fb = 0.0f;
+                        for (int q = 0; q < nFb[k]; ++q) {
+                            const auto fj = fbIdx[k][static_cast<size_t>(q)];
+                            fb += (fv.out[fj] + fv.prev[fj]) * fbAmt[k][static_cast<size_t>(q)];
+                        }
+                        const double pm = static_cast<double>(m * index + (fv.out[k] + fv.prev[k]) * selfGain[k] + fb * feedback);
                         fv.prev[k] = fv.out[k];
                         fv.out[k] = sinTurns(ph + pm) * g;
                         y += fv.out[k] * heard[k];
@@ -840,6 +1088,7 @@ private:
     std::array<std::array<std::array<double, kNumWarpStages>, kMaxUnison>, kNumGeneratorSlots> adaaPrev_{}; // [slot][voice][stage]
     std::array<UnisonState, kNumGeneratorSlots> unison_{};
     std::array<FmState, kNumGeneratorSlots> fm_{};
+    std::array<SampleState, kNumGeneratorSlots> samples_{};
     float velocity_ = 1.0f;
     double sampleRate_ = 48000.0;
     double ratio_ = 0.5;

@@ -1,0 +1,8 @@
+<group>
+<region> sample=humana_001.flac pitch_keycenter=24 lokey=24 hikey=35  
+<region> sample=humana_002.flac pitch_keycenter=36 lokey=36 hikey=47  
+<region> sample=humana_003.flac pitch_keycenter=48 lokey=48 hikey=59  
+<region> sample=humana_004.flac pitch_keycenter=60 lokey=60 hikey=71  
+<region> sample=humana_005.flac pitch_keycenter=72 lokey=72 hikey=83  
+<region> sample=humana_006.flac pitch_keycenter=84 lokey=84 hikey=95  
+<region> sample=humana_007.flac pitch_keycenter=96 lokey=96 hikey=107  

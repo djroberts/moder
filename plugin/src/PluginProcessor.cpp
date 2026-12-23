@@ -235,6 +235,7 @@ ModerProcessor::ModerProcessor()
 
     fieldTemplates_ = makeInsertFieldTemplates();
     fmTemplates_ = makeFmFieldTemplates();
+    fmVoiceTemplates_ = makeFmVoiceTemplates();
     clearFm();
     clearInserts();
     clearBusFx();
@@ -270,19 +271,50 @@ ModerProcessor::ModerProcessor()
         lp.smooth = raw(params::lfoId(l, "smooth"));
         lp.amount = raw(params::lfoId(l, "amount"));
     }
-    for (int q = 1; q <= params::kNumSeqs; ++q) {
-        auto& sp = seqs_[static_cast<size_t>(q - 1)];
-        sp.pattern = raw(params::seqId(q, "pattern"));
-        seqPatternParams_[static_cast<size_t>(q - 1)] = apvts_.getParameter(params::seqId(q, "pattern"));
-        sp.cc = raw(params::seqId(q, "cc"));
-        sp.length = raw(params::seqId(q, "length"));
-        sp.rate = raw(params::seqId(q, "rate"));
-        sp.sync = raw(params::seqId(q, "sync"));
-        sp.division = raw(params::seqId(q, "division"));
-        sp.trigger = raw(params::seqId(q, "trigger"));
-        sp.swing = raw(params::seqId(q, "swing"));
-        sp.glide = raw(params::seqId(q, "glide"));
-        sp.amount = raw(params::seqId(q, "amount"));
+    for (int q = 1; q <= params::kNumModSeqs; ++q) {
+        auto& sp = modSeqs_[static_cast<size_t>(q - 1)];
+        sp.pattern = raw(params::modSeqId(q, "pattern"));
+        modSeqPatternParams_[static_cast<size_t>(q - 1)] = apvts_.getParameter(params::modSeqId(q, "pattern"));
+        sp.cc = raw(params::modSeqId(q, "cc"));
+        sp.length = raw(params::modSeqId(q, "length"));
+        sp.rate = raw(params::modSeqId(q, "rate"));
+        sp.sync = raw(params::modSeqId(q, "sync"));
+        sp.division = raw(params::modSeqId(q, "division"));
+        sp.trigger = raw(params::modSeqId(q, "trigger"));
+        sp.swing = raw(params::modSeqId(q, "swing"));
+        sp.glide = raw(params::modSeqId(q, "glide"));
+        sp.amount = raw(params::modSeqId(q, "amount"));
+        sp.gate = raw(params::modSeqId(q, "gate"));
+    }
+    for (int q = 1; q <= params::kNumEnvSeqs; ++q) {
+        auto& ep = envSeqs_[static_cast<size_t>(q - 1)];
+        ep.pattern = raw(params::envSeqId(q, "pattern"));
+        envSeqPatternParams_[static_cast<size_t>(q - 1)] = apvts_.getParameter(params::envSeqId(q, "pattern"));
+        ep.cc = raw(params::envSeqId(q, "cc"));
+        ep.mode = raw(params::envSeqId(q, "mode"));
+        ep.rate = raw(params::envSeqId(q, "rate"));
+        ep.sync = raw(params::envSeqId(q, "sync"));
+        ep.division = raw(params::envSeqId(q, "division"));
+        ep.trigger = raw(params::envSeqId(q, "trigger"));
+        ep.amount = raw(params::envSeqId(q, "amount"));
+        ep.bipolar = raw(params::envSeqId(q, "bipolar"));
+    }
+    for (int q = 1; q <= params::kNumArpSeqs; ++q) {
+        auto& sp = arpSeqs_[static_cast<size_t>(q - 1)];
+        sp.arp = raw(params::arpSeqId(q, "arp"));
+        sp.octaves = raw(params::arpSeqId(q, "octaves"));
+        sp.repeats = raw(params::arpSeqId(q, "repeats"));
+        sp.chance = raw(params::arpSeqId(q, "chance"));
+        sp.pattern = raw(params::arpSeqId(q, "pattern"));
+        arpSeqPatternParams_[static_cast<size_t>(q - 1)] = apvts_.getParameter(params::arpSeqId(q, "pattern"));
+        sp.cc = raw(params::arpSeqId(q, "cc"));
+        sp.length = raw(params::arpSeqId(q, "length"));
+        sp.rate = raw(params::arpSeqId(q, "rate"));
+        sp.sync = raw(params::arpSeqId(q, "sync"));
+        sp.division = raw(params::arpSeqId(q, "division"));
+        sp.trigger = raw(params::arpSeqId(q, "trigger"));
+        sp.swing = raw(params::arpSeqId(q, "swing"));
+        sp.gate = raw(params::arpSeqId(q, "gate"));
     }
     for (int m = 0; m < params::kNumModSlots; ++m) {
         auto& mp = modSlots_[static_cast<size_t>(m)];
@@ -295,7 +327,13 @@ ModerProcessor::ModerProcessor()
     voiceMode_ = raw(params::voiceMode);
     glideTime_ = raw(params::glideTime);
     glideAlways_ = raw(params::glideAlways);
-    loadSeqPatternsFromState(); // the defaults
+    loadModSeqPatternsFromState(); // the defaults
+    loadArpSeqPatternsFromState();
+    loadEnvSeqPatternsFromState();
+    for (auto& s : uiVoices_.arpSeqStep)
+        s.store(-1, std::memory_order_relaxed);
+    for (auto& s : uiVoices_.envSeqPos)
+        s.store(-1.0f, std::memory_order_relaxed);
 }
 
 moder::AhdsrEnvelope::Parameters ModerProcessor::EnvParams::read() const {
@@ -610,29 +648,74 @@ juce::AudioProcessorValueTreeState::ParameterLayout ModerProcessor::createLayout
             layout.add(std::make_unique<AudioParameterFloat>(lid("amount"), lfo + "Amount", NormalisableRange<float>{0.0f, 1.0f}, 1.0f, percent));
         }
 
-        // Step sequencers: 16 patterns of 32 steps (state properties, see seqPattern), the playing pattern
+        // Mod sequencers: 16 patterns of 32 steps (state properties, see modSeqPattern), the playing pattern
         // and the MIDI CC that picks it, length, free rate (steps per second) or a division per step,
         // trigger, swing, glide, amount.
         const auto stepsAttr = Attr().withStringFromValueFunction([](float v, int) {
             return String(v, v < 10.0f ? 2 : 1) + " st/s";
         });
         StringArray ccChoices{"Off"};
-        for (int cc = 1; cc <= params::kSeqMaxCc; ++cc)
+        for (int cc = 1; cc <= params::kModSeqMaxCc; ++cc)
             ccChoices.add("CC " + String(cc));
-        for (int q = 1; q <= params::kNumSeqs; ++q) {
-            const String seq = "Seq " + String(q) + " ";
-            auto sid = [q](const char* n) { return ParameterID{params::seqId(q, n), 1}; };
-            layout.add(std::make_unique<AudioParameterInt>(sid("pattern"), seq + "Pattern", 1, params::kSeqPatterns, 1));
-            layout.add(std::make_unique<AudioParameterChoice>(sid("cc"), seq + "Pattern CC", ccChoices, 19 + q, // CC 20..22
+        for (int q = 1; q <= params::kNumModSeqs; ++q) {
+            const String modSeq = "Mod Seq " + String(q) + " ";
+            auto sid = [q](const char* n) { return ParameterID{params::modSeqId(q, n), 1}; };
+            layout.add(std::make_unique<AudioParameterInt>(sid("pattern"), modSeq + "Pattern", 1, params::kModSeqPatterns, 1));
+            layout.add(std::make_unique<AudioParameterChoice>(sid("cc"), modSeq + "Pattern CC", ccChoices, 19 + q, // CC 20..22
                                                               AudioParameterChoiceAttributes().withAutomatable(false)));
-            layout.add(std::make_unique<AudioParameterInt>(sid("length"), seq + "Length", 1, params::kSeqMaxSteps, 16));
-            layout.add(std::make_unique<AudioParameterFloat>(sid("rate"), seq + "Rate", logRange(0.1f, 50.0f), 8.0f, stepsAttr));
-            layout.add(std::make_unique<AudioParameterBool>(sid("sync"), seq + "Sync", true));
-            layout.add(std::make_unique<AudioParameterChoice>(sid("division"), seq + "Division", divisions, moder::kSeqDefaultDivision));
-            layout.add(std::make_unique<AudioParameterChoice>(sid("trigger"), seq + "Trigger", params::seqTriggers, 1));
-            layout.add(std::make_unique<AudioParameterFloat>(sid("swing"), seq + "Swing", NormalisableRange<float>{0.0f, 1.0f}, 0.0f, percent));
-            layout.add(std::make_unique<AudioParameterFloat>(sid("glide"), seq + "Glide", NormalisableRange<float>{0.0f, 1.0f}, 0.0f, percent));
-            layout.add(std::make_unique<AudioParameterFloat>(sid("amount"), seq + "Amount", NormalisableRange<float>{0.0f, 1.0f}, 1.0f, percent));
+            layout.add(std::make_unique<AudioParameterInt>(sid("length"), modSeq + "Length", 1, params::kModSeqMaxSteps, 16));
+            layout.add(std::make_unique<AudioParameterFloat>(sid("rate"), modSeq + "Rate", logRange(0.1f, 50.0f), 8.0f, stepsAttr));
+            layout.add(std::make_unique<AudioParameterBool>(sid("sync"), modSeq + "Sync", true));
+            layout.add(std::make_unique<AudioParameterChoice>(sid("division"), modSeq + "Division", divisions, moder::kModSeqDefaultDivision));
+            layout.add(std::make_unique<AudioParameterChoice>(sid("trigger"), modSeq + "Trigger", params::modSeqTriggers, 1));
+            layout.add(std::make_unique<AudioParameterFloat>(sid("swing"), modSeq + "Swing", NormalisableRange<float>{0.0f, 1.0f}, 0.0f, percent));
+            layout.add(std::make_unique<AudioParameterFloat>(sid("glide"), modSeq + "Glide", NormalisableRange<float>{0.0f, 1.0f}, 0.0f, percent));
+            layout.add(std::make_unique<AudioParameterFloat>(sid("amount"), modSeq + "Amount", NormalisableRange<float>{0.0f, 1.0f}, 1.0f, percent));
+            layout.add(std::make_unique<AudioParameterFloat>(sid("gate"), modSeq + "Gate", NormalisableRange<float>{0.05f, 1.0f}, 0.5f, percent));
+        }
+
+        // Envelope sequencers: 16 drawn patterns (state properties, see envSeqPattern), the playing pattern and
+        // the MIDI CC that picks it, one shot / loop, free rate (units per second) or a division per unit,
+        // trigger, amount, polarity and the editor's snap grid.
+        const auto unitsAttr = Attr().withStringFromValueFunction([](float v, int) { return String(v, v < 10.0f ? 2 : 1) + " u/s"; });
+        for (int q = 1; q <= params::kNumEnvSeqs; ++q) {
+            const String envSeq = "MS Env " + String(q) + " ";
+            auto eid = [q](const char* n) { return ParameterID{params::envSeqId(q, n), 1}; };
+            layout.add(std::make_unique<AudioParameterInt>(eid("pattern"), envSeq + "Pattern", 1, params::kEnvSeqPatterns, 1));
+            layout.add(std::make_unique<AudioParameterChoice>(eid("cc"), envSeq + "Pattern CC", ccChoices, 25 + q, // CC 26..28
+                                                              AudioParameterChoiceAttributes().withAutomatable(false)));
+            layout.add(std::make_unique<AudioParameterChoice>(eid("mode"), envSeq + "Mode", params::envSeqModes, 1));
+            layout.add(std::make_unique<AudioParameterFloat>(eid("rate"), envSeq + "Rate", logRange(0.02f, 20.0f), 1.0f, unitsAttr));
+            layout.add(std::make_unique<AudioParameterBool>(eid("sync"), envSeq + "Sync", true));
+            layout.add(std::make_unique<AudioParameterChoice>(eid("division"), envSeq + "Division", divisions, moder::kEnvSeqDefaultDivision));
+            layout.add(std::make_unique<AudioParameterChoice>(eid("trigger"), envSeq + "Trigger", params::modSeqTriggers, 1));
+            layout.add(std::make_unique<AudioParameterFloat>(eid("amount"), envSeq + "Amount", NormalisableRange<float>{0.0f, 1.0f}, 1.0f, percent));
+            layout.add(std::make_unique<AudioParameterBool>(eid("bipolar"), envSeq + "Bipolar", false));
+            layout.add(std::make_unique<AudioParameterChoice>(eid("grid"), envSeq + "Grid", params::envSeqGrids, 3,
+                                                              AudioParameterChoiceAttributes().withAutomatable(false)));
+        }
+
+        // Arp sequencers: as the mod sequencers, but the steps are semitones from the held key. They play through
+        // the envelopes they gate (gate = how much of a step the gate is open); arp walks the held keys.
+        for (int q = 1; q <= params::kNumArpSeqs; ++q) {
+            const String arpSeq = "Arp Seq " + String(q) + " ";
+            auto qid = [q](const char* n) { return ParameterID{params::arpSeqId(q, n), 1}; };
+            layout.add(std::make_unique<AudioParameterChoice>(qid("arp"), arpSeq + "Arp", params::arpModes, 0));
+            layout.add(std::make_unique<AudioParameterInt>(qid("octaves"), arpSeq + "Octaves", 1, moder::kArpSeqMaxOctaves, 1));
+            layout.add(std::make_unique<AudioParameterInt>(qid("repeats"), arpSeq + "Repeats", 1, moder::kArpSeqMaxRepeats, 1));
+            layout.add(std::make_unique<AudioParameterFloat>(qid("chance"), arpSeq + "Chance", NormalisableRange<float>{0.0f, 1.0f}, 1.0f, percent));
+            layout.add(std::make_unique<AudioParameterInt>(qid("pattern"), arpSeq + "Pattern", 1, params::kArpSeqPatterns, 1));
+            layout.add(std::make_unique<AudioParameterChoice>(qid("cc"), arpSeq + "Pattern CC", ccChoices, 22 + q, // CC 23..25
+                                                              AudioParameterChoiceAttributes().withAutomatable(false)));
+            layout.add(std::make_unique<AudioParameterInt>(qid("length"), arpSeq + "Length", 1, moder::kArpSeqMaxSteps, 16));
+            layout.add(std::make_unique<AudioParameterFloat>(qid("rate"), arpSeq + "Rate", logRange(0.1f, 50.0f), 8.0f, stepsAttr));
+            layout.add(std::make_unique<AudioParameterBool>(qid("sync"), arpSeq + "Sync", true));
+            layout.add(std::make_unique<AudioParameterChoice>(qid("division"), arpSeq + "Division", divisions, moder::kModSeqDefaultDivision));
+            layout.add(std::make_unique<AudioParameterChoice>(qid("trigger"), arpSeq + "Trigger", params::modSeqTriggers, 1));
+            layout.add(std::make_unique<AudioParameterFloat>(qid("swing"), arpSeq + "Swing", NormalisableRange<float>{0.0f, 1.0f}, 0.0f, percent));
+            layout.add(std::make_unique<AudioParameterFloat>(qid("gate"), arpSeq + "Gate", NormalisableRange<float>{0.05f, 1.0f}, 0.5f, percent));
+            layout.add(std::make_unique<AudioParameterBool>(qid("notes"), arpSeq + "Show Notes", false,
+                                                            AudioParameterBoolAttributes().withAutomatable(false)));
         }
     }
 
@@ -671,6 +754,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout ModerProcessor::createLayout
 void ModerProcessor::prepareToPlay(double sampleRate, int samplesPerBlock) {
     pullParameters();
     synth_.prepare(sampleRate, samplesPerBlock);
+    arpSeqPlayer_.prepare(sampleRate);
     busFxPool_.prepare(sampleRate);
     busBuffer_.setSize(2 * params::kNumBuses, juce::jmax(1, samplesPerBlock));
     mainBuffer_.setSize(2, juce::jmax(1, samplesPerBlock));
@@ -878,6 +962,11 @@ void ModerProcessor::pullParameters() {
             slot.fmSettings.amount = sp.fmAmount->load();
             slot.fmSettings.feedback = sp.fmFeedback->load();
             break;
+        case params::TypeMultisample:
+            // As noise: the engine plays the samples; the table only marks the slot as active (none until loaded).
+            slot.multisample = sources_.getMultisample(s);
+            slot.table = slot.multisample != nullptr ? &moder::builtinWavetable(moder::Waveform::Sine) : nullptr;
+            break;
         default:
             slot.table = nullptr;
             break;
@@ -886,7 +975,7 @@ void ModerProcessor::pullParameters() {
             slot.unison = 1;
             slot.stack = 0;
         }
-        if (slot.noise || slot.fm) {
+        if (slot.noise || slot.fm || slot.multisample != nullptr) {
             slot.phase = 0.0f;
             slot.pulseWidth = 0.0f;
             slot.analog = nullptr;
@@ -897,6 +986,8 @@ void ModerProcessor::pullParameters() {
             slot.warp.second[w] = sp.warpSecond[w]->load();
             slot.warp.src[w] = juce::jlimit(0, moder::kNumGeneratorSlots - 1, static_cast<int>(sp.warpSource[w]->load()));
         }
+        if (slot.multisample != nullptr)
+            slot.warp = moder::WarpStack{}; // warps don't apply to samples (yet)
         // Spectral stages play a baked copy of the source once it's ready (until then the plain source).
         if (slot.table != nullptr && slot.warp.anySpectral())
             if (const auto* baked = sources_.get(s, SourceKind::Warped)) {
@@ -933,18 +1024,31 @@ void ModerProcessor::pullParameters() {
         for (size_t k = 0; k < ls.pull.size(); ++k)
             ls.pull[k] = lfoPull_[l][k].load(std::memory_order_relaxed);
     }
-    for (size_t q = 0; q < p.seq.size(); ++q) {
-        const auto& sp = seqs_[q];
-        auto& ss = p.seq[q];
-        ss.steps = playingSeqSteps(static_cast<int>(q));
-        ss.length = juce::jlimit(1, moder::kSeqMaxSteps, juce::roundToInt(sp.length->load()));
+    for (size_t q = 0; q < p.modSeq.size(); ++q) {
+        const auto& sp = modSeqs_[q];
+        auto& ss = p.modSeq[q];
+        ss.steps = playingModSeqSteps(static_cast<int>(q));
+        ss.length = juce::jlimit(1, moder::kModSeqMaxSteps, juce::roundToInt(sp.length->load()));
         ss.rateHz = sp.rate->load();
         ss.sync = sp.sync->load() > 0.5f;
         ss.division = juce::jlimit(0, static_cast<int>(moder::kLfoDivisions.size()) - 1, juce::roundToInt(sp.division->load()));
-        ss.trigger = sp.trigger->load() > 0.5f ? moder::SeqTrigger::Retrigger : moder::SeqTrigger::Free;
+        ss.trigger = sp.trigger->load() > 0.5f ? moder::ModSeqTrigger::Retrigger : moder::ModSeqTrigger::Free;
         ss.swing = sp.swing->load();
         ss.glide = sp.glide->load();
         ss.amount = sp.amount->load();
+        ss.gate = sp.gate->load();
+    }
+    for (size_t q = 0; q < p.envSeq.size(); ++q) {
+        const auto& ep = envSeqs_[q];
+        auto& es = p.envSeq[q];
+        es.shape = envSeqPattern(static_cast<int>(q), envSeqPatternIndex(static_cast<int>(q)));
+        es.mode = ep.mode->load() > 0.5f ? moder::EnvSeqMode::Loop : moder::EnvSeqMode::OneShot;
+        es.rateHz = ep.rate->load();
+        es.sync = ep.sync->load() > 0.5f;
+        es.division = juce::jlimit(0, static_cast<int>(moder::kLfoDivisions.size()) - 1, juce::roundToInt(ep.division->load()));
+        es.trigger = ep.trigger->load() > 0.5f ? moder::ModSeqTrigger::Retrigger : moder::ModSeqTrigger::Free;
+        es.amount = ep.amount->load();
+        es.bipolar = ep.bipolar->load() > 0.5f;
     }
     // Matrix: route m = slot m (so the engine's per-route display offsets map back to slots)
     p.mod.count = params::kNumModSlots;
@@ -968,19 +1072,31 @@ void ModerProcessor::pullParameters() {
 }
 
 void ModerProcessor::handleMidi(const juce::MidiMessage& msg) {
-    if (msg.isNoteOn())
-        synth_.noteOn(msg.getNoteNumber(), msg.getFloatVelocity());
-    else if (msg.isNoteOff())
-        synth_.noteOff(msg.getNoteNumber());
-    else if (msg.isAllNotesOff() || msg.isAllSoundOff())
+    if (msg.isNoteOn()) {
+        // Keys always play their voices; the arp sequencers only gate (and transpose) the envelopes routed to them.
+        const int note = msg.getNoteNumber();
+        arpSeqPlayer_.keyDown(note);
+        synth_.noteOn(note, msg.getFloatVelocity());
+    } else if (msg.isNoteOff()) {
+        const int note = msg.getNoteNumber();
+        arpSeqPlayer_.keyUp(note);
+        synth_.noteOff(note);
+    } else if (msg.isAllNotesOff() || msg.isAllSoundOff()) {
+        arpSeqPlayer_.allKeysUp();
         synth_.allNotesOff();
-    else if (msg.isController()) {
+    } else if (msg.isController()) {
         const int cc = msg.getControllerNumber(), value = msg.getControllerValue();
         if (cc == 1)
             synth_.setModWheel(static_cast<float>(value) / 127.0f);
-        for (int q = 0; q < moder::kNumSeqs; ++q)
-            if (cc > 0 && juce::roundToInt(seqs_[static_cast<size_t>(q)].cc->load()) == cc)
-                selectSeqPatternFromMidi(q, params::seqPatternFromCc(value));
+        for (int q = 0; q < moder::kNumModSeqs; ++q)
+            if (cc > 0 && juce::roundToInt(modSeqs_[static_cast<size_t>(q)].cc->load()) == cc)
+                selectModSeqPatternFromMidi(q, params::modSeqPatternFromCc(value));
+        for (int q = 0; q < moder::kNumArpSeqs; ++q)
+            if (cc > 0 && juce::roundToInt(arpSeqs_[static_cast<size_t>(q)].cc->load()) == cc)
+                selectArpSeqPatternFromMidi(q, params::modSeqPatternFromCc(value));
+        for (int q = 0; q < moder::kNumEnvSeqs; ++q)
+            if (cc > 0 && juce::roundToInt(envSeqs_[static_cast<size_t>(q)].cc->load()) == cc)
+                selectEnvSeqPatternFromMidi(q, params::modSeqPatternFromCc(value));
     } else if (msg.isChannelPressure())
         synth_.setAftertouch(static_cast<float>(msg.getChannelPressureValue()) / 127.0f);
 }
@@ -998,7 +1114,9 @@ void ModerProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBu
             ppq = pos->getPpqPosition().orFallback(0.0);
         }
     synth_.setTransport(playing, ppq);
+    arpSeqPlayer_.setTransport(playing, ppq);
     pullParameters(); // grabs the current source pointers; they stay valid until audioBlockFinished() x2
+    pullArpSeqParameters();
 
     const int numSamples = buffer.getNumSamples();
     const int numChannels = buffer.getNumChannels();
@@ -1011,18 +1129,17 @@ void ModerProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBu
     auto* const* channels = mainBuffer_.getArrayOfWritePointers();
     auto* const* buses = busBuffer_.getArrayOfWritePointers();
 
-    // Render up to each MIDI event so note timing is sample accurate.
+    // Render up to each MIDI event (and each arp sequencer note) so note timing is sample accurate.
     int pos = 0;
     for (const auto meta : midi) {
         const int eventPos = juce::jlimit(0, numSamples, meta.samplePosition);
-        if (eventPos > pos) {
-            synth_.render(channels, 2, pos, eventPos - pos, buses);
-            pos = eventPos;
-        }
+        if (eventPos > pos)
+            renderSequenced(channels, buses, pos, eventPos);
         handleMidi(meta.getMessage());
     }
-    if (pos < numSamples)
-        synth_.render(channels, 2, pos, numSamples - pos, buses);
+    renderSequenced(channels, buses, pos, numSamples);
+    for (int q = 0; q < moder::kNumArpSeqs; ++q)
+        uiVoices_.arpSeqStep[static_cast<size_t>(q)].store(arpSeqPlayer_.playingStep(q), std::memory_order_relaxed);
 
     {
         juce::AudioBuffer<float> mainView(mainBuffer_.getArrayOfWritePointers(), 2, numSamples);
@@ -1089,10 +1206,18 @@ void ModerProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBu
                                            std::memory_order_relaxed);
         uiVoices_.lfoValue[ls].store(newest < 0 ? 0.0f : synth_.voice(newest).lfoValue(l), std::memory_order_relaxed);
     }
-    for (int q = 0; q < moder::kNumSeqs; ++q) {
-        const bool free = synthParams_.seq[static_cast<size_t>(q)].trigger == moder::SeqTrigger::Free;
-        uiVoices_.seqPhase[static_cast<size_t>(q)].store(
-            free ? static_cast<float>(synth_.freeSeqPhase(q)) : newest < 0 ? -1.0f : static_cast<float>(synth_.voice(newest).seqPhase(q)),
+    for (int q = 0; q < moder::kNumModSeqs; ++q) {
+        const bool free = synthParams_.modSeq[static_cast<size_t>(q)].trigger == moder::ModSeqTrigger::Free;
+        uiVoices_.modSeqPhase[static_cast<size_t>(q)].store(
+            free ? static_cast<float>(synth_.freeModSeqPhase(q)) : newest < 0 ? -1.0f : static_cast<float>(synth_.voice(newest).modSeqPhase(q)),
+            std::memory_order_relaxed);
+    }
+    for (int q = 0; q < moder::kNumEnvSeqs; ++q) {
+        const bool free = synthParams_.envSeq[static_cast<size_t>(q)].trigger == moder::ModSeqTrigger::Free;
+        const auto& es = synthParams_.envSeq[static_cast<size_t>(q)];
+        uiVoices_.envSeqPos[static_cast<size_t>(q)].store(
+            free ? static_cast<float>(moder::envSeqWrap(es, synth_.freeEnvSeqPos(q)))
+                 : newest < 0 ? -1.0f : static_cast<float>(synth_.voice(newest).envSeqPos(q)),
             std::memory_order_relaxed);
     }
     for (int m = 0; m < moder::kMaxModRoutes; ++m)
@@ -1350,6 +1475,12 @@ std::shared_ptr<const moder::Wavetable> ModerProcessor::slotTableForDisplay(int 
     }
 }
 
+std::shared_ptr<const moder::Multisample> ModerProcessor::slotMultisampleForDisplay(int slot) const {
+    if (static_cast<int>(slots_[static_cast<size_t>(slot)].type->load()) != params::TypeMultisample)
+        return nullptr;
+    return sources_.currentMultisample(slot);
+}
+
 const moder::AnalogTable* ModerProcessor::slotAnalogForDisplay(int slot) const {
     const auto& sp = slots_[static_cast<size_t>(slot)];
     if (static_cast<int>(sp.type->load()) != params::TypeBasic)
@@ -1366,6 +1497,14 @@ juce::File ModerProcessor::presetRoot() {
         return configured;
 #endif
     return juce::File::getSpecialLocation(juce::File::userDocumentsDirectory).getChildFile("Moder/Presets");
+}
+
+juce::File ModerProcessor::wavetableRoot() { return presetRoot().getChildFile("Wavetables"); }
+juce::File ModerProcessor::multisampleRoot() { return presetRoot().getChildFile("Multisamples"); }
+
+juce::Identifier ModerProcessor::pathProperty(int slot, SourceKind kind) {
+    return kind == SourceKind::Multisample ? params::slotMultisampleProperty(slot)
+                                           : params::slotPathProperty(slot, kind == SourceKind::Wavetable);
 }
 
 namespace {
@@ -1412,23 +1551,28 @@ void ModerProcessor::setSlotSource(int slot, SourceKind kind, const juce::File& 
         stored = file.isAChildOf(root) ? kPresetPrefix + file.getRelativePathFrom(root).replaceCharacter('\\', '/')
                                        : file.getFullPathName();
     }
-    apvts_.state.setProperty(params::slotPathProperty(slot, kind == SourceKind::Wavetable), stored, nullptr);
+    apvts_.state.setProperty(pathProperty(slot, kind), stored, nullptr);
     sources_.request(slot, kind, file == juce::File{} ? std::filesystem::path{}
                                                       : std::filesystem::path(file.getFullPathName().toStdString()));
 }
 
 juce::File ModerProcessor::slotSource(int slot, SourceKind kind) const {
-    const auto stored = apvts_.state.getProperty(params::slotPathProperty(slot, kind == SourceKind::Wavetable)).toString();
+    const auto stored = apvts_.state.getProperty(pathProperty(slot, kind)).toString();
     if (stored.isEmpty())
         return {};
-    if (stored.startsWith(kPresetPrefix))
-        return presetRoot().getChildFile(stored.substring(static_cast<int>(std::strlen(kPresetPrefix))));
+    if (stored.startsWith(kPresetPrefix)) {
+        auto relative = stored.substring(static_cast<int>(std::strlen(kPresetPrefix)));
+        // Older states point into the folder's previous lowercase name.
+        if (relative.startsWith("wavetables/"))
+            relative = "Wavetables/" + relative.substring(11);
+        return presetRoot().getChildFile(relative);
+    }
     return juce::File{stored};
 }
 
 void ModerProcessor::reloadAllSources() {
     for (int s = 0; s < params::kNumSlotKeys; ++s)
-        for (auto kind : {SourceKind::Waveform, SourceKind::Wavetable}) {
+        for (auto kind : {SourceKind::Waveform, SourceKind::Wavetable, SourceKind::Multisample}) {
             const auto file = slotSource(s, kind);
             sources_.request(s, kind, file == juce::File{} ? std::filesystem::path{}
                                                            : std::filesystem::path(file.getFullPathName().toStdString()));
@@ -1460,7 +1604,9 @@ void ModerProcessor::setStateInformation(const void* data, int sizeInBytes) {
             loadCurvesFromState();
             loadModFromState();
             loadLfoPullsFromState();
-            loadSeqPatternsFromState();
+            loadModSeqPatternsFromState();
+            loadArpSeqPatternsFromState();
+            loadEnvSeqPatternsFromState();
             loadAutomationFromState();
         }
 }
@@ -1506,44 +1652,44 @@ void ModerProcessor::loadLfoPullsFromState() {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Step sequencer patterns: a state property per pattern ("seq1_pat3" = 32 space separated values;
+// Mod sequencer patterns: a state property per pattern ("seq1_pat3" = 32 space separated values;
 // absent = the default), mirrored in atomics for the audio thread.
 
-ModerProcessor::SeqPattern ModerProcessor::defaultSeqPattern() {
-    SeqPattern out{};
+ModerProcessor::ModSeqPattern ModerProcessor::defaultModSeqPattern() {
+    ModSeqPattern out{};
     for (size_t k = 0; k < out.size(); ++k)
         out[k] = k % 4 == 0 ? 1.0f : 0.4f; // accents on the beat, so routing one is audible at once
     return out;
 }
 
-ModerProcessor::SeqPattern ModerProcessor::seqPatternFromState(int seq, int pattern) const {
-    auto out = defaultSeqPattern();
+ModerProcessor::ModSeqPattern ModerProcessor::modSeqPatternFromState(int modSeq, int pattern) const {
+    auto out = defaultModSeqPattern();
     juce::StringArray tokens;
-    tokens.addTokens(apvts_.state.getProperty(params::seqPatternProperty(seq + 1, pattern)).toString(), " ", "");
+    tokens.addTokens(apvts_.state.getProperty(params::modSeqPatternProperty(modSeq + 1, pattern)).toString(), " ", "");
     if (tokens.size() == static_cast<int>(out.size()))
         for (size_t k = 0; k < out.size(); ++k)
             out[k] = juce::jlimit(0.0f, 1.0f, tokens[static_cast<int>(k)].getFloatValue());
     return out;
 }
 
-ModerProcessor::SeqPattern ModerProcessor::seqPattern(int seq, int pattern) const {
-    SeqPattern out{};
-    if (seq < 0 || seq >= moder::kNumSeqs || pattern < 0 || pattern >= params::kSeqPatterns)
+ModerProcessor::ModSeqPattern ModerProcessor::modSeqPattern(int modSeq, int pattern) const {
+    ModSeqPattern out{};
+    if (modSeq < 0 || modSeq >= moder::kNumModSeqs || pattern < 0 || pattern >= params::kModSeqPatterns)
         return out;
-    const auto& src = seqPatterns_[static_cast<size_t>(seq)][static_cast<size_t>(pattern)];
+    const auto& src = modSeqPatterns_[static_cast<size_t>(modSeq)][static_cast<size_t>(pattern)];
     for (size_t k = 0; k < out.size(); ++k)
         out[k] = src[k].load(std::memory_order_relaxed);
     return out;
 }
 
-void ModerProcessor::setSeqPattern(int seq, int pattern, const SeqPattern& steps) {
-    if (seq < 0 || seq >= moder::kNumSeqs || pattern < 0 || pattern >= params::kSeqPatterns)
+void ModerProcessor::setModSeqPattern(int modSeq, int pattern, const ModSeqPattern& steps) {
+    if (modSeq < 0 || modSeq >= moder::kNumModSeqs || pattern < 0 || pattern >= params::kModSeqPatterns)
         return;
-    SeqPattern clamped{};
+    ModSeqPattern clamped{};
     for (size_t k = 0; k < clamped.size(); ++k)
         clamped[k] = juce::jlimit(0.0f, 1.0f, steps[k]);
-    const auto id = params::seqPatternProperty(seq + 1, pattern);
-    if (clamped == defaultSeqPattern()) {
+    const auto id = params::modSeqPatternProperty(modSeq + 1, pattern);
+    if (clamped == defaultModSeqPattern()) {
         apvts_.state.removeProperty(id, nullptr);
     } else {
         juce::StringArray tokens;
@@ -1551,55 +1697,324 @@ void ModerProcessor::setSeqPattern(int seq, int pattern, const SeqPattern& steps
             tokens.add(juce::String(v, 4));
         apvts_.state.setProperty(id, tokens.joinIntoString(" "), nullptr);
     }
-    auto& dst = seqPatterns_[static_cast<size_t>(seq)][static_cast<size_t>(pattern)];
+    auto& dst = modSeqPatterns_[static_cast<size_t>(modSeq)][static_cast<size_t>(pattern)];
     for (size_t k = 0; k < clamped.size(); ++k)
         dst[k].store(clamped[k], std::memory_order_relaxed);
 }
 
-void ModerProcessor::setSeqStep(int seq, int pattern, int step, float value) {
-    if (step < 0 || step >= moder::kSeqMaxSteps)
+void ModerProcessor::setModSeqStep(int modSeq, int pattern, int step, float value) {
+    if (step < 0 || step >= moder::kModSeqMaxSteps)
         return;
-    auto steps = seqPattern(seq, pattern);
+    auto steps = modSeqPattern(modSeq, pattern);
     steps[static_cast<size_t>(step)] = value;
-    setSeqPattern(seq, pattern, steps);
+    setModSeqPattern(modSeq, pattern, steps);
 }
 
-int ModerProcessor::seqPatternIndex(int seq) const {
-    if (seq < 0 || seq >= moder::kNumSeqs)
+int ModerProcessor::modSeqPatternIndex(int modSeq) const {
+    if (modSeq < 0 || modSeq >= moder::kNumModSeqs)
         return 0;
-    return juce::jlimit(0, params::kSeqPatterns - 1, juce::roundToInt(seqs_[static_cast<size_t>(seq)].pattern->load()) - 1);
+    return juce::jlimit(0, params::kModSeqPatterns - 1, juce::roundToInt(modSeqs_[static_cast<size_t>(modSeq)].pattern->load()) - 1);
 }
 
-void ModerProcessor::selectSeqPattern(int seq, int pattern) {
-    if (seq < 0 || seq >= moder::kNumSeqs)
+void ModerProcessor::selectModSeqPattern(int modSeq, int pattern) {
+    if (modSeq < 0 || modSeq >= moder::kNumModSeqs)
         return;
-    if (auto* param = apvts_.getParameter(params::seqId(seq + 1, "pattern"))) {
+    if (auto* param = apvts_.getParameter(params::modSeqId(modSeq + 1, "pattern"))) {
         param->beginChangeGesture();
-        param->setValueNotifyingHost(param->convertTo0to1(static_cast<float>(juce::jlimit(0, params::kSeqPatterns - 1, pattern) + 1)));
+        param->setValueNotifyingHost(param->convertTo0to1(static_cast<float>(juce::jlimit(0, params::kModSeqPatterns - 1, pattern) + 1)));
         param->endChangeGesture();
     }
 }
 
-ModerProcessor::SeqPattern ModerProcessor::playingSeqSteps(int seq) const { return seqPattern(seq, seqPatternIndex(seq)); }
+ModerProcessor::ModSeqPattern ModerProcessor::playingModSeqSteps(int modSeq) const { return modSeqPattern(modSeq, modSeqPatternIndex(modSeq)); }
 
 // Audio thread: the parameter follows (so the host, the editor and the saved state agree) and the engine
 // switches at this event, not at the next block.
-void ModerProcessor::selectSeqPatternFromMidi(int seq, int pattern) {
-    if (pattern == seqPatternIndex(seq))
+void ModerProcessor::selectModSeqPatternFromMidi(int modSeq, int pattern) {
+    if (pattern == modSeqPatternIndex(modSeq))
         return;
-    if (auto* param = seqPatternParams_[static_cast<size_t>(seq)])
+    if (auto* param = modSeqPatternParams_[static_cast<size_t>(modSeq)])
         param->setValueNotifyingHost(param->convertTo0to1(static_cast<float>(pattern + 1)));
-    synth_.setSeqSteps(seq, playingSeqSteps(seq));
+    synth_.setModSeqSteps(modSeq, playingModSeqSteps(modSeq));
 }
 
-void ModerProcessor::loadSeqPatternsFromState() {
-    for (int q = 0; q < moder::kNumSeqs; ++q)
-        for (int n = 0; n < params::kSeqPatterns; ++n) {
-            const auto steps = seqPatternFromState(q, n);
-            auto& dst = seqPatterns_[static_cast<size_t>(q)][static_cast<size_t>(n)];
+void ModerProcessor::loadModSeqPatternsFromState() {
+    for (int q = 0; q < moder::kNumModSeqs; ++q)
+        for (int n = 0; n < params::kModSeqPatterns; ++n) {
+            const auto steps = modSeqPatternFromState(q, n);
+            auto& dst = modSeqPatterns_[static_cast<size_t>(q)][static_cast<size_t>(n)];
             for (size_t k = 0; k < steps.size(); ++k)
                 dst[k].store(steps[k], std::memory_order_relaxed);
         }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Arp sequencers: patterns as state properties ("arpseq1_pat3" = 32 tokens, semitones or "x" for a rest;
+// absent = the default), mirrored in atomics for the audio thread; the player turns them into notes.
+
+ModerProcessor::ArpSeqPattern ModerProcessor::defaultArpSeqPattern() {
+    ArpSeqPattern out{};
+    out.fill(0); // the held key on every step
+    return out;
+}
+
+ModerProcessor::ArpSeqPattern ModerProcessor::arpSeqPatternFromState(int arpSeq, int pattern) const {
+    auto out = defaultArpSeqPattern();
+    juce::StringArray tokens;
+    tokens.addTokens(apvts_.state.getProperty(params::arpSeqPatternProperty(arpSeq + 1, pattern)).toString(), " ", "");
+    if (tokens.size() == static_cast<int>(out.size()))
+        for (size_t k = 0; k < out.size(); ++k) {
+            const auto& t = tokens[static_cast<int>(k)];
+            out[k] = t == "x" ? moder::kArpSeqRest : juce::jlimit(-moder::kArpSeqRange, moder::kArpSeqRange, t.getIntValue());
+        }
+    return out;
+}
+
+ModerProcessor::ArpSeqPattern ModerProcessor::arpSeqPattern(int arpSeq, int pattern) const {
+    auto out = defaultArpSeqPattern();
+    if (arpSeq < 0 || arpSeq >= moder::kNumArpSeqs || pattern < 0 || pattern >= params::kArpSeqPatterns)
+        return out;
+    const auto& src = arpSeqPatterns_[static_cast<size_t>(arpSeq)][static_cast<size_t>(pattern)];
+    for (size_t k = 0; k < out.size(); ++k)
+        out[k] = src[k].load(std::memory_order_relaxed);
+    return out;
+}
+
+void ModerProcessor::setArpSeqPattern(int arpSeq, int pattern, const ArpSeqPattern& steps) {
+    if (arpSeq < 0 || arpSeq >= moder::kNumArpSeqs || pattern < 0 || pattern >= params::kArpSeqPatterns)
+        return;
+    ArpSeqPattern clamped{};
+    for (size_t k = 0; k < clamped.size(); ++k)
+        clamped[k] = moder::arpSeqIsRest(steps[k]) ? moder::kArpSeqRest : steps[k];
+    const auto id = params::arpSeqPatternProperty(arpSeq + 1, pattern);
+    if (clamped == defaultArpSeqPattern()) {
+        apvts_.state.removeProperty(id, nullptr);
+    } else {
+        juce::StringArray tokens;
+        for (int v : clamped)
+            tokens.add(moder::arpSeqIsRest(v) ? juce::String("x") : juce::String(v));
+        apvts_.state.setProperty(id, tokens.joinIntoString(" "), nullptr);
+    }
+    auto& dst = arpSeqPatterns_[static_cast<size_t>(arpSeq)][static_cast<size_t>(pattern)];
+    for (size_t k = 0; k < clamped.size(); ++k)
+        dst[k].store(clamped[k], std::memory_order_relaxed);
+}
+
+void ModerProcessor::setArpSeqStep(int arpSeq, int pattern, int step, int value) {
+    if (step < 0 || step >= moder::kArpSeqMaxSteps)
+        return;
+    auto steps = arpSeqPattern(arpSeq, pattern);
+    steps[static_cast<size_t>(step)] = value;
+    setArpSeqPattern(arpSeq, pattern, steps);
+}
+
+int ModerProcessor::arpSeqPatternIndex(int arpSeq) const {
+    if (arpSeq < 0 || arpSeq >= moder::kNumArpSeqs)
+        return 0;
+    return juce::jlimit(0, params::kArpSeqPatterns - 1, juce::roundToInt(arpSeqs_[static_cast<size_t>(arpSeq)].pattern->load()) - 1);
+}
+
+void ModerProcessor::selectArpSeqPattern(int arpSeq, int pattern) {
+    if (arpSeq < 0 || arpSeq >= moder::kNumArpSeqs)
+        return;
+    if (auto* param = apvts_.getParameter(params::arpSeqId(arpSeq + 1, "pattern"))) {
+        param->beginChangeGesture();
+        param->setValueNotifyingHost(param->convertTo0to1(static_cast<float>(juce::jlimit(0, params::kArpSeqPatterns - 1, pattern) + 1)));
+        param->endChangeGesture();
+    }
+}
+
+// Audio thread: as selectModSeqPatternFromMidi; the new steps play from this event on.
+void ModerProcessor::selectArpSeqPatternFromMidi(int arpSeq, int pattern) {
+    if (pattern == arpSeqPatternIndex(arpSeq))
+        return;
+    if (auto* param = arpSeqPatternParams_[static_cast<size_t>(arpSeq)])
+        param->setValueNotifyingHost(param->convertTo0to1(static_cast<float>(pattern + 1)));
+    arpSeqSettings_[static_cast<size_t>(arpSeq)].steps = arpSeqPattern(arpSeq, pattern);
+}
+
+void ModerProcessor::loadArpSeqPatternsFromState() {
+    for (int q = 0; q < moder::kNumArpSeqs; ++q)
+        for (int n = 0; n < params::kArpSeqPatterns; ++n) {
+            const auto steps = arpSeqPatternFromState(q, n);
+            auto& dst = arpSeqPatterns_[static_cast<size_t>(q)][static_cast<size_t>(n)];
+            for (size_t k = 0; k < steps.size(); ++k)
+                dst[k].store(steps[k], std::memory_order_relaxed);
+        }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Envelope sequencers: drawings as state properties ("envseq1_pat3" = "x,y,curve" per point, space separated;
+// absent = the default), mirrored in atomics for the audio thread.
+
+ModerProcessor::EnvSeqPattern ModerProcessor::defaultEnvSeqPattern() {
+    EnvSeqPattern out{};
+    out.count = 3; // a falling bend over one unit, then a held level: audible at once
+    out.points[0] = {0.0f, 1.0f, -0.5f};
+    out.points[1] = {1.0f, 0.4f, 0.0f};
+    out.points[2] = {2.0f, 0.4f, 0.0f};
+    return out;
+}
+
+ModerProcessor::EnvSeqPattern ModerProcessor::sanitisedEnvSeq(const EnvSeqPattern& in) {
+    EnvSeqPattern out{};
+    const int n = juce::jlimit(0, moder::kEnvSeqMaxPoints, in.count);
+    std::vector<moder::EnvSeqPoint> pts(in.points.begin(), in.points.begin() + n);
+    std::stable_sort(pts.begin(), pts.end(), [](const auto& a, const auto& b) { return a.x < b.x; });
+    float last = -1.0f;
+    for (auto pt : pts) {
+        pt.x = juce::jlimit(0.0f, moder::kEnvSeqMaxLength, std::isfinite(pt.x) ? pt.x : 0.0f);
+        pt.y = juce::jlimit(0.0f, 1.0f, std::isfinite(pt.y) ? pt.y : 0.0f);
+        pt.curve = juce::jlimit(-1.0f, 1.0f, std::isfinite(pt.curve) ? pt.curve : 0.0f);
+        if (out.count == 0)
+            pt.x = 0.0f;
+        else if (pt.x < last + moder::kEnvSeqMinGap)
+            continue; // a duplicate position
+        out.points[static_cast<size_t>(out.count++)] = pt;
+        last = pt.x;
+    }
+    if (out.count == 0)
+        return defaultEnvSeqPattern();
+    if (out.count == 1) {
+        out.points[1] = {1.0f, out.points[0].y, 0.0f};
+        out.count = 2;
+    }
+    return out;
+}
+
+ModerProcessor::EnvSeqPattern ModerProcessor::envSeqPatternFromState(int envSeq, int pattern) const {
+    const auto text = apvts_.state.getProperty(params::envSeqPatternProperty(envSeq + 1, pattern)).toString();
+    if (text.isEmpty())
+        return defaultEnvSeqPattern();
+    juce::StringArray tokens;
+    tokens.addTokens(text, " ", "");
+    EnvSeqPattern out{};
+    for (const auto& t : tokens) {
+        juce::StringArray v;
+        v.addTokens(t, ",", "");
+        if (v.size() != 3 || out.count >= moder::kEnvSeqMaxPoints)
+            continue;
+        out.points[static_cast<size_t>(out.count++)] = {v[0].getFloatValue(), v[1].getFloatValue(), v[2].getFloatValue()};
+    }
+    return sanitisedEnvSeq(out);
+}
+
+void ModerProcessor::storeEnvSeqPattern(int envSeq, int pattern, const EnvSeqPattern& shape) {
+    auto& dst = envSeqPatterns_[static_cast<size_t>(envSeq)][static_cast<size_t>(pattern)];
+    // Points first, the count last: a reader never sees more points than were written
+    for (int k = 0; k < shape.count; ++k) {
+        const auto& pt = shape.points[static_cast<size_t>(k)];
+        dst[1 + 3 * static_cast<size_t>(k)].store(pt.x, std::memory_order_relaxed);
+        dst[2 + 3 * static_cast<size_t>(k)].store(pt.y, std::memory_order_relaxed);
+        dst[3 + 3 * static_cast<size_t>(k)].store(pt.curve, std::memory_order_relaxed);
+    }
+    dst[0].store(static_cast<float>(shape.count), std::memory_order_release);
+}
+
+ModerProcessor::EnvSeqPattern ModerProcessor::envSeqPattern(int envSeq, int pattern) const {
+    if (envSeq < 0 || envSeq >= moder::kNumEnvSeqs || pattern < 0 || pattern >= params::kEnvSeqPatterns)
+        return defaultEnvSeqPattern();
+    const auto& src = envSeqPatterns_[static_cast<size_t>(envSeq)][static_cast<size_t>(pattern)];
+    EnvSeqPattern out{};
+    out.count = juce::jlimit(0, moder::kEnvSeqMaxPoints, juce::roundToInt(src[0].load(std::memory_order_acquire)));
+    for (int k = 0; k < out.count; ++k)
+        out.points[static_cast<size_t>(k)] = {src[1 + 3 * static_cast<size_t>(k)].load(std::memory_order_relaxed),
+                                              src[2 + 3 * static_cast<size_t>(k)].load(std::memory_order_relaxed),
+                                              src[3 + 3 * static_cast<size_t>(k)].load(std::memory_order_relaxed)};
+    return out;
+}
+
+void ModerProcessor::setEnvSeqPattern(int envSeq, int pattern, const EnvSeqPattern& shape) {
+    if (envSeq < 0 || envSeq >= moder::kNumEnvSeqs || pattern < 0 || pattern >= params::kEnvSeqPatterns)
+        return;
+    const auto clean = sanitisedEnvSeq(shape);
+    const auto id = params::envSeqPatternProperty(envSeq + 1, pattern);
+    if (clean == defaultEnvSeqPattern()) {
+        apvts_.state.removeProperty(id, nullptr);
+    } else {
+        juce::StringArray tokens;
+        for (int k = 0; k < clean.count; ++k) {
+            const auto& pt = clean.points[static_cast<size_t>(k)];
+            tokens.add(juce::String(pt.x, 5) + "," + juce::String(pt.y, 5) + "," + juce::String(pt.curve, 5));
+        }
+        apvts_.state.setProperty(id, tokens.joinIntoString(" "), nullptr);
+    }
+    // What the state holds (rounded), so a reload compares equal
+    storeEnvSeqPattern(envSeq, pattern, envSeqPatternFromState(envSeq, pattern));
+}
+
+int ModerProcessor::envSeqPatternIndex(int envSeq) const {
+    if (envSeq < 0 || envSeq >= moder::kNumEnvSeqs)
+        return 0;
+    return juce::jlimit(0, params::kEnvSeqPatterns - 1, juce::roundToInt(envSeqs_[static_cast<size_t>(envSeq)].pattern->load()) - 1);
+}
+
+void ModerProcessor::selectEnvSeqPattern(int envSeq, int pattern) {
+    if (envSeq < 0 || envSeq >= moder::kNumEnvSeqs)
+        return;
+    if (auto* param = apvts_.getParameter(params::envSeqId(envSeq + 1, "pattern"))) {
+        param->beginChangeGesture();
+        param->setValueNotifyingHost(param->convertTo0to1(static_cast<float>(juce::jlimit(0, params::kEnvSeqPatterns - 1, pattern) + 1)));
+        param->endChangeGesture();
+    }
+}
+
+// Audio thread: as selectModSeqPatternFromMidi.
+void ModerProcessor::selectEnvSeqPatternFromMidi(int envSeq, int pattern) {
+    if (pattern == envSeqPatternIndex(envSeq))
+        return;
+    if (auto* param = envSeqPatternParams_[static_cast<size_t>(envSeq)])
+        param->setValueNotifyingHost(param->convertTo0to1(static_cast<float>(pattern + 1)));
+    synth_.setEnvSeqShape(envSeq, envSeqPattern(envSeq, pattern));
+}
+
+void ModerProcessor::loadEnvSeqPatternsFromState() {
+    for (int q = 0; q < moder::kNumEnvSeqs; ++q)
+        for (int n = 0; n < params::kEnvSeqPatterns; ++n)
+            storeEnvSeqPattern(q, n, envSeqPatternFromState(q, n));
+}
+
+void ModerProcessor::pullArpSeqParameters() {
+    for (int q = 0; q < moder::kNumArpSeqs; ++q) {
+        const auto& sp = arpSeqs_[static_cast<size_t>(q)];
+        auto& ss = arpSeqSettings_[static_cast<size_t>(q)];
+        ss.mode = static_cast<moder::ArpMode>(juce::jlimit(0, params::arpModes.size() - 1, juce::roundToInt(sp.arp->load())));
+        ss.octaves = juce::jlimit(1, moder::kArpSeqMaxOctaves, juce::roundToInt(sp.octaves->load()));
+        ss.repeats = juce::jlimit(1, moder::kArpSeqMaxRepeats, juce::roundToInt(sp.repeats->load()));
+        ss.chance = juce::jlimit(0.0f, 1.0f, sp.chance->load());
+        ss.steps = arpSeqPattern(q, arpSeqPatternIndex(q));
+        auto& t = ss.timing;
+        t.length = juce::jlimit(1, moder::kArpSeqMaxSteps, juce::roundToInt(sp.length->load()));
+        t.rateHz = sp.rate->load();
+        t.sync = sp.sync->load() > 0.5f;
+        t.division = juce::roundToInt(sp.division->load());
+        t.trigger = sp.trigger->load() > 0.5f ? moder::ModSeqTrigger::Retrigger : moder::ModSeqTrigger::Free;
+        t.swing = sp.swing->load();
+        ss.gate = sp.gate->load();
+    }
+}
+
+void ModerProcessor::pushArpSeqState() {
+    for (int q = 0; q < moder::kNumArpSeqs; ++q)
+        synth_.setArpSeq(q, arpSeqPlayer_.output(q));
+}
+
+// Renders [pos, to), splitting where the arp sequencers' steps change; pos ends at `to`.
+void ModerProcessor::renderSequenced(float* const* channels, float* const* buses, int& pos, int to) {
+    const int from = pos;
+    arpSeqPlayer_.process(arpSeqSettings_, synthParams_.bpm, to - from, [&](int offset) {
+        const int at = from + offset;
+        if (at > pos) {
+            synth_.render(channels, 2, pos, at - pos, buses);
+            pos = at;
+        }
+        pushArpSeqState(); // the voices follow the steps in time
+    });
+    pushArpSeqState();
+    if (to > pos) {
+        synth_.render(channels, 2, pos, to - pos, buses);
+        pos = to;
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1647,7 +2062,10 @@ int ModerProcessor::addModRoute(int source, const juce::String& destId) {
             setParam(apvts_, params::modId(m, "src"), static_cast<float>(source));
             setModDest(m, destId);
             setParam(apvts_, params::modId(m, "amt"), 0.5f);
-            setParam(apvts_, params::modId(m, "bipolar"), moder::modSourceIsBipolar(static_cast<moder::ModSource>(source)) ? 1.0f : 0.0f);
+            const int envSeq = moder::modSourceEnvSeq(static_cast<moder::ModSource>(source));
+            const bool bipolar = envSeq >= 0 ? envSeqs_[static_cast<size_t>(envSeq)].bipolar->load() > 0.5f
+                                             : moder::modSourceIsBipolar(static_cast<moder::ModSource>(source));
+            setParam(apvts_, params::modId(m, "bipolar"), bipolar ? 1.0f : 0.0f);
             setParam(apvts_, params::modId(m, "on"), 1.0f);
             return m;
         }
@@ -2344,7 +2762,221 @@ std::vector<std::unique_ptr<juce::RangedAudioParameter>> ModerProcessor::makeFmF
     put(params::FmDecay, std::make_unique<AudioParameterFloat>(ParameterID{"decay", 1}, "Decay", timeRange(), 300.0f, timeAttr()));
     put(params::FmSustain, std::make_unique<AudioParameterFloat>(ParameterID{"sustain", 1}, "Sustain", NormalisableRange<float>{0.0f, 1.0f}, 1.0f, percent));
     put(params::FmRelease, std::make_unique<AudioParameterFloat>(ParameterID{"release", 1}, "Release", timeRange(), 3000.0f, timeAttr()));
+    // DX7 operator (raw DX7 values), used in DX7 mode
+    auto dxInt = [](const char* id, const char* name, int lo, int hi, int def) {
+        return std::make_unique<AudioParameterInt>(ParameterID{id, 1}, name, lo, hi, def);
+    };
+    for (int i = 0; i < 4; ++i) {
+        const String n(i + 1);
+        put(params::FmDxR1 + i, dxInt(params::fmFieldNames[params::FmDxR1 + i], ("Rate " + n).toRawUTF8(), 0, 99, 99));
+        put(params::FmDxL1 + i, dxInt(params::fmFieldNames[params::FmDxL1 + i], ("Level " + n).toRawUTF8(), 0, 99, i < 3 ? 99 : 0));
+    }
+    put(params::FmDxOut, dxInt("dx_out", "Output", 0, 99, 99));
+    put(params::FmDxVel, dxInt("dx_vel", "Velocity Sens", 0, 7, 0));
+    put(params::FmDxAms, dxInt("dx_ams", "Amp Mod Sens", 0, 3, 0));
+    put(params::FmDxRateScale, dxInt("dx_rs", "Rate Scaling", 0, 7, 0));
+    put(params::FmDxBreak, std::make_unique<AudioParameterInt>(ParameterID{"dx_bp", 1}, "Break Point", 0, 99, 39,
+                                                               AudioParameterIntAttributes().withStringFromValueFunction([](int v, int) {
+                                                                   static const char* const names[] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
+                                                                   const int note = v + 21; // DX7 octave naming: MIDI 60 = C3
+                                                                   return String(names[note % 12]) + String(note / 12 - 2);
+                                                               })));
+    put(params::FmDxLeftDepth, dxInt("dx_ld", "Left Depth", 0, 99, 0));
+    put(params::FmDxRightDepth, dxInt("dx_rd", "Right Depth", 0, 99, 0));
+    auto curve = [](const char* id, const char* name) {
+        return std::make_unique<AudioParameterInt>(ParameterID{id, 1}, name, 0, 3, 0, AudioParameterIntAttributes().withStringFromValueFunction([](int v, int) {
+            return params::dxCurves[jlimit(0, 3, v)];
+        }));
+    };
+    put(params::FmDxLeftCurve, curve("dx_lc", "Left Curve"));
+    put(params::FmDxRightCurve, curve("dx_rc", "Right Curve"));
+    put(params::FmDxDetune, std::make_unique<AudioParameterInt>(ParameterID{"dx_det", 1}, "Detune", -7, 7, 0,
+                                                                AudioParameterIntAttributes().withStringFromValueFunction([](int v, int) {
+                                                                    return (v > 0 ? "+" : "") + String(v);
+                                                                })));
     return out;
+}
+
+std::vector<std::unique_ptr<juce::RangedAudioParameter>> ModerProcessor::makeFmVoiceTemplates() {
+    using namespace juce;
+    std::vector<std::unique_ptr<RangedAudioParameter>> out(params::kNumFmVoiceFields);
+    auto put = [&out](int field, std::unique_ptr<RangedAudioParameter> p) { out[static_cast<size_t>(field)] = std::move(p); };
+    auto dxInt = [](int field, const char* name, int lo, int hi, int def) {
+        return std::make_unique<AudioParameterInt>(ParameterID{params::fmVoiceFieldNames[field], 1}, name, lo, hi, def);
+    };
+    put(params::FmvDx, std::make_unique<AudioParameterBool>(ParameterID{"dx", 1}, "DX7 Mode", false));
+    for (int i = 0; i < 4; ++i) {
+        put(params::FmvPitchR1 + i, dxInt(params::FmvPitchR1 + i, "Pitch Rate", 0, 99, 99));
+        put(params::FmvPitchL1 + i, dxInt(params::FmvPitchL1 + i, "Pitch Level", 0, 99, 50));
+    }
+    put(params::FmvLfoSpeed, dxInt(params::FmvLfoSpeed, "LFO Speed", 0, 99, 35));
+    put(params::FmvLfoDelay, dxInt(params::FmvLfoDelay, "LFO Delay", 0, 99, 0));
+    put(params::FmvLfoPmd, dxInt(params::FmvLfoPmd, "LFO Pitch Depth", 0, 99, 0));
+    put(params::FmvLfoAmd, dxInt(params::FmvLfoAmd, "LFO Amp Depth", 0, 99, 0));
+    put(params::FmvLfoWave, std::make_unique<AudioParameterChoice>(ParameterID{"lfo_wave", 1}, "LFO Wave", params::dxLfoWaves, 0));
+    put(params::FmvLfoSync, std::make_unique<AudioParameterBool>(ParameterID{"lfo_sync", 1}, "LFO Key Sync", true));
+    put(params::FmvPitchModSens, dxInt(params::FmvPitchModSens, "Pitch Mod Sens", 0, 7, 3));
+    put(params::FmvOscSync, std::make_unique<AudioParameterBool>(ParameterID{"osc_sync", 1}, "Osc Key Sync", true));
+    put(params::FmvTranspose, std::make_unique<AudioParameterInt>(ParameterID{"transpose", 1}, "Transpose", -24, 24, 0,
+                                                                  AudioParameterIntAttributes().withStringFromValueFunction([](int v, int) {
+                                                                      return (v > 0 ? "+" : "") + String(v) + " st";
+                                                                  })));
+    return out;
+}
+
+float ModerProcessor::fmVoiceDefault(int field) const {
+    auto& t = fmVoiceField(field);
+    return t.convertFrom0to1(t.getDefaultValue());
+}
+
+float ModerProcessor::fmVoiceValue(int slot, int field) const {
+    if (slot < 0 || slot >= params::kNumSlotKeys || field < 0 || field >= params::kNumFmVoiceFields)
+        return 0.0f;
+    return fm_[static_cast<size_t>(slot)].voice[static_cast<size_t>(field)].load(std::memory_order_relaxed);
+}
+
+void ModerProcessor::setFmVoiceValue(int slot, int field, float value) {
+    if (slot < 0 || slot >= params::kNumSlotKeys || field < 0 || field >= params::kNumFmVoiceFields)
+        return;
+    auto& t = fmVoiceField(field);
+    fm_[static_cast<size_t>(slot)].voice[static_cast<size_t>(field)].store(t.convertFrom0to1(t.convertTo0to1(value)));
+}
+
+void ModerProcessor::loadDxVoice(int slot, const moder::dx7::VoiceData& voice, const juce::String& source, bool fitAmpEnvelope) {
+    namespace dx = moder::dx7;
+    if (slot < 0 || slot >= params::kNumSlotKeys)
+        return;
+    moder::FmSettings f;
+    dx::toFmSettings(voice, f);
+    auto at = [&voice](int i) { return static_cast<float>(voice[static_cast<size_t>(i)]); };
+    for (int t = 0; t < params::kNumFmOps; ++t) {
+        for (int k = 0; k < params::kNumFmOps; ++k)
+            setFmRoute(slot, t, k, f.mod[static_cast<size_t>(t)][static_cast<size_t>(k)]);
+        setFmRoute(slot, t, params::kFmOut, f.out[static_cast<size_t>(t)]);
+    }
+    for (int k = 0; k < params::kNumFmOps; ++k) {
+        for (int fld = 0; fld < params::kNumFmFields; ++fld) // moder's own operator settings back to their defaults
+            setFmValue(slot, k, fld, fmDefault(k, fld));
+        const int b = dx::opBase(k);
+        const auto& d = f.ops[static_cast<size_t>(k)].dx;
+        const bool fixed = at(b + dx::OpMode) > 0.5f;
+        setFmValue(slot, k, params::FmFixed, fixed ? 1.0f : 0.0f);
+        setFmValue(slot, k, params::FmCoarse, at(b + dx::OpCoarse));
+        setFmValue(slot, k, params::FmFine, at(b + dx::OpFine) * 0.01f);
+        setFmValue(slot, k, params::FmFixedHz, f.ops[static_cast<size_t>(k)].fixedHz);
+        for (int i = 0; i < 4; ++i) {
+            setFmValue(slot, k, params::FmDxR1 + i, d.rate[static_cast<size_t>(i)]);
+            setFmValue(slot, k, params::FmDxL1 + i, d.level[static_cast<size_t>(i)]);
+        }
+        setFmValue(slot, k, params::FmDxOut, d.outputLevel);
+        setFmValue(slot, k, params::FmDxVel, d.velSens);
+        setFmValue(slot, k, params::FmDxAms, d.ampModSens);
+        setFmValue(slot, k, params::FmDxRateScale, d.rateScale);
+        setFmValue(slot, k, params::FmDxBreak, d.breakPoint);
+        setFmValue(slot, k, params::FmDxLeftDepth, d.leftDepth);
+        setFmValue(slot, k, params::FmDxRightDepth, d.rightDepth);
+        setFmValue(slot, k, params::FmDxLeftCurve, d.leftCurve);
+        setFmValue(slot, k, params::FmDxRightCurve, d.rightCurve);
+        setFmValue(slot, k, params::FmDxDetune, d.detune);
+    }
+    const auto& x = f.dx;
+    for (int i = 0; i < 4; ++i) {
+        setFmVoiceValue(slot, params::FmvPitchR1 + i, x.pitchRate[static_cast<size_t>(i)]);
+        setFmVoiceValue(slot, params::FmvPitchL1 + i, x.pitchLevel[static_cast<size_t>(i)]);
+    }
+    setFmVoiceValue(slot, params::FmvLfoSpeed, x.lfoSpeed);
+    setFmVoiceValue(slot, params::FmvLfoDelay, x.lfoDelay);
+    setFmVoiceValue(slot, params::FmvLfoPmd, x.lfoPmd);
+    setFmVoiceValue(slot, params::FmvLfoAmd, x.lfoAmd);
+    setFmVoiceValue(slot, params::FmvLfoWave, x.lfoWave);
+    setFmVoiceValue(slot, params::FmvLfoSync, x.lfoSync ? 1.0f : 0.0f);
+    setFmVoiceValue(slot, params::FmvPitchModSens, x.pitchModSens);
+    setFmVoiceValue(slot, params::FmvOscSync, x.oscSync ? 1.0f : 0.0f);
+    setFmVoiceValue(slot, params::FmvTranspose, x.transpose);
+    setFmVoiceValue(slot, params::FmvDx, 1.0f);
+    setParam(apvts_, params::keyId(slot, "fm_amount"), 1.0f);
+    setParam(apvts_, params::keyId(slot, "fm_feedback"), 1.0f);
+    fmNames_[static_cast<size_t>(slot)] = {juce::String(dx::voiceName(voice)), source};
+
+    if (!fitAmpEnvelope)
+        return;
+    const int env = juce::roundToInt(apvts_.getRawParameterValue(params::oscAmpEnvId(params::keyOsc(slot)))->load());
+    if (env < 0 || env >= params::kAmpEnvNone)
+        return;
+    // The longest release among the carriers, at a middle note and full velocity
+    double release = 0.05;
+    for (int k = 0; k < params::kNumFmOps; ++k) {
+        if (f.out[static_cast<size_t>(k)] <= 0.0f)
+            continue;
+        const auto& d = f.ops[static_cast<size_t>(k)].dx;
+        const int ol = dx::operatorOutLevel(d.outputLevel, 60, 100, d.breakPoint, d.leftDepth, d.rightDepth, d.leftCurve, d.rightCurve, d.velSens);
+        release = std::max(release, dx::releaseSeconds(d.rate, d.level, ol, dx::scaleRate(60, d.rateScale), 10.0));
+    }
+    const int e = env + 1;
+    setParam(apvts_, params::envId(e, "attack"), 0.0f);
+    setParam(apvts_, params::envId(e, "hold"), 0.0f);
+    setParam(apvts_, params::envId(e, "sustain"), 1.0f);
+    setParam(apvts_, params::envId(e, "release"), static_cast<float>(std::min(10000.0, release * 1000.0 * 1.1)));
+}
+
+void ModerProcessor::leaveDxMode(int slot) {
+    if (slot < 0 || slot >= params::kNumSlotKeys)
+        return;
+    // Feedback cells: DX7 scaling (cell 1 = feedback 7) back to moder's (a cell of 1 is about the same as DX7 feedback 5)
+    for (int t = 0; t < params::kNumFmOps; ++t)
+        for (int k = 0; k <= t; ++k)
+            setFmRoute(slot, t, k, fmRoute(slot, t, k) * (k == t ? 1.0f : 0.15f));
+    for (int k = 0; k < params::kNumFmOps; ++k) // a rough match of the DX7 output level
+        setFmValue(slot, k, params::FmLevel, std::pow(2.0f, (static_cast<float>(moder::dx7::scaleOutLevel(juce::roundToInt(fmValue(slot, k, params::FmDxOut)))) - 127.0f) / 8.0f));
+    setFmVoiceValue(slot, params::FmvDx, 0.0f);
+    fmNames_[static_cast<size_t>(slot)] = {};
+}
+
+ModerProcessor::FmSnapshot ModerProcessor::captureFm(int slot) const {
+    FmSnapshot s;
+    if (slot < 0 || slot >= params::kNumSlotKeys)
+        return s;
+    const auto& st = fm_[static_cast<size_t>(slot)];
+    for (size_t t = 0; t < s.route.size(); ++t)
+        for (size_t k = 0; k < s.route[t].size(); ++k)
+            s.route[t][k] = st.route[t][k].load();
+    for (size_t k = 0; k < s.v.size(); ++k)
+        for (size_t f = 0; f < s.v[k].size(); ++f)
+            s.v[k][f] = st.v[k][f].load();
+    for (size_t f = 0; f < s.voice.size(); ++f)
+        s.voice[f] = st.voice[f].load();
+    const auto& sp = slots_[static_cast<size_t>(slot)];
+    s.amount = sp.fmAmount->load();
+    s.feedback = sp.fmFeedback->load();
+    s.name = fmNames_[static_cast<size_t>(slot)].name;
+    s.source = fmNames_[static_cast<size_t>(slot)].source;
+    const int env = juce::roundToInt(apvts_.getRawParameterValue(params::oscAmpEnvId(params::keyOsc(slot)))->load());
+    if (env >= 0 && env < params::kAmpEnvNone) {
+        s.ampEnv = env;
+        for (size_t i = 0; i < s.envValues.size(); ++i)
+            s.envValues[i] = apvts_.getRawParameterValue(params::envId(env + 1, kEnvStages[i]))->load();
+    }
+    return s;
+}
+
+void ModerProcessor::restoreFm(int slot, const FmSnapshot& s) {
+    if (slot < 0 || slot >= params::kNumSlotKeys)
+        return;
+    auto& st = fm_[static_cast<size_t>(slot)];
+    for (size_t t = 0; t < s.route.size(); ++t)
+        for (size_t k = 0; k < s.route[t].size(); ++k)
+            st.route[t][k].store(s.route[t][k]);
+    for (size_t k = 0; k < s.v.size(); ++k)
+        for (size_t f = 0; f < s.v[k].size(); ++f)
+            st.v[k][f].store(s.v[k][f]);
+    for (size_t f = 0; f < s.voice.size(); ++f)
+        st.voice[f].store(s.voice[f]);
+    setParam(apvts_, params::keyId(slot, "fm_amount"), s.amount);
+    setParam(apvts_, params::keyId(slot, "fm_feedback"), s.feedback);
+    fmNames_[static_cast<size_t>(slot)] = {s.name, s.source};
+    if (s.ampEnv >= 0)
+        for (size_t i = 0; i < s.envValues.size(); ++i)
+            setParam(apvts_, params::envId(s.ampEnv + 1, kEnvStages[i]), s.envValues[i]);
 }
 
 float ModerProcessor::fmDefault(int, int field) const {
@@ -2394,6 +3026,9 @@ void ModerProcessor::clearFm() {
         for (int k = 0; k < params::kNumFmOps; ++k)
             for (int f = 0; f < params::kNumFmFields; ++f)
                 st.v[static_cast<size_t>(k)][static_cast<size_t>(f)].store(fmDefault(k, f));
+        for (int f = 0; f < params::kNumFmVoiceFields; ++f)
+            st.voice[static_cast<size_t>(f)].store(fmVoiceDefault(f));
+        fmNames_[static_cast<size_t>(s)] = {};
         applyFmPreset(s, -1);
     }
 }
@@ -2421,7 +3056,40 @@ void ModerProcessor::readFm(int slot, moder::FmSettings& out) const {
         op.env.decay = get(params::FmDecay) * 0.001f;
         op.env.sustain = get(params::FmSustain);
         op.env.release = get(params::FmRelease) * 0.001f;
+        auto u8 = [&get](int f) { return static_cast<std::uint8_t>(juce::jlimit(0, 99, juce::roundToInt(get(f)))); };
+        auto& d = op.dx;
+        for (size_t i = 0; i < 4; ++i) {
+            d.rate[i] = u8(params::FmDxR1 + static_cast<int>(i));
+            d.level[i] = u8(params::FmDxL1 + static_cast<int>(i));
+        }
+        d.outputLevel = u8(params::FmDxOut);
+        d.velSens = u8(params::FmDxVel);
+        d.ampModSens = u8(params::FmDxAms);
+        d.rateScale = u8(params::FmDxRateScale);
+        d.breakPoint = u8(params::FmDxBreak);
+        d.leftDepth = u8(params::FmDxLeftDepth);
+        d.rightDepth = u8(params::FmDxRightDepth);
+        d.leftCurve = u8(params::FmDxLeftCurve);
+        d.rightCurve = u8(params::FmDxRightCurve);
+        d.detune = static_cast<std::int8_t>(juce::jlimit(-7, 7, juce::roundToInt(get(params::FmDxDetune))));
     }
+    auto voice = [&st](int f) { return st.voice[static_cast<size_t>(f)].load(std::memory_order_relaxed); };
+    auto vu8 = [&voice](int f) { return static_cast<std::uint8_t>(juce::jlimit(0, 99, juce::roundToInt(voice(f)))); };
+    auto& x = out.dx;
+    x.on = voice(params::FmvDx) > 0.5f;
+    for (size_t i = 0; i < 4; ++i) {
+        x.pitchRate[i] = vu8(params::FmvPitchR1 + static_cast<int>(i));
+        x.pitchLevel[i] = vu8(params::FmvPitchL1 + static_cast<int>(i));
+    }
+    x.lfoSpeed = vu8(params::FmvLfoSpeed);
+    x.lfoDelay = vu8(params::FmvLfoDelay);
+    x.lfoPmd = vu8(params::FmvLfoPmd);
+    x.lfoAmd = vu8(params::FmvLfoAmd);
+    x.lfoWave = vu8(params::FmvLfoWave);
+    x.lfoSync = voice(params::FmvLfoSync) > 0.5f;
+    x.pitchModSens = vu8(params::FmvPitchModSens);
+    x.oscSync = voice(params::FmvOscSync) > 0.5f;
+    x.transpose = static_cast<std::int8_t>(juce::jlimit(-24, 24, juce::roundToInt(voice(params::FmvTranspose))));
 }
 
 moder::FmSettings ModerProcessor::fmSettings(int slot) const {
@@ -2460,6 +3128,16 @@ void ModerProcessor::saveFmToState() {
                 if (!juce::approximatelyEqual(v, fmDefault(k, f)))
                     t.setProperty("fmop" + juce::String(k + 1) + "_" + params::fmFieldNames[f], v, nullptr);
             }
+        for (int f = 0; f < params::kNumFmVoiceFields; ++f) {
+            const float v = fmVoiceValue(s, f);
+            if (!juce::approximatelyEqual(v, fmVoiceDefault(f)))
+                t.setProperty(juce::String("fmv_") + params::fmVoiceFieldNames[f], v, nullptr);
+        }
+        const auto& names = fmNames_[static_cast<size_t>(s)];
+        if (names.name.isNotEmpty())
+            t.setProperty("dx_name", names.name, nullptr);
+        if (names.source.isNotEmpty())
+            t.setProperty("dx_source", names.source, nullptr);
         if (t.getNumProperties() == 0)
             continue;
         t.setProperty("key", s, nullptr);
@@ -2486,6 +3164,12 @@ void ModerProcessor::loadFmFromState() {
                 if (t.hasProperty(id))
                     setFmValue(s, k, f, t.getProperty(id));
             }
+        for (int f = 0; f < params::kNumFmVoiceFields; ++f) {
+            const juce::Identifier id{juce::String("fmv_") + params::fmVoiceFieldNames[f]};
+            if (t.hasProperty(id))
+                setFmVoiceValue(s, f, t.getProperty(id));
+        }
+        fmNames_[static_cast<size_t>(s)] = {t.getProperty("dx_name").toString(), t.getProperty("dx_source").toString()};
     }
 }
 

@@ -1,0 +1,8 @@
+// Converted from FBString.talsmpl (TAL-Sampler). One <group> per TAL sample layer; layers sound together.
+// TAL amp envelope, normalized 0..1 in TAL units (not converted): attack=0.3765 decay=0.0000 sustain=1.0000 release=0.4819
+
+<group> // layer A
+<region> sample=FBString_S1.flac pitch_keycenter=60 lokey=0 hikey=127 offset=0 end=16383 loop_mode=loop_continuous loop_start=3166 loop_end=15313 loop_crossfade=0.039989
+
+<group> // layer B
+<region> sample=FBString_S2.flac pitch_keycenter=60 lokey=0 hikey=127 offset=0 end=16383 loop_mode=loop_continuous loop_start=4522 loop_end=16383 loop_crossfade=0.063895

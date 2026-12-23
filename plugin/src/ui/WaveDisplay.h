@@ -28,6 +28,7 @@ struct SlotView
     int stack = 0, interval = 0, direction = 0, assign = 0, curve = 0;
     bool fm = false;                          // an FM slot: drawn from fmSet (operators at full envelope)
     FmSettings fmSet;
+    std::shared_ptr<const Multisample> multisample;   // a Multisample slot's loaded instrument: the preview draws its key map
 
     UnisonSettings unisonSettings() const noexcept
     {
@@ -67,7 +68,8 @@ struct SlotView
             && warp.second == o.warp.second && warp.src == o.warp.src
             && juce::exactlyEqual (detune, o.detune) && juce::exactlyEqual (blend, o.blend)
             && juce::exactlyEqual (spread, o.spread) && stack == o.stack && interval == o.interval
-            && direction == o.direction && assign == o.assign && curve == o.curve && fm == o.fm && (! fm || sameFm (o));
+            && direction == o.direction && assign == o.assign && curve == o.curve && fm == o.fm && (! fm || sameFm (o))
+            && multisample == o.multisample;
     }
 
 private:
@@ -128,6 +130,8 @@ public:
 private:
     void timerCallback() override { if (isShowing()) update(); }
     void paintContent (juce::Graphics&);
+    void paintKeyMap (juce::Graphics&);                 // a Multisample slot: its regions over keys and velocities
+    bool hasSculpt() const { return view.type != params::TypeMultisample; }
     juce::Rectangle<float> sculptButton() const { return { 16.0f, 16.0f, 68.0f, 24.0f }; }
 
     ModerProcessor& processor;

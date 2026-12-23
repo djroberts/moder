@@ -27,19 +27,37 @@ enum class ModSource : int {
     Velocity, Note, ModWheel, Aftertouch, Random,
     Env4, Env5, Env6, Env7, Env8,
     Lfo4, Lfo5, Lfo6, Lfo7, Lfo8,
-    Seq1, Seq2, Seq3,
+    ModSeq1, ModSeq2, ModSeq3,
+    ArpSeq1, ArpSeq2, ArpSeq3, // the arp sequencers' current step, -1..1 = -24..+24 semitones
+    EnvSeq1, EnvSeq2, EnvSeq3, // the envelope sequencers: 0..1, or -1..1 when set bipolar (see EnvSeq.h)
     Count
 };
 
-constexpr int kNumSeqs = 3;
-constexpr int kSeqMaxSteps = 32;
+constexpr int kNumModSeqs = 3;
+constexpr int kModSeqMaxSteps = 32;
 
-// Step sequencer index (0..kNumSeqs-1) of a source, -1 if it is not a sequencer.
-inline int modSourceSeq(ModSource s) noexcept {
-    return s >= ModSource::Seq1 && s <= ModSource::Seq3 ? static_cast<int>(s) - static_cast<int>(ModSource::Seq1) : -1;
+// Mod sequencer index (0..kNumModSeqs-1) of a source, -1 if it is not a mod sequencer.
+inline int modSourceModSeq(ModSource s) noexcept {
+    return s >= ModSource::ModSeq1 && s <= ModSource::ModSeq3 ? static_cast<int>(s) - static_cast<int>(ModSource::ModSeq1) : -1;
 }
-inline ModSource seqModSource(int seq) noexcept {
-    return static_cast<ModSource>(static_cast<int>(ModSource::Seq1) + seq);
+inline ModSource modSeqSource(int modSeq) noexcept {
+    return static_cast<ModSource>(static_cast<int>(ModSource::ModSeq1) + modSeq);
+}
+
+// Arp sequencer index (0..2) of a source, -1 if it is not one.
+inline int modSourceArpSeq(ModSource s) noexcept {
+    return s >= ModSource::ArpSeq1 && s <= ModSource::ArpSeq3 ? static_cast<int>(s) - static_cast<int>(ModSource::ArpSeq1) : -1;
+}
+inline ModSource arpSeqModSource(int arpSeq) noexcept {
+    return static_cast<ModSource>(static_cast<int>(ModSource::ArpSeq1) + arpSeq);
+}
+
+// Envelope sequencer index (0..2) of a source, -1 if it is not one.
+inline int modSourceEnvSeq(ModSource s) noexcept {
+    return s >= ModSource::EnvSeq1 && s <= ModSource::EnvSeq3 ? static_cast<int>(s) - static_cast<int>(ModSource::EnvSeq1) : -1;
+}
+inline ModSource envSeqModSource(int envSeq) noexcept {
+    return static_cast<ModSource>(static_cast<int>(ModSource::EnvSeq1) + envSeq);
 }
 
 // Envelope index (0..kNumEnvelopes-1) of a source, -1 if it is not an envelope.
@@ -64,8 +82,9 @@ inline ModSource lfoModSource(int lfo) noexcept {
                    : static_cast<ModSource>(static_cast<int>(ModSource::Lfo4) + lfo - 3);
 }
 
-// Natural polarity: LFOs swing -1..1, everything else 0..1.
-inline bool modSourceIsBipolar(ModSource s) noexcept { return modSourceLfo(s) >= 0; }
+// Natural polarity: LFOs and arp sequencers swing -1..1, everything else 0..1 (an envelope sequencer is
+// switchable: see EnvSeqSettings::bipolar, which overrides this).
+inline bool modSourceIsBipolar(ModSource s) noexcept { return modSourceLfo(s) >= 0 || modSourceArpSeq(s) >= 0; }
 
 // What a route moves. a / b address it: osc 0..7, slot 0..7, path 0..8, lane 0..3, insert 0..11 (lane * 3 + k),
 // envelope 0..7, LFO 0..7. Not saved by index (the plugin saves parameter ids), so the order is free.
@@ -85,6 +104,7 @@ enum class ModParam : std::uint8_t {
     ResTune, ResDecay, ResBright, FlRate, FlDepth, FlDelay, FlFeedback, FmVowel, FmShift, FmSharp,
     // envelope (a = envelope)
     EnvAttack, EnvHold, EnvDecay, EnvSustain, EnvRelease, EnvAmount,
+    EnvGate, // not a value: the routed sources open and retrigger the envelope instead of the key (see Voice::modulate)
     // LFO (a = LFO)
     LfoRate, LfoAmount,
     Count
@@ -95,7 +115,7 @@ inline bool isOscParam(ModParam p) noexcept { return p >= ModParam::OscPitch && 
 inline bool isPathParam(ModParam p) noexcept { return p >= ModParam::LaneVolume && p <= ModParam::FmSharp; } // lanes and inserts
 inline bool isLaneParam(ModParam p) noexcept { return p >= ModParam::LaneVolume && p <= ModParam::LanePan; }
 inline bool isInsertParam(ModParam p) noexcept { return p >= ModParam::InsCutoff && p <= ModParam::FmSharp; }
-inline bool isEnvParam(ModParam p) noexcept { return p >= ModParam::EnvAttack && p <= ModParam::EnvAmount; }
+inline bool isEnvParam(ModParam p) noexcept { return p >= ModParam::EnvAttack && p <= ModParam::EnvGate; }
 inline bool isLfoParam(ModParam p) noexcept { return p >= ModParam::LfoRate && p <= ModParam::LfoAmount; }
 
 struct ModTarget {
@@ -192,6 +212,17 @@ struct ModRoutes {
     std::array<ModRoute, kMaxModRoutes> routes{};
     int count = 0;
 };
+
+// Bit e: envelope e has an Env Gate route (its gate follows the routed sources, not the key).
+inline unsigned gatedEnvelopes(const ModRoutes& m) noexcept {
+    unsigned mask = 0;
+    for (int i = 0; i < std::clamp(m.count, 0, kMaxModRoutes); ++i) {
+        const auto& r = m.routes[static_cast<size_t>(i)];
+        if (r.source > ModSource::None && r.source < ModSource::Count && r.target.param == ModParam::EnvGate && r.target.a < kNumEnvelopes)
+            mask |= 1u << r.target.a;
+    }
+    return mask;
+}
 
 // ---------------------------------------------------------------------------------------------
 // LFO (aptum's): seven shapes, free rate or tempo divisions, free-running / retriggered / one shot,
@@ -375,38 +406,39 @@ private:
 };
 
 // ---------------------------------------------------------------------------------------------
-// Step sequencer: up to 32 steps (0..1 each, a unipolar source like an envelope), a free rate or a tempo
+// Mod sequencer: up to 32 steps (0..1 each, a unipolar source like an envelope), a free rate or a tempo
 // division per step, free-running (one clock, locks to the host beat when synced) or retriggered per note,
 // swing (every second step is late), glide into the next step, and an amount. Stateless: the value is a
 // function of the pattern phase, so voices and displays agree.
 
-enum class SeqTrigger : int { Free = 0, Retrigger, Count };
-inline constexpr int kSeqDefaultDivision = 21; // 1/16
+enum class ModSeqTrigger : int { Free = 0, Retrigger, Count };
+inline constexpr int kModSeqDefaultDivision = 21; // 1/16
 
-struct SeqSettings {
-    std::array<float, kSeqMaxSteps> steps{};
-    int length = 16;       // 1..kSeqMaxSteps
+struct ModSeqSettings {
+    std::array<float, kModSeqMaxSteps> steps{};
+    int length = 16;       // 1..kModSeqMaxSteps
     float rateHz = 8.0f;   // steps per second (not synced)
     bool sync = true;
-    int division = kSeqDefaultDivision; // one step
-    SeqTrigger trigger = SeqTrigger::Retrigger;
+    int division = kModSeqDefaultDivision; // one step
+    ModSeqTrigger trigger = ModSeqTrigger::Retrigger;
     float swing = 0.0f;    // 0..1: 1 = the off step starts 3/4 of the way through its pair
     float glide = 0.0f;    // 0..1 of a step spent sliding into the next value
     float amount = 1.0f;   // 0..1 output gain
+    float gate = 0.5f;     // 0..1 of a step its gate (an Env Gate route) stays open; steps at 0 stay closed
 };
 
-inline double seqStepsPerSecond(const SeqSettings& s, double bpm) noexcept {
+inline double modSeqStepsPerSecond(const ModSeqSettings& s, double bpm) noexcept {
     if (s.sync)
         return (std::max(1.0, bpm) / 60.0) / lfoBeatsPerCycle(s.division);
     return std::max(0.0, static_cast<double>(s.rateHz));
 }
-inline int seqLength(const SeqSettings& s) noexcept { return std::clamp(s.length, 1, kSeqMaxSteps); }
+inline int modSeqLength(const ModSeqSettings& s) noexcept { return std::clamp(s.length, 1, kModSeqMaxSteps); }
 // Beats for the whole pattern (synced).
-inline double seqBeatsPerPattern(const SeqSettings& s) noexcept { return lfoBeatsPerCycle(s.division) * seqLength(s); }
+inline double modSeqBeatsPerPattern(const ModSeqSettings& s) noexcept { return lfoBeatsPerCycle(s.division) * modSeqLength(s); }
 
 // The step at pattern phase p (0..1) and how far into it (0..1), with swing.
-inline int seqStepAt(const SeqSettings& s, double p, double* into = nullptr) noexcept {
-    const int len = seqLength(s);
+inline int modSeqStepAt(const ModSeqSettings& s, double p, double* into = nullptr) noexcept {
+    const int len = modSeqLength(s);
     const double pos = (p - std::floor(p)) * len;
     const double pair = std::floor(pos * 0.5);
     const double f = pos - 2.0 * pair;
@@ -427,10 +459,10 @@ inline int seqStepAt(const SeqSettings& s, double p, double* into = nullptr) noe
 }
 
 // The output (0..1, times the amount) at pattern phase p.
-inline float seqValueAt(const SeqSettings& s, double p) noexcept {
-    const int len = seqLength(s);
+inline float modSeqValueAt(const ModSeqSettings& s, double p) noexcept {
+    const int len = modSeqLength(s);
     double t = 0.0;
-    const int step = seqStepAt(s, p, &t);
+    const int step = modSeqStepAt(s, p, &t);
     float v = std::clamp(s.steps[static_cast<size_t>(step)], 0.0f, 1.0f);
     const double glide = std::clamp(static_cast<double>(s.glide), 0.0, 1.0);
     if (glide > 0.0 && t > 1.0 - glide) {

@@ -52,6 +52,7 @@ void Voice::prepare(double sampleRate, int maxBlockSize) {
 
 void Voice::start(int note, float velocity, std::uint64_t age, bool resetPhase, const SynthParameters& p,
                   const StartOptions& options) noexcept {
+    const bool wasActive = isActive(); // before the note fields change (a gated voice counts its held key)
     pitch_ = note;
     glideSamples_ = 0;
     if (options.glideFrom >= 0.0f && p.glideSeconds > 0.0f && std::abs(options.glideFrom - static_cast<float>(note)) > 1.0e-3f) {
@@ -59,7 +60,7 @@ void Voice::start(int note, float velocity, std::uint64_t age, bool resetPhase, 
         glideSamples_ = std::max(1, static_cast<int>(p.glideSeconds * sampleRate_));
         glideStep_ = (static_cast<double>(note) - pitch_) / glideSamples_;
     }
-    if (!options.retrigger && isActive()) { // mono legato: the voice keeps sounding, only the pitch moves
+    if (!options.retrigger && wasActive) { // mono legato: the voice keeps sounding, only the pitch moves
         note_ = note;
         age_ = age;
         released_ = false;
@@ -69,7 +70,10 @@ void Voice::start(int note, float velocity, std::uint64_t age, bool resetPhase, 
     velocity_ = velocity;
     age_ = age;
     released_ = false;
-    const bool fresh = !isActive();
+    const bool fresh = !wasActive;
+    gatedMask_ = gatedEnvelopes(p.mod);
+    resetGates();
+    arpPitch_.fill(0.0f);
     if (resetPhase) {
         for (auto& o : osc_)
             o.resetPhase();
@@ -102,12 +106,16 @@ void Voice::start(int note, float velocity, std::uint64_t age, bool resetPhase, 
         else
             lfo_[l].trigger(0.0);
     }
-    for (size_t q = 0; q < seqPhase_.size(); ++q)
-        if (p.seq[q].trigger == SeqTrigger::Retrigger)
-            seqPhase_[q] = 0.0;
-    env_.noteOn();
-    for (auto& e : modEnv_)
-        e.noteOn();
+    for (size_t q = 0; q < modSeqPhase_.size(); ++q)
+        if (p.modSeq[q].trigger == ModSeqTrigger::Retrigger)
+            modSeqPhase_[q] = 0.0;
+    for (size_t q = 0; q < envSeqPos_.size(); ++q)
+        if (p.envSeq[q].trigger == ModSeqTrigger::Retrigger)
+            envSeqPos_[q] = 0.0;
+    // Gated envelopes wait for their sources (the first block opens them if a gate is open)
+    for (int e = 0; e < kNumEnvelopes; ++e)
+        if ((gatedMask_ >> e & 1u) == 0)
+            envelope(e).noteOn();
     for (auto& o : osc_) {
         if (fresh)
             o.resetEnvelopes(); // FM operators: nothing left over from the previous note's release
@@ -118,7 +126,8 @@ void Voice::start(int note, float velocity, std::uint64_t age, bool resetPhase, 
         env_ = j.env_;
         modEnv_ = j.modEnv_;
         lfo_ = j.lfo_;
-        seqPhase_ = j.seqPhase_;
+        modSeqPhase_ = j.modSeqPhase_;
+        envSeqPos_ = j.envSeqPos_;
     }
 }
 
@@ -165,7 +174,9 @@ void Voice::applyTarget(int t, const ModTarget& target, float offset, const Voic
     const auto a = static_cast<size_t>(target.a), b = static_cast<size_t>(target.b);
 
     switch (target.param) {
-    case ModParam::OscPitch: pitchMod_[a] += mod(0.0f); return;
+    case ModParam::OscPitch: // virtual (no knob): a plain offset, travel = the range's span, not clamped to it
+        pitchMod_[a] += std::clamp(offset * (scale.max - scale.min), -96.0f, 96.0f);
+        return;
     case ModParam::OscFine: pitchMod_[a] += (mod(params.osc[a].fineCents) - params.osc[a].fineCents) / 100.0f; return;
     case ModParam::OscLevel: ramp(chunk.levelEnd[a], levelStart_[a], levelEnd_[a]); return;
     default: break;
@@ -279,6 +290,29 @@ void Voice::applyTarget(int t, const ModTarget& target, float offset, const Voic
         lfoParams_[a].amount = mod(lfoParams_[a].amount);
 }
 
+// Env Gate: gated envelopes open / retrigger / close with their sources while the key is held (key-up releases
+// everything as usual). An envelope that loses its last gate route goes back to the key.
+void Voice::applyGates(unsigned gated, const std::array<bool, kNumEnvelopes>& open, const std::array<bool, kNumEnvelopes>& trig) noexcept {
+    const unsigned was = gatedMask_;
+    gatedMask_ = gated;
+    if (released_ || note_ < 0)
+        return;
+    for (int e = 0; e < kNumEnvelopes; ++e) {
+        const auto es = static_cast<size_t>(e);
+        if ((gated >> e & 1u) == 0) {
+            if ((was >> e & 1u) != 0)
+                envelope(e).noteOn();
+            envGateOpen_[es] = false;
+            continue;
+        }
+        if (trig[es])
+            envelope(e).noteOn(); // the attack starts from the current level: no click
+        else if (!open[es] && envGateOpen_[es])
+            envelope(e).noteOff();
+        envGateOpen_[es] = open[es];
+    }
+}
+
 void Voice::modulate(int n, const VoiceChunk& chunk) noexcept {
     const auto& params = *chunk.params;
     const auto& plan = *chunk.mod;
@@ -297,15 +331,42 @@ void Voice::modulate(int n, const VoiceChunk& chunk) noexcept {
         const double rate = lfoRateHz(ls, params.bpm) * static_cast<double>(lfoRateMul_[l]);
         src[static_cast<size_t>(lfoModSource(static_cast<int>(l)))] = lfo_[l].process(ls, rate, n);
     }
-    for (size_t q = 0; q < seqPhase_.size(); ++q) {
-        const auto& ss = params.seq[q];
-        const double ph = ss.trigger == SeqTrigger::Free ? chunk.seqFreePhase[q] : seqPhase_[q];
-        seqShown_[q] = ph;
-        seqValue_[q] = seqValueAt(ss, ph);
-        src[static_cast<size_t>(seqModSource(static_cast<int>(q)))] = seqValue_[q];
-        if (ss.trigger != SeqTrigger::Free) {
-            seqPhase_[q] += seqStepsPerSecond(ss, params.bpm) / seqLength(ss) * static_cast<double>(n) / sampleRate_;
-            seqPhase_[q] -= std::floor(seqPhase_[q]);
+    // Gates for Env Gate routes: open now, and whether this block (re)triggers
+    std::array<bool, static_cast<size_t>(ModSource::Count)> gateOpen{}, gateTrig{};
+    for (size_t q = 0; q < modSeqPhase_.size(); ++q) {
+        const auto& ss = params.modSeq[q];
+        const double ph = ss.trigger == ModSeqTrigger::Free ? chunk.modSeqFreePhase[q] : modSeqPhase_[q];
+        modSeqShown_[q] = ph;
+        modSeqValue_[q] = modSeqValueAt(ss, ph);
+        const auto s = static_cast<size_t>(modSeqSource(static_cast<int>(q)));
+        src[s] = modSeqValue_[q];
+        { // a step's gate: open for its gate length when the step is above 0; every new step retriggers
+            double into = 0.0;
+            const int step = modSeqStepAt(ss, ph, &into);
+            const bool newStep = step != gateModSeqStep_[q] || ph < gateModSeqPhase_[q];
+            gateModSeqStep_[q] = step;
+            gateModSeqPhase_[q] = ph;
+            gateOpen[s] = ss.steps[static_cast<size_t>(step)] * std::clamp(ss.amount, 0.0f, 1.0f) > 1.0e-3f
+                          && into < std::clamp(static_cast<double>(ss.gate), 0.0, 1.0);
+            gateTrig[s] = gateOpen[s] && newStep;
+        }
+        if (ss.trigger != ModSeqTrigger::Free) {
+            modSeqPhase_[q] += modSeqStepsPerSecond(ss, params.bpm) / modSeqLength(ss) * static_cast<double>(n) / sampleRate_;
+            modSeqPhase_[q] -= std::floor(modSeqPhase_[q]);
+        }
+    }
+    for (size_t q = 0; q < envSeqPos_.size(); ++q) {
+        const auto& es = params.envSeq[q];
+        const double x = envSeqWrap(es, es.trigger == ModSeqTrigger::Free ? chunk.envSeqFreePos[q] : envSeqPos_[q]);
+        envSeqShown_[q] = x;
+        envSeqValue_[q] = envSeqValueAt(es, x);
+        src[static_cast<size_t>(envSeqModSource(static_cast<int>(q)))] = envSeqValue_[q];
+        if (es.trigger != ModSeqTrigger::Free) {
+            envSeqPos_[q] += envSeqUnitsPerSecond(es, params.bpm) * static_cast<double>(n) / sampleRate_;
+            if (es.mode == EnvSeqMode::Loop) // keep it small (precision)
+                envSeqPos_[q] = envSeqWrap(es, envSeqPos_[q]);
+            else
+                envSeqPos_[q] = std::min(envSeqPos_[q], static_cast<double>(kEnvSeqMaxLength) + 1.0);
         }
     }
     src[static_cast<size_t>(ModSource::Velocity)] = velocity_;
@@ -313,6 +374,29 @@ void Voice::modulate(int n, const VoiceChunk& chunk) noexcept {
     src[static_cast<size_t>(ModSource::ModWheel)] = chunk.modWheel;
     src[static_cast<size_t>(ModSource::Aftertouch)] = chunk.aftertouch;
     src[static_cast<size_t>(ModSource::Random)] = random_;
+    // Arp sequencers: a step opens this voice unless the arp picked another key; while it does, the voice takes
+    // the step's transposition (plus its arp octave)
+    for (int q = 0; q < kNumArpSeqs; ++q) {
+        const auto s = static_cast<size_t>(arpSeqModSource(q));
+        const auto qs = static_cast<size_t>(q);
+        const auto& as = chunk.arpSeq[qs];
+        const bool mine = as.note < 0 || as.note == note_;
+        src[s] = static_cast<float>(as.semitones) / static_cast<float>(kArpSeqRange);
+        gateOpen[s] = as.open && mine;
+        gateTrig[s] = gateOpen[s] && as.count != gateArpSeqCount_[qs];
+        gateArpSeqCount_[qs] = as.count;
+        if (mine && !released_ && (as.open || as.note < 0))
+            arpPitch_[qs] = static_cast<float>(as.semitones + (as.note >= 0 ? as.octaveShift : 0));
+    }
+    // Every other source: open above the middle of its range, triggers when it rises past it (a square LFO gates)
+    for (size_t s = 1; s < gateOpen.size(); ++s) {
+        const auto source = static_cast<ModSource>(s);
+        if (modSourceModSeq(source) < 0 && modSourceArpSeq(source) < 0)
+            gateOpen[s] = (sourceIsBipolar(source, params) ? src[s] : 2.0f * src[s] - 1.0f) > 0.0f;
+        gateTrig[s] = gateTrig[s] || (gateOpen[s] && (!srcGateOpen_[s] || gateFresh_));
+        srcGateOpen_[s] = gateOpen[s];
+    }
+    gateFresh_ = false;
 
     // Start from the unmodulated values
     pitchMod_.fill(0.0f);
@@ -332,10 +416,17 @@ void Voice::modulate(int n, const VoiceChunk& chunk) noexcept {
 
     // Sum the routes per destination, then apply each destination once
     std::fill_n(targetSum_.begin(), plan.numTargets, 0.0f);
+    std::array<bool, kNumEnvelopes> envOpen{}, envTrig{};
     for (int r = 0; r < plan.numRoutes; ++r) {
         const auto& route = plan.routes[static_cast<size_t>(r)];
+        const auto& target = plan.targets[static_cast<size_t>(route.target)];
+        if (target.param == ModParam::EnvGate) { // several sources on one gate: any of them opens / retriggers it
+            envOpen[target.a] = envOpen[target.a] || gateOpen[static_cast<size_t>(route.source)];
+            envTrig[target.a] = envTrig[target.a] || gateTrig[static_cast<size_t>(route.source)];
+            continue;
+        }
         float v = src[static_cast<size_t>(route.source)];
-        const bool natural = modSourceIsBipolar(route.source);
+        const bool natural = sourceIsBipolar(route.source, params);
         if (route.bipolar && !natural)
             v = 2.0f * v - 1.0f;
         else if (!route.bipolar && natural)
@@ -344,6 +435,22 @@ void Voice::modulate(int n, const VoiceChunk& chunk) noexcept {
     }
     for (int t = 0; t < plan.numTargets; ++t)
         applyTarget(t, plan.targets[static_cast<size_t>(t)], targetSum_[static_cast<size_t>(t)], chunk);
+    // An arp sequencer gating an envelope transposes the oscillators that envelope shapes (once per oscillator:
+    // the first such route wins); oscillators on other envelopes keep playing the key
+    unsigned arpPitched = 0;
+    for (int r = 0; r < plan.numRoutes; ++r) {
+        const auto& route = plan.routes[static_cast<size_t>(r)];
+        const auto& target = plan.targets[static_cast<size_t>(route.target)];
+        const int q = modSourceArpSeq(route.source);
+        if (target.param != ModParam::EnvGate || q < 0)
+            continue;
+        for (size_t o = 0; o < static_cast<size_t>(kNumOscillators); ++o)
+            if (params.osc[o].ampEnv == target.a && (arpPitched >> o & 1u) == 0) {
+                pitchMod_[o] += arpPitch_[static_cast<size_t>(q)];
+                arpPitched |= 1u << o;
+            }
+    }
+    applyGates(plan.gatedEnvs, envOpen, envTrig);
     modPrimed_ = true;
     env_.setParameters(ampParams_);
     for (size_t e = 0; e < modEnv_.size(); ++e)
@@ -380,6 +487,7 @@ void Voice::render(float* left, float* right, int n, const VoiceChunk& chunk, fl
         modPrimed_ = false;
         for (size_t e = 0; e < modEnv_.size(); ++e)
             modEnv_[e].setParameters(params.modEnv[e]);
+        applyGates(0, {}, {});
     }
 
     // Envelopes at audio rate (they run even when unused, so a route added mid-note finds them where they
@@ -530,7 +638,8 @@ void Synth::prepare(double sampleRate, int maxBlockSize) {
         v.setEnvelope(params_.env1);
     }
     freePhase_.fill(0.0);
-    seqFreePhase_.fill(0.0);
+    modSeqFreePhase_.fill(0.0);
+    envSeqFreePos_.fill(0.0);
     reset();
 }
 
@@ -599,6 +708,8 @@ void Synth::buildModPlan() noexcept {
             plan.oscLevel[t.a] = true;
         } else if (isPathParam(t.param)) {
             plan.paths[t.a] = true;
+        } else if (t.param == ModParam::EnvGate) {
+            plan.gatedEnvs |= 1u << t.a;
         }
     }
 }
@@ -730,6 +841,7 @@ void Synth::render(float* const* channels, int numChannels, int startSample, int
         chunk.mod = &plan_;
         chunk.modWheel = modWheel_;
         chunk.aftertouch = aftertouch_;
+        chunk.arpSeq = arpSeq_;
 
         // Free-running LFOs share one clock; synced ones follow the host beat while it plays
         for (size_t l = 0; l < freePhase_.size(); ++l) {
@@ -742,15 +854,24 @@ void Synth::render(float* const* channels, int numChannels, int startSample, int
             freePhase_[l] += lfoRateHz(ls, params_.bpm) * static_cast<double>(n) / sampleRate_;
             freePhase_[l] -= std::floor(freePhase_[l]);
         }
-        for (size_t q = 0; q < seqFreePhase_.size(); ++q) {
-            const auto& ss = params_.seq[q];
+        for (size_t q = 0; q < modSeqFreePhase_.size(); ++q) {
+            const auto& ss = params_.modSeq[q];
             if (ss.sync && playing_) {
-                const double patterns = ppq_ / seqBeatsPerPattern(ss);
-                seqFreePhase_[q] = patterns - std::floor(patterns);
+                const double patterns = ppq_ / modSeqBeatsPerPattern(ss);
+                modSeqFreePhase_[q] = patterns - std::floor(patterns);
             }
-            chunk.seqFreePhase[q] = seqFreePhase_[q];
-            seqFreePhase_[q] += seqStepsPerSecond(ss, params_.bpm) / seqLength(ss) * static_cast<double>(n) / sampleRate_;
-            seqFreePhase_[q] -= std::floor(seqFreePhase_[q]);
+            chunk.modSeqFreePhase[q] = modSeqFreePhase_[q];
+            modSeqFreePhase_[q] += modSeqStepsPerSecond(ss, params_.bpm) / modSeqLength(ss) * static_cast<double>(n) / sampleRate_;
+            modSeqFreePhase_[q] -= std::floor(modSeqFreePhase_[q]);
+        }
+        for (size_t q = 0; q < envSeqFreePos_.size(); ++q) {
+            const auto& es = params_.envSeq[q];
+            const double len = envSeqLength(es.shape);
+            if (es.sync && playing_)
+                envSeqFreePos_[q] = ppq_ / lfoBeatsPerCycle(es.division);
+            envSeqFreePos_[q] -= len * std::floor(envSeqFreePos_[q] / len);
+            chunk.envSeqFreePos[q] = envSeqFreePos_[q];
+            envSeqFreePos_[q] += envSeqUnitsPerSecond(es, params_.bpm) * static_cast<double>(n) / sampleRate_;
         }
         if (playing_)
             ppq_ += static_cast<double>(n) / sampleRate_ * params_.bpm / 60.0;
@@ -809,10 +930,11 @@ void Synth::render(float* const* channels, int numChannels, int startSample, int
                 r.noiseTone = slot.noiseTone;
                 r.noiseKeyTrack = slot.noiseKeyTrack;
                 r.fm = slot.fm ? &slot.fmSettings : nullptr;
+                r.multisample = slot.multisample;
                 r.fmAmount = slot.fmSettings.amount;
                 r.fmFeedback = slot.fmSettings.feedback;
-                for (size_t k = 0; k < r.fmLevel.size(); ++k)
-                    r.fmLevel[k] = slot.fmSettings.ops[k].level;
+                for (size_t op_i = 0; op_i < r.fmLevel.size(); ++op_i)
+                    r.fmLevel[op_i] = slot.fmSettings.ops[op_i].level;
                 r.lanes = slot.lanes;
                 r.laneGain = slot.laneGain;
                 // a slot whose level is modulated may sound from a level of 0

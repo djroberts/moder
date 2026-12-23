@@ -1,0 +1,11 @@
+// Converted from MarcatoLow.talsmpl (TAL-Sampler). One <group> per TAL sample layer; layers sound together.
+// TAL amp envelope, normalized 0..1 in TAL units (not converted): attack=0.2565 decay=1.0000 sustain=1.0000 release=0.7010
+
+<group> // layer A
+<region> sample=MarcatoLow_S1.flac pitch_keycenter=43 lokey=0 hikey=47 offset=0 end=19277 loop_mode=loop_continuous loop_start=7704 loop_end=19273 loop_crossfade=0.030000
+<region> sample=MarcatoLow_S2.flac pitch_keycenter=52 lokey=48 hikey=56 offset=0 end=19819 loop_mode=loop_continuous loop_start=6612 loop_end=19815 loop_crossfade=0.030000
+<region> sample=MarcatoLow_S3.flac pitch_keycenter=60 lokey=57 hikey=64 offset=0 end=17382 loop_mode=loop_continuous loop_start=4953 loop_end=17378 loop_crossfade=0.030000
+<region> sample=MarcatoLow_S4.flac pitch_keycenter=67 lokey=65 hikey=69 offset=0 end=18031 loop_mode=loop_continuous loop_start=6389 loop_end=18027 loop_crossfade=0.030000
+<region> sample=MarcatoLow_S5.flac pitch_keycenter=72 lokey=70 hikey=75 offset=0 end=22064 loop_mode=loop_continuous loop_start=8180 loop_end=22060 loop_crossfade=0.030000
+<region> sample=MarcatoLow_S6.flac pitch_keycenter=79 lokey=76 hikey=84 offset=0 end=20126 loop_mode=loop_continuous loop_start=6196 loop_end=20122 loop_crossfade=0.030000
+<region> sample=MarcatoLow_S7.flac pitch_keycenter=88 lokey=85 hikey=127 offset=0 end=15094 loop_mode=loop_continuous loop_start=7630 loop_end=15090 loop_crossfade=0.030000

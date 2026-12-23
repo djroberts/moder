@@ -15,7 +15,9 @@ juce::Colour modSourceColour (int s)
     const auto src = static_cast<S> (s);
     if (modSourceEnvelope (src) >= 0) return theme::env;
     if (modSourceLfo (src) >= 0) return theme::lfo;
-    if (modSourceSeq (src) >= 0) return theme::unison;
+    if (modSourceModSeq (src) >= 0) return theme::unison;
+    if (modSourceArpSeq (src) >= 0) return theme::pitch;
+    if (modSourceEnvSeq (src) >= 0) return theme::tri;
     switch (src)
     {
         case S::Velocity:   return theme::saw;
@@ -28,7 +30,9 @@ juce::Colour modSourceColour (int s)
         case S::Env4: case S::Env5: case S::Env6: case S::Env7: case S::Env8:
         case S::Lfo1: case S::Lfo2: case S::Lfo3:
         case S::Lfo4: case S::Lfo5: case S::Lfo6: case S::Lfo7: case S::Lfo8:
-        case S::Seq1: case S::Seq2: case S::Seq3:
+        case S::ModSeq1: case S::ModSeq2: case S::ModSeq3:
+        case S::ArpSeq1: case S::ArpSeq2: case S::ArpSeq3:
+        case S::EnvSeq1: case S::EnvSeq2: case S::EnvSeq3:
         case S::Count:      break;
     }
     return theme::textMuted;

@@ -2,6 +2,7 @@ add_library(moder_engine STATIC
     src/Fft.cpp
     src/Wavetable.cpp
     src/WavFile.cpp
+    src/Multisample.cpp
     src/Synth.cpp
     src/Warp.cpp
     src/Sculpt.cpp

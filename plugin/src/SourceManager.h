@@ -1,5 +1,6 @@
 #pragma once
 
+#include "moder/Multisample.h"
 #include "moder/Oscillator.h"
 #include "moder/Synth.h"
 #include "moder/Sculpt.h"
@@ -19,7 +20,7 @@
 #include <thread>
 #include <vector>
 
-// Loads waveform / wavetable files for the generator slots on a background thread and hands them
+// Loads waveform / wavetable files and multisamples (.sfz) for the generator slots on a background thread and hands them
 // to the audio thread without locks or allocation:
 //   - the audio thread reads plain pointers (get()) once per block and calls audioBlockFinished()
 //     at the end of every block;
@@ -28,8 +29,9 @@
 class SourceManager {
 public:
     // Warped = a slot's source with its spectral stages baked in (see moder::bakeSpectral), not loaded from a file.
-    enum class Kind { Waveform = 0, Wavetable = 1, Warped = 2, Custom = 3 };
-    static constexpr int kNumKinds = 4;
+    // Multisample = an .sfz instrument (getMultisample); the other kinds are wavetables (get).
+    enum class Kind { Waveform = 0, Wavetable = 1, Warped = 2, Custom = 3, Multisample = 4 };
+    static constexpr int kNumKinds = 5;
     static constexpr int kNumSlots = moder::kNumOscillators * moder::kNumGeneratorSlots; // slot keys, see params::slotKey
 
     struct Status {
@@ -37,6 +39,9 @@ public:
         std::string error; // last load error, empty if fine
         int numFrames = 0;
         bool loading = false;
+        // Multisamples: regions, the most layers on one key, velocity zones, and what the SFZ had that isn't supported
+        int regions = 0, layers = 0, velocityZones = 0;
+        std::vector<std::string> warnings;
     };
 
     SourceManager();
@@ -57,12 +62,16 @@ public:
     const moder::Wavetable* get(int slot, Kind kind) const noexcept {
         return published_[static_cast<size_t>(slot)][static_cast<size_t>(kind)].load(std::memory_order_acquire);
     }
+    const moder::Multisample* getMultisample(int slot) const noexcept {
+        return publishedMultisample_[static_cast<size_t>(slot)].load(std::memory_order_acquire);
+    }
     void audioBlockFinished() noexcept { blocksFinished_.fetch_add(1, std::memory_order_acq_rel); }
 
     Status status(int slot, Kind kind) const;
 
     // Shared ownership of the current table, for displays (any thread except audio).
     std::shared_ptr<const moder::Wavetable> current(int slot, Kind kind) const;
+    std::shared_ptr<const moder::Multisample> currentMultisample(int slot) const;
 
 private:
     struct Job {
@@ -76,21 +85,25 @@ private:
         std::vector<moder::Harmonics> frames; // Custom jobs
     };
     struct Retired {
-        std::shared_ptr<const moder::Wavetable> table;
+        std::shared_ptr<const void> table; // a Wavetable or a Multisample
         std::uint64_t blockStamp;
     };
     struct SlotState {
         std::shared_ptr<const moder::Wavetable> current;
+        std::shared_ptr<const moder::Multisample> multisample; // Kind::Multisample
         std::uint64_t latestGeneration = 0;
         Status status;
     };
 
     void run();
     std::shared_ptr<const moder::Wavetable> loadCached(Kind kind, const std::filesystem::path& path, std::string& error);
+    std::shared_ptr<const moder::Multisample> loadMultisampleCached(const std::filesystem::path& path, std::string& error);
     void publish(const Job& job, std::shared_ptr<const moder::Wavetable> table, const std::string& error);
+    void publishMultisample(const Job& job, std::shared_ptr<const moder::Multisample> ms, const std::string& error);
     void collectGarbage();
 
     std::array<std::array<std::atomic<const moder::Wavetable*>, kNumKinds>, kNumSlots> published_{};
+    std::array<std::atomic<const moder::Multisample*>, kNumSlots> publishedMultisample_{};
     std::atomic<std::uint64_t> blocksFinished_{0};
 
     mutable std::mutex mutex_;
@@ -99,6 +112,7 @@ private:
     std::array<std::array<SlotState, kNumKinds>, kNumSlots> slots_;
     std::vector<Retired> retired_;
     std::map<std::string, std::weak_ptr<const moder::Wavetable>> cache_;
+    std::map<std::string, std::weak_ptr<const moder::Multisample>> multisampleCache_;
     bool quit_ = false;
     std::thread worker_;
 };

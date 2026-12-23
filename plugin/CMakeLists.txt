@@ -18,6 +18,8 @@ target_sources(Moder PRIVATE
     src/PluginEditor.cpp
     src/SourceManager.cpp
     src/ModDestinations.cpp
+    src/DxLibrary.cpp
+    src/ui/DxBrowser.cpp
     src/ui/ModerLookAndFeel.cpp
     src/ui/Knob.cpp
     src/ui/VoicingPanel.cpp
@@ -32,7 +34,9 @@ target_sources(Moder PRIVATE
     src/ui/ModUI.cpp
     src/ui/LfoPanel.cpp
     src/ui/BusPanel.cpp
-    src/ui/SeqPanel.cpp
+    src/ui/ModSeqPanel.cpp
+    src/ui/ArpSeqPanel.cpp
+    src/ui/EnvSeqPanel.cpp
     src/fx/Effects.cpp)
 
 target_compile_definitions(Moder PUBLIC
@@ -41,6 +45,12 @@ target_compile_definitions(Moder PUBLIC
     JUCE_VST3_CAN_REPLACE_VST2=0
     MODER_PRESET_DIR="${MODER_PRESET_DIR}")
 
+# -Wswitch-enum (from JUCE's recommended flags) fires even on switches with a `default:`; the engine
+# uses defaults deliberately for large enums. Plain -Wswitch still catches unhandled values otherwise.
+# Linked after juce_recommended_warning_flags so it comes later on the command line and wins.
+add_library(moder_warning_overrides INTERFACE)
+target_compile_options(moder_warning_overrides INTERFACE $<$<CXX_COMPILER_ID:Clang,AppleClang,GNU>:-Wno-switch-enum>)
+
 target_link_libraries(Moder
     PRIVATE
         moder_engine
@@ -48,4 +58,5 @@ target_link_libraries(Moder
     PUBLIC
         juce::juce_recommended_config_flags
         juce::juce_recommended_lto_flags
-        juce::juce_recommended_warning_flags)
+        juce::juce_recommended_warning_flags
+        moder_warning_overrides)

@@ -13,21 +13,22 @@ constexpr int kMiddleWidth = 560;
 constexpr int kRightWidth = 440;
 constexpr int kGap = 14;
 constexpr int kWidth = 2 * kMargin + kOscWidth + kMiddleWidth + kRightWidth + 2 * kGap;
-constexpr int kSeqHeight = 200;   // full-width bottom band
-constexpr int kHeight = 910 + kSeqHeight + kGap;
+constexpr int kModSeqHeight = 200;   // full-width bottom band
+constexpr int kHeight = 910 + kModSeqHeight + kGap;
 constexpr int kMatrixHeight = 300;
 constexpr int kModTabsHeight = 26;
 constexpr int kOscTabsX = 88;    // from the OSC card's left edge, after the title
 constexpr int kOscTabsWidth = 300;
 constexpr int kAmpEnvWidth = 96;  // the amp envelope selector, right of the OSC title row
 constexpr int kVoiceTabsWidth = 190; // the voice card's Voice lanes | Buses tabs, in its title row
-constexpr int kSeqTabsWidth = 240;
-constexpr int kSeqHandleWidth = 96;
-constexpr int kSeqPatternsWidth = 340; // pattern + CC selectors, right of the SEQ title row
+constexpr int kModSeqTabsWidth = 600; // MOD 1..3, ARP 1..3, ENV 1..3
+constexpr int kModSeqHandleWidth = 96;
+constexpr int kModSeqPatternsWidth = 340; // pattern + CC selectors, right of the MOD title row
 
 const juce::StringArray kEnvNames{"ENV 1", "ENV 2", "ENV 3", "ENV 4", "ENV 5", "ENV 6", "ENV 7", "ENV 8"};
 const juce::StringArray kLfoNames{"LFO 1", "LFO 2", "LFO 3", "LFO 4", "LFO 5", "LFO 6", "LFO 7", "LFO 8"};
-const juce::StringArray kSeqNames{"SEQ 1", "SEQ 2", "SEQ 3"};
+const juce::StringArray kStepPageNames{"MOD 1", "MOD 2", "MOD 3", "ARP 1", "ARP 2", "ARP 3",
+                                       "MS ENV 1", "MS ENV 2", "MS ENV 3"}; // mod seqs, arp seqs, envelope seqs
 
 // The matrix source a MOD card page drags (params::modSources index), 0 for the matrix page.
 int pageSource(int page) {
@@ -46,7 +47,20 @@ void collectKnobs(juce::Component& c, std::vector<moder::Knob*>& out) {
     }
 }
 
+// Editor view state, kept on the processor (not in the plugin state, so not in presets)
+const juce::Identifier kUiWidth{"ui_width"}, kUiOsc{"ui_osc"}, kUiEnv{"ui_env"}, kUiLfo{"ui_lfo"},
+    kUiVoice{"ui_voice"}, kUiStep{"ui_step"};
+
 } // namespace
+
+int ModerEditor::uiProp(const juce::Identifier& id, int fallback, int lo, int hi) const {
+    const auto& v = processor_.viewState()[id];
+    return v.isVoid() ? fallback : juce::jlimit(lo, hi, static_cast<int>(v));
+}
+
+void ModerEditor::setUiProp(const juce::Identifier& id, int value) {
+    processor_.viewState().set(id, value);
+}
 
 ModerEditor::ModerEditor(ModerProcessor& p)
     : AudioProcessorEditor(&p), processor_(p) {
@@ -56,7 +70,7 @@ ModerEditor::ModerEditor(ModerProcessor& p)
     oscTabs_ = std::make_unique<moder::TabBar>(
         [] { juce::StringArray l; for (int o = 1; o <= params::kNumOscs; ++o) l.add(juce::String(o)); return l; }(),
         std::vector<juce::Colour>{moder::theme::saw});
-    oscTabs_->onChange = [this](int i) { showOsc(i + 1); };
+    oscTabs_->onChange = [this](int i) { showOsc(i + 1); setUiProp(kUiOsc, i); };
     oscTabs_->setTooltip("Oscillators: each has 8 slots on one shared phase, then lanes");
 
     // Envelope and LFO cards: tabs, and a title handle that drags the shown source onto a knob
@@ -79,13 +93,18 @@ ModerEditor::ModerEditor(ModerProcessor& p)
     matrix_ = std::make_unique<moder::ModMatrixPanel>(p);
     for (auto& e : envs_)
         addChildComponent(*e);
+    for (auto& e : envs_)
+    {
+        e->gate.onMenu = [this](moder::GateSocket& s) { showGateMenu(s); };
+        addChildComponent(e->gate); // lives in the ENV card's title row, beside the handle
+    }
     for (auto& l : lfos_)
         addChildComponent(*l);
     addAndMakeVisible(*matrix_);
     addAndMakeVisible(*envTabs_);
     addAndMakeVisible(*lfoTabs_);
-    envTabs_->onChange = [this](int i) { showEnv(i); };
-    lfoTabs_->onChange = [this](int i) { showLfo(i); };
+    envTabs_->onChange = [this](int i) { showEnv(i); setUiProp(kUiEnv, i); };
+    lfoTabs_->onChange = [this](int i) { showLfo(i); setUiProp(kUiLfo, i); };
 
     voiceLanes_ = std::make_unique<moder::LanePanel>(p, params::kVoicePath, moder::theme::filter2);
     addAndMakeVisible(*voiceLanes_);
@@ -94,7 +113,7 @@ ModerEditor::ModerEditor(ModerProcessor& p)
     voiceTabs_ = std::make_unique<moder::TabBar>(juce::StringArray{"VOICE LANES", "BUSES"},
                                                  std::vector<juce::Colour>{moder::theme::filter2, moder::busColour(0)});
     voiceTabs_->setTooltip("Voice lanes: all oscillators summed, per voice. Buses: global effects after all voices");
-    voiceTabs_->onChange = [this](int i) { applyVoiceTab(i); };
+    voiceTabs_->onChange = [this](int i) { applyVoiceTab(i); setUiProp(kUiVoice, i); };
     addAndMakeVisible(*voiceTabs_);
     // Main output volume and pan, mirrored in the header (same parameters as the Main bus column)
     mainVolume_ = std::make_unique<moder::Knob>(p.state(), params::busId(params::kMainBus, "volume"), "Main Vol",
@@ -107,36 +126,72 @@ ModerEditor::ModerEditor(ModerProcessor& p)
     addAndMakeVisible(*mainPan_);
     voicing_ = std::make_unique<moder::VoicingPanel>(p.state(), moder::theme::pitch);
     addAndMakeVisible(*voicing_);
-    // Step sequencer card: tabs, and a title handle that drags the shown sequencer onto a knob
-    const auto seqColour = moder::modSourceColour(static_cast<int>(moder::ModSource::Seq1));
-    for (int q = 0; q < params::kNumSeqs; ++q) {
-        seqs_[static_cast<size_t>(q)] = std::make_unique<moder::SeqPanel>(p, q, seqColour);
-        addChildComponent(*seqs_[static_cast<size_t>(q)]);
-        seqPatterns_[static_cast<size_t>(q)] = std::make_unique<moder::SeqPatternBar>(p, q, seqColour);
-        addChildComponent(*seqPatterns_[static_cast<size_t>(q)]);
+    // Step card: MOD tabs (mod sequencers, the title handle drags the shown one onto a knob), then ARP tabs
+    // (arp sequencers, which gate and transpose the envelopes routed to them)
+    const auto modSeqColour = moder::modSourceColour(static_cast<int>(moder::ModSource::ModSeq1));
+    const auto arpSeqColour = moder::theme::pitch;
+    for (int q = 0; q < params::kNumModSeqs; ++q) {
+        modSeqs_[static_cast<size_t>(q)] = std::make_unique<moder::ModSeqPanel>(p, q, modSeqColour);
+        addChildComponent(*modSeqs_[static_cast<size_t>(q)]);
+        modSeqPatterns_[static_cast<size_t>(q)] = moder::makeModSeqPatternBar(p, q, modSeqColour);
+        addChildComponent(*modSeqPatterns_[static_cast<size_t>(q)]);
     }
-    seqTabs_ = std::make_unique<moder::TabBar>(kSeqNames, std::vector<juce::Colour>{seqColour});
-    seqTabs_->onChange = [this](int i) { showSeq(i); };
-    addAndMakeVisible(*seqTabs_);
-    seqHandle_ = std::make_unique<moder::ModSourceHandle>();
-    seqHandle_->onDrag = [this](int s, const juce::MouseEvent& e) { sourceDragged(s, e); };
-    seqHandle_->onDrop = [this](int s, const juce::MouseEvent& e) { sourceDropped(s, e); };
-    addAndMakeVisible(*seqHandle_);
-    showSeq(0);
-    showOsc(1);
-    showEnv(0);
-    showLfo(0);
+    for (int q = 0; q < params::kNumArpSeqs; ++q) {
+        arpSeqs_[static_cast<size_t>(q)] = std::make_unique<moder::ArpSeqPanel>(p, q, arpSeqColour);
+        addChildComponent(*arpSeqs_[static_cast<size_t>(q)]);
+        arpSeqPatterns_[static_cast<size_t>(q)] = moder::makeArpSeqPatternBar(p, q, arpSeqColour);
+        addChildComponent(*arpSeqPatterns_[static_cast<size_t>(q)]);
+    }
+    const auto envSeqColour = moder::modSourceColour(static_cast<int>(moder::ModSource::EnvSeq1));
+    for (int q = 0; q < params::kNumEnvSeqs; ++q) {
+        envSeqs_[static_cast<size_t>(q)] = std::make_unique<moder::EnvSeqPanel>(p, q, envSeqColour);
+        addChildComponent(*envSeqs_[static_cast<size_t>(q)]);
+        envSeqPatterns_[static_cast<size_t>(q)] = moder::makeEnvSeqPatternBar(p, q, envSeqColour);
+        addChildComponent(*envSeqPatterns_[static_cast<size_t>(q)]);
+    }
+    modSeqTabs_ = std::make_unique<moder::TabBar>(kStepPageNames, std::vector<juce::Colour>{modSeqColour, modSeqColour, modSeqColour,
+                                                                                             arpSeqColour, arpSeqColour, arpSeqColour,
+                                                                                             envSeqColour, envSeqColour, envSeqColour});
+    modSeqTabs_->onChange = [this](int i) { showStepPage(i); setUiProp(kUiStep, i); };
+    addAndMakeVisible(*modSeqTabs_);
+    modSeqHandle_ = std::make_unique<moder::ModSourceHandle>();
+    modSeqHandle_->onDrag = [this](int s, const juce::MouseEvent& e) { sourceDragged(s, e); };
+    modSeqHandle_->onDrop = [this](int s, const juce::MouseEvent& e) { sourceDropped(s, e); };
+    addAndMakeVisible(*modSeqHandle_);
+    // Restore the tabs last selected (TabBar::setSelected calls onChange, which shows the page)
+    modSeqTabs_->setSelected(uiProp(kUiStep, 0, 0, kStepPageNames.size() - 1));
+    showStepPage(modSeqTabs_->getSelected());
+    oscTabs_->setSelected(uiProp(kUiOsc, 0, 0, params::kNumOscs - 1));
+    showOsc(oscTabs_->getSelected() + 1);
+    envTabs_->setSelected(uiProp(kUiEnv, 0, 0, params::kNumEnvs - 1));
+    showEnv(envTabs_->getSelected());
+    lfoTabs_->setSelected(uiProp(kUiLfo, 0, 0, params::kNumLfos - 1));
+    showLfo(lfoTabs_->getSelected());
+    voiceTabs_->setSelected(uiProp(kUiVoice, 0, 0, 1));
+    applyVoiceTab(voiceTabs_->getSelected());
     addAndMakeVisible(wires_);
+    settings_ = std::make_unique<moder::IconButton>(moder::IconButton::Icon::Gear, "Settings: DX7 sysex library");
+    settings_->onClick = [this] { moder::showSettings(*this); };
+    addAndMakeVisible(*settings_);
     // Children were built before they had a parent (default look-and-feel): let them pick ours up,
     // e.g. sliders recreate their value boxes (as aptum does by re-setting its look-and-feel).
     sendLookAndFeelChange();
-    setSize(kWidth, kHeight);
+    // Resizable at a fixed aspect ratio: the layout stays at its designed size and is scaled to fit
+    setResizable(true, true);
+    setResizeLimits(kWidth / 2, kHeight / 2, kWidth * 2, kHeight * 2);
+    if (auto* c = getConstrainer())
+        c->setFixedAspectRatio(static_cast<double>(kWidth) / kHeight);
+    const int w = uiProp(kUiWidth, kWidth, kWidth / 2, kWidth * 2);
+    setSize(w, juce::roundToInt(w * static_cast<double>(kHeight) / kWidth));
     timerCallback();
     startTimerHz(15);
 }
 
 ModerEditor::~ModerEditor() {
     stopTimer();
+    overlay_.reset();
+    closing_.reset();
+    settings_.reset();
     ampEnv_.reset();
     osc_.reset();
     oscTabs_.reset();
@@ -152,13 +207,46 @@ ModerEditor::~ModerEditor() {
     voiceLanes_.reset();
     buses_.reset();
     voiceTabs_.reset();
-    seqTabs_.reset();
-    seqHandle_.reset();
-    for (auto& q : seqs_)
+    modSeqTabs_.reset();
+    modSeqHandle_.reset();
+    for (auto& q : modSeqs_)
         q.reset();
-    for (auto& q : seqPatterns_)
+    for (auto& q : modSeqPatterns_)
+        q.reset();
+    for (auto& q : arpSeqs_)
+        q.reset();
+    for (auto& q : arpSeqPatterns_)
+        q.reset();
+    for (auto& q : envSeqs_)
+        q.reset();
+    for (auto& q : envSeqPatterns_)
         q.reset();
     setLookAndFeel(nullptr);
+}
+
+void ModerEditor::showOverlay(std::unique_ptr<moder::Overlay> o) {
+    closeOverlay();
+    if (o == nullptr)
+        return;
+    overlay_ = std::move(o);
+    addAndMakeVisible(*overlay_);
+    overlay_->sendLookAndFeelChange();
+    overlay_->setBounds(designBounds());
+    overlay_->setTransform(designTransform());
+    overlay_->toFront(true);
+    overlay_->content().opened();
+}
+
+void ModerEditor::closeOverlay() {
+    if (overlay_ == nullptr)
+        return;
+    removeChildComponent(overlay_.get());
+    closing_ = std::move(overlay_); // its own callback may be running: delete it afterwards
+    juce::Component::SafePointer<ModerEditor> safe(this);
+    juce::MessageManager::callAsync([safe] {
+        if (safe != nullptr)
+            safe->closing_.reset();
+    });
 }
 
 juce::Rectangle<int> ModerEditor::ampEnvBounds() const {
@@ -190,13 +278,18 @@ void ModerEditor::showOsc(int osc) {
     addAndMakeVisible(*ampEnv_);
     ampEnv_->sendLookAndFeelChange();
     osc_->setBounds(oscArea_);
+    osc_->setTransform(designTransform());
+    ampEnv_->setTransform(designTransform());
     layoutAmpEnv();
-    repaint(oscArea_);
+    repaint();
 }
 
 void ModerEditor::showEnv(int index) {
     for (int e = 0; e < params::kNumEnvs; ++e)
+    {
         envs_[static_cast<size_t>(e)]->setVisible(e == index);
+        envs_[static_cast<size_t>(e)]->gate.setVisible(e == index);
+    }
     envHandle_->setSource(pageSource(kPageEnv1 + index), kEnvNames[index], true);
     repaint(envArea_);
 }
@@ -208,13 +301,24 @@ void ModerEditor::showLfo(int index) {
     repaint(lfoArea_);
 }
 
-void ModerEditor::showSeq(int index) {
-    for (int q = 0; q < params::kNumSeqs; ++q) {
-        seqs_[static_cast<size_t>(q)]->setVisible(q == index);
-        seqPatterns_[static_cast<size_t>(q)]->setVisible(q == index);
+void ModerEditor::showStepPage(int page) {
+    for (int q = 0; q < params::kNumModSeqs; ++q) {
+        modSeqs_[static_cast<size_t>(q)]->setVisible(q == page);
+        modSeqPatterns_[static_cast<size_t>(q)]->setVisible(q == page);
     }
-    seqHandle_->setSource(static_cast<int>(moder::seqModSource(index)), kSeqNames[index], true);
-    repaint(seqArea_);
+    const int seq = page - params::kNumModSeqs;
+    for (int q = 0; q < params::kNumArpSeqs; ++q) {
+        arpSeqs_[static_cast<size_t>(q)]->setVisible(q == seq);
+        arpSeqPatterns_[static_cast<size_t>(q)]->setVisible(q == seq);
+    }
+    const int envSeq = seq - params::kNumArpSeqs;
+    for (int q = 0; q < params::kNumEnvSeqs; ++q) {
+        envSeqs_[static_cast<size_t>(q)]->setVisible(q == envSeq);
+        envSeqPatterns_[static_cast<size_t>(q)]->setVisible(q == envSeq);
+    }
+    const auto source = seq < 0 ? moder::modSeqSource(page) : envSeq < 0 ? moder::arpSeqModSource(seq) : moder::envSeqModSource(envSeq);
+    modSeqHandle_->setSource(static_cast<int>(source), kStepPageNames[page], true);
+    repaint(modSeqArea_);
 }
 
 void ModerEditor::applyVoiceTab(int tab) {
@@ -261,10 +365,21 @@ void ModerEditor::refreshModulation() {
             lfoTabs_->setBadge(page - kPageLfo1, used, moder::modSourceColour(src));
     }
 
-    for (int q = 0; q < params::kNumSeqs; ++q) {
-        const int src = static_cast<int>(moder::seqModSource(q));
-        seqTabs_->setBadge(q, std::any_of(routes.begin(), routes.end(), [src](const Route& r) { return r.source == src; }),
+    for (int q = 0; q < params::kNumModSeqs; ++q) {
+        const int src = static_cast<int>(moder::modSeqSource(q));
+        modSeqTabs_->setBadge(q, std::any_of(routes.begin(), routes.end(), [src](const Route& r) { return r.source == src; }),
                            moder::modSourceColour(src));
+    }
+    for (int q = 0; q < params::kNumArpSeqs; ++q) { // ARP dots: the sequencer is routed
+        const int src = static_cast<int>(moder::arpSeqModSource(q));
+        const bool routed = std::any_of(routes.begin(), routes.end(), [src](const Route& r) { return r.source == src; });
+        modSeqTabs_->setBadge(params::kNumModSeqs + q, routed, moder::theme::pitch);
+    }
+    for (int q = 0; q < params::kNumEnvSeqs; ++q) {
+        const int src = static_cast<int>(moder::envSeqModSource(q));
+        modSeqTabs_->setBadge(params::kNumModSeqs + params::kNumArpSeqs + q,
+                              std::any_of(routes.begin(), routes.end(), [src](const Route& r) { return r.source == src; }),
+                              moder::modSourceColour(src));
     }
 
     std::vector<moder::Knob*> knobs;
@@ -282,6 +397,13 @@ void ModerEditor::refreshModulation() {
                 live = ui.modOffset[static_cast<size_t>(r.slot)].load(std::memory_order_relaxed); // the destination's sum
             }
         k->setModulation(std::move(rings), live, d->id == k->paramID);
+    }
+    for (auto& env : envs_) { // GATE sockets: the sources routed there
+        std::vector<int> sources;
+        for (const auto& r : routes)
+            if (r.dest == env->gate.destId)
+                sources.push_back(r.source);
+        env->gate.setSources(std::move(sources));
     }
 }
 
@@ -368,6 +490,8 @@ void ModerEditor::showModMenu(moder::Knob& knob) {
                     self.matrix_->showSlot(m);
                     break;
                 }
+        } else if (id >= 2000) {
+            self.processor_.addModRoute(id - 2000, destId);
         } else if (id >= 1000) {
             self.processor_.clearModSlot(id - 1000);
         } else {
@@ -375,6 +499,64 @@ void ModerEditor::showModMenu(moder::Knob& knob) {
         }
         self.refreshModulation();
     });
+}
+
+// A GATE socket's routes: remove one, or show it in the matrix.
+void ModerEditor::showGateMenu(moder::GateSocket& socket) {
+    const auto destId = socket.destId;
+    juce::PopupMenu menu;
+    menu.addSectionHeader(processor_.modDestName(destId));
+    bool any = false;
+    for (int m = 0; m < params::kNumModSlots; ++m)
+        if (processor_.modDest(m) == destId) {
+            const int src = juce::roundToInt(processor_.state().getRawParameterValue(params::modId(m, "src"))->load());
+            menu.addItem(1000 + m, "Remove " + params::modSources[src] + " (slot " + juce::String(m + 1) + ")");
+            any = true;
+        }
+    if (any)
+        menu.addItem(999, "Show in matrix");
+    juce::PopupMenu add;
+    for (int src = 1; src < params::modSources.size(); ++src)
+        add.addItem(2000 + src, params::modSources[src]);
+    menu.addSubMenu(any ? "Add gate source" : "Gate from", add);
+    if (!any)
+        menu.addItem(-1, "(or drag a MOD / ARP title here)", false);
+    juce::Component::SafePointer<ModerEditor> safe(this);
+    menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&socket), [safe, destId](int id) {
+        if (safe == nullptr || id <= 0)
+            return;
+        auto& self = *safe;
+        if (id == 999) {
+            for (int m = 0; m < params::kNumModSlots; ++m)
+                if (self.processor_.modDest(m) == destId) {
+                    self.matrix_->showSlot(m);
+                    break;
+                }
+        } else if (id >= 1000) {
+            self.processor_.clearModSlot(id - 1000);
+        }
+        self.refreshModulation();
+    });
+}
+
+// A knob with a destination or a GATE socket under pos: its destination id and target area (editor coordinates).
+bool ModerEditor::dropTargetAt(juce::Point<float> pos, juce::String& destId, juce::Rectangle<float>& area) {
+    for (auto* c = getComponentAt(pos.toInt()); c != nullptr && c != this; c = c->getParentComponent()) {
+        if (auto* s = dynamic_cast<moder::GateSocket*>(c)) {
+            destId = s->destId;
+            area = getLocalArea(s, s->getDialBounds());
+            return true;
+        }
+        if (auto* k = dynamic_cast<moder::Knob*>(c)) {
+            const auto* d = params::findModDest(k->paramID);
+            if (d == nullptr)
+                return false;
+            destId = d->id;
+            area = getLocalArea(k, k->getDialBounds());
+            return true;
+        }
+    }
+    return false;
 }
 
 moder::Knob* ModerEditor::knobAt(juce::Point<float> pos) {
@@ -390,12 +572,10 @@ void ModerEditor::sourceDragged(int source, const juce::MouseEvent& e) {
     const auto end = e.getEventRelativeTo(this).position;
 
     juce::Rectangle<float> target;
-    juce::String name;
+    juce::String name, destId;
     wires_.setVisible(false); // not in the way of the hit test
-    if (auto* k = knobAt(end)) {
-        target = getLocalArea(k, k->getDialBounds());
-        name = processor_.modDestName(params::findModDest(k->paramID)->id);
-    }
+    if (dropTargetAt(end, destId, target))
+        name = processor_.modDestName(destId);
     wires_.setVisible(true);
     wires_.toFront(false);
     wires_.show(start, end, moder::modSourceColour(source), target, name);
@@ -404,10 +584,12 @@ void ModerEditor::sourceDragged(int source, const juce::MouseEvent& e) {
 void ModerEditor::sourceDropped(int source, const juce::MouseEvent& e) {
     wires_.hide();
     wires_.setVisible(false);
-    auto* k = knobAt(e.getEventRelativeTo(this).position);
+    juce::String destId;
+    juce::Rectangle<float> area;
+    const bool hit = dropTargetAt(e.getEventRelativeTo(this).position, destId, area);
     wires_.setVisible(true);
-    if (k != nullptr) {
-        matrix_->showSlot(processor_.addModRoute(source, params::findModDest(k->paramID)->id));
+    if (hit) {
+        matrix_->showSlot(processor_.addModRoute(source, destId));
         refreshModulation();
     }
 }
@@ -447,6 +629,9 @@ void ModerEditor::paint(juce::Graphics& g) {
     g.setGradientFill(stripe);
     g.fillRect(0, 0, getWidth(), 4);
 
+    // Everything else is laid out at the designed size, scaled to the editor
+    g.addTransform(designTransform());
+
     // Header
     auto header = headerArea_.toFloat();
     g.setColour(theme::textStrong);
@@ -460,7 +645,7 @@ void ModerEditor::paint(juce::Graphics& g) {
     g.setFont(theme::font(11.0f));
     g.drawText("wavetable synthesizer", brand, juce::Justification::topLeft);
 
-    for (auto r : {oscArea_, matrixArea_, voiceArea_, envArea_, lfoArea_, seqArea_})
+    for (auto r : {oscArea_, matrixArea_, voiceArea_, envArea_, lfoArea_, modSeqArea_})
         ModerLookAndFeel::drawCard(g, r.toFloat());
     drawSectionTitle(g, oscArea_, "OSC", {}, theme::saw,
                      static_cast<float>(kOscTabsX + kOscTabsWidth - 64));
@@ -472,8 +657,13 @@ void ModerEditor::paint(juce::Graphics& g) {
 
     g.setColour(theme::textMuted);
     g.setFont(theme::font(11.5f));
-    g.drawText("drag onto a knob  -  draw the steps, double-click one to reset it",
-               seqTabs_->getBounds().withX(seqTabs_->getRight() + 14).withRight(seqPatterns_[0]->getX() - 14),
+    const int stepPage = modSeqTabs_->getSelected();
+    const bool seqPage = stepPage >= params::kNumModSeqs && stepPage < params::kNumModSeqs + params::kNumArpSeqs;
+    const bool envPage = stepPage >= params::kNumModSeqs + params::kNumArpSeqs;
+    g.drawText(envPage   ? "draw, drag points / curve handles  -  right-click for shapes"
+               : seqPage ? "drag onto an envelope gate to play  -  wheel nudges, right-click rests"
+                         : "drag onto a knob  -  draw the steps, double-click one to reset it",
+               modSeqTabs_->getBounds().withX(modSeqTabs_->getRight() + 14).withRight(modSeqPatterns_[0]->getX() - 14),
                juce::Justification::centredLeft);
 
     // Amp envelope selector label
@@ -492,12 +682,28 @@ void ModerEditor::paint(juce::Graphics& g) {
                juce::Justification::centredLeft);
 }
 
+float ModerEditor::designScale() const {
+    return getWidth() > 0 ? static_cast<float>(getWidth()) / static_cast<float>(kWidth) : 1.0f;
+}
+
+juce::AffineTransform ModerEditor::designTransform() const {
+    return juce::AffineTransform::scale(designScale());
+}
+
+juce::Rectangle<int> ModerEditor::designBounds() const {
+    return {0, 0, kWidth, kHeight};
+}
+
 void ModerEditor::resized() {
-    auto bounds = getLocalBounds().reduced(kMargin);
+    if (getWidth() > 0 && uiProp(kUiWidth, kWidth, 0, kWidth * 4) != getWidth())
+        setUiProp(kUiWidth, getWidth());
+    auto bounds = designBounds().reduced(kMargin);
     bounds.removeFromTop(4);
     headerArea_ = bounds.removeFromTop(52);
     bounds.removeFromTop(10);
     {
+        settings_->setBounds(headerArea_.removeFromRight(36).withSizeKeepingCentre(34, 34));
+        headerArea_.removeFromRight(10);
         auto knobs = headerArea_.removeFromRight(2 * 70).withTrimmedTop(-4).withTrimmedBottom(-6);
         mainPan_->setBounds(knobs.removeFromRight(70));
         mainVolume_->setBounds(knobs);
@@ -506,7 +712,7 @@ void ModerEditor::resized() {
         voicing_->setBounds(strip.withSizeKeepingCentre(std::min(strip.getWidth(), moder::VoicingPanel::preferredWidth), 40));
     }
 
-    seqArea_ = bounds.removeFromBottom(kSeqHeight); // full-width band; keeps OSC at its designed height
+    modSeqArea_ = bounds.removeFromBottom(kModSeqHeight); // full-width band; keeps OSC at its designed height
     bounds.removeFromBottom(kGap);
     oscArea_ = bounds.removeFromLeft(kOscWidth);
     bounds.removeFromLeft(kGap);
@@ -534,8 +740,11 @@ void ModerEditor::resized() {
         return r;
     };
     const auto envPage = layoutSource(envArea_, *envHandle_, *envTabs_);
-    for (auto& e : envs_)
+    const auto gateArea = envArea_.reduced(18, 0).removeFromTop(kTitleHeight).removeFromRight(110).withSizeKeepingCentre(110, 22);
+    for (auto& e : envs_) {
         e->setBounds(envPage);
+        e->gate.setBounds(gateArea);
+    }
     const auto lfoPage = layoutSource(lfoArea_, *lfoHandle_, *lfoTabs_);
     for (auto& l : lfos_)
         l->setBounds(lfoPage);
@@ -544,11 +753,26 @@ void ModerEditor::resized() {
     voiceLanes_->setBounds(voiceArea_.reduced(18, 0).withTrimmedTop(kTitleHeight).withTrimmedBottom(14));
     buses_->setBounds(voiceLanes_->getBounds());
     voiceTabs_->setBounds(voiceArea_.getX() + 18 + 20, voiceArea_.getY() + (kTitleHeight - 24) / 2 + 2, kVoiceTabsWidth, 24);
-    for (auto& q : seqs_)
-        q->setBounds(seqArea_.reduced(18, 0).withTrimmedTop(kTitleHeight).withTrimmedBottom(14));
-    seqHandle_->setBounds(seqArea_.reduced(18, 0).removeFromTop(kTitleHeight).withWidth(kSeqHandleWidth).translated(-6, 0));
-    seqTabs_->setBounds(seqHandle_->getRight() + 8, seqArea_.getY() + (kTitleHeight - 24) / 2 + 2, kSeqTabsWidth, 24);
-    for (auto& q : seqPatterns_)
-        q->setBounds(seqTabs_->getBounds().withX(seqArea_.getRight() - 18 - kSeqPatternsWidth).withWidth(kSeqPatternsWidth));
+    for (auto& q : modSeqs_)
+        q->setBounds(modSeqArea_.reduced(18, 0).withTrimmedTop(kTitleHeight).withTrimmedBottom(14));
+    modSeqHandle_->setBounds(modSeqArea_.reduced(18, 0).removeFromTop(kTitleHeight).withWidth(kModSeqHandleWidth).translated(-6, 0));
+    modSeqTabs_->setBounds(modSeqHandle_->getRight() + 8, modSeqArea_.getY() + (kTitleHeight - 24) / 2 + 2, kModSeqTabsWidth, 24);
+    for (auto& q : arpSeqs_)
+        q->setBounds(modSeqs_[0]->getBounds());
+    for (auto& q : modSeqPatterns_)
+        q->setBounds(modSeqTabs_->getBounds().withX(modSeqArea_.getRight() - 18 - kModSeqPatternsWidth).withWidth(kModSeqPatternsWidth));
+    for (auto& q : arpSeqPatterns_)
+        q->setBounds(modSeqPatterns_[0]->getBounds());
+    for (auto& q : envSeqs_)
+        q->setBounds(modSeqs_[0]->getBounds());
+    for (auto& q : envSeqPatterns_)
+        q->setBounds(modSeqPatterns_[0]->getBounds());
+    if (overlay_ != nullptr)
+        overlay_->setBounds(designBounds());
+    // Children are laid out in design coordinates and scaled; the wire overlay works in editor coordinates
+    const auto t = designTransform();
+    for (auto* c : getChildren())
+        if (c != &wires_ && c != &tooltips_)
+            c->setTransform(t);
     wires_.setBounds(getLocalBounds());
 }

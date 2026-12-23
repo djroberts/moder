@@ -1,5 +1,7 @@
 #pragma once
 
+#include "moder/ArpSeq.h"
+#include "moder/EnvSeq.h"
 #include "moder/Envelope.h"
 #include "moder/Lanes.h"
 #include "moder/Modulation.h"
@@ -34,7 +36,7 @@ struct OscillatorParameters {
 
 // Voice allocation. Mono: one voice; a note pressed while another is held glides to it without retriggering,
 // releasing it returns to the previous held note (last-note priority). Legato: polyphonic, but a note pressed
-// while others are held joins the newest held voice's envelope / LFO / sequencer positions instead of restarting.
+// while others are held joins the newest held voice's envelope / LFO / mod sequencer positions instead of restarting.
 enum class VoiceMode { Poly = 0, Mono, Legato };
 
 struct SynthParameters {
@@ -45,7 +47,8 @@ struct SynthParameters {
     // scales each envelope, as a mod source and as an amp envelope (route velocity here for velocity volume)
     std::array<float, kNumEnvelopes> envAmount{1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f};
     std::array<LfoSettings, kNumLfos> lfo{};
-    std::array<SeqSettings, kNumSeqs> seq{};
+    std::array<ModSeqSettings, kNumModSeqs> modSeq{};
+    std::array<EnvSeqSettings, kNumEnvSeqs> envSeq{};
     ModRoutes mod;                  // the matrix
     double bpm = 120.0;             // for synced LFOs
     VoiceMode voiceMode = VoiceMode::Poly;
@@ -58,6 +61,12 @@ struct SynthParameters {
         osc[0].slots[0].level = 1.0f;
     }
 };
+
+// A source's natural polarity with these settings (envelope sequencers switch theirs).
+inline bool sourceIsBipolar(ModSource s, const SynthParameters& p) noexcept {
+    const int q = modSourceEnvSeq(s);
+    return q >= 0 ? p.envSeq[static_cast<size_t>(q)].bipolar : modSourceIsBipolar(s);
+}
 
 // Shaper tables of every path, built by the synth when a curve changes.
 using CurveTables = std::array<PathCurveTables, kNumPaths>;
@@ -79,6 +88,7 @@ struct ModPlan {
     std::array<std::uint8_t, kNumOscillators> slotLevels{}; // bit s: slot s's level is modulated
     std::array<bool, kNumOscillators> oscLevel{};       // the oscillator's level is modulated
     std::array<bool, kNumPaths> paths{};
+    unsigned gatedEnvs = 0; // bit e: envelope e has an Env Gate route
 };
 
 // Everything a voice needs for one render chunk (built once per chunk by the synth).
@@ -90,8 +100,10 @@ struct VoiceChunk {
     std::array<float, kNumOscillators> levelStart{}, levelEnd{}; // oscillator levels, ramped over the chunk
     const ModPlan* mod = nullptr;
     std::array<double, kNumLfos> freePhase{}; // free-running LFOs: the shared clock
-    std::array<double, kNumSeqs> seqFreePhase{}; // free-running sequencers: pattern phase 0..1
+    std::array<double, kNumModSeqs> modSeqFreePhase{}; // free-running mod sequencers: pattern phase 0..1
+    std::array<double, kNumEnvSeqs> envSeqFreePos{};   // free-running envelope sequencers: position in units
     float modWheel = 0.0f, aftertouch = 0.0f;
+    std::array<ArpSeqOutput, kNumArpSeqs> arpSeq{}; // the arp sequencers: gate, transposition, arp note (global)
 };
 
 class Voice {
@@ -108,7 +120,7 @@ public:
 
     // How a start behaves beyond the defaults. retrigger = false: only the pitch changes (mono legato).
     // glideFrom: pitch (in notes) to glide from, < 0 = none. join: take over this voice's envelope / LFO /
-    // sequencer positions (legato mode).
+    // Mod sequencer positions (legato mode).
     struct StartOptions {
         bool retrigger = true;
         float glideFrom = -1.0f;
@@ -144,8 +156,11 @@ public:
     void render(float* left, float* right, int n, const VoiceChunk& chunk, float* const* busL = nullptr,
                 float* const* busR = nullptr) noexcept;
 
-    // Alive while any envelope an oscillator uses for its volume is (envelope 1 if none is).
+    // Alive while any envelope an oscillator uses for its volume is (envelope 1 if none is), and while the key
+    // is held when one of those envelopes is gated by a source (it may rest between steps).
     bool isActive() const noexcept {
+        if (!released_ && note_ >= 0 && (gatedMask_ & ampMask_) != 0)
+            return true;
         for (int e = 0; e < kNumEnvelopes; ++e)
             if ((ampMask_ >> e & 1u) != 0 && envelope(e).isActive())
                 return true;
@@ -161,9 +176,12 @@ public:
     float modOffset(int route) const noexcept;
     double lfoPhase(int lfo) const noexcept { return lfo_[static_cast<size_t>(lfo)].phase(); }
     float lfoValue(int lfo) const noexcept { return lfo_[static_cast<size_t>(lfo)].lastValue(); }
-    // Sequencer pattern phase 0..1 (retriggered: this voice's own; free: the shared clock) and output.
-    double seqPhase(int seq) const noexcept { return seqShown_[static_cast<size_t>(seq)]; }
-    float seqValue(int seq) const noexcept { return seqValue_[static_cast<size_t>(seq)]; }
+    // Mod sequencer pattern phase 0..1 (retriggered: this voice's own; free: the shared clock) and output.
+    double modSeqPhase(int modSeq) const noexcept { return modSeqShown_[static_cast<size_t>(modSeq)]; }
+    float modSeqValue(int modSeq) const noexcept { return modSeqValue_[static_cast<size_t>(modSeq)]; }
+    // Envelope sequencer position in its drawing (units) and output.
+    double envSeqPos(int envSeq) const noexcept { return envSeqShown_[static_cast<size_t>(envSeq)]; }
+    float envSeqValue(int envSeq) const noexcept { return envSeqValue_[static_cast<size_t>(envSeq)]; }
 
     // For displays: -1 idle; 0..1 attack, 1..2 hold, 2..3 decay, 3 sustain, 4..5 release.
     // env 0 = amp, 1..7 = the modulation envelopes (idle once the voice is).
@@ -190,6 +208,7 @@ private:
 
     // Evaluates the sources and applies the matrix: fills the per-voice overrides for this block.
     void modulate(int n, const VoiceChunk& chunk) noexcept;
+    void applyGates(unsigned gated, const std::array<bool, kNumEnvelopes>& open, const std::array<bool, kNumEnvelopes>& trig) noexcept;
     void applyTarget(int t, const ModTarget& target, float offset, const VoiceChunk& chunk) noexcept;
     InsertParameters& insertCopy(int path, int insert, const SynthParameters& p) noexcept;
 
@@ -233,8 +252,30 @@ private:
     std::array<float, kNumEnvelopes> envAmount_{};
     std::array<LfoSettings, kNumLfos> lfoParams_{};
     std::array<float, kNumLfos> lfoRateMul_{};
-    std::array<double, kNumSeqs> seqPhase_{}, seqShown_{};
-    std::array<float, kNumSeqs> seqValue_{};
+    std::array<double, kNumModSeqs> modSeqPhase_{}, modSeqShown_{};
+    std::array<float, kNumModSeqs> modSeqValue_{};
+    std::array<double, kNumEnvSeqs> envSeqPos_{}, envSeqShown_{}; // units since the note / in the drawing
+    std::array<float, kNumEnvSeqs> envSeqValue_{};
+
+    // Env Gate: the envelopes whose gate follows routed sources, their gate state, and per source the last
+    // block's gate (rising edges) and step (a new step retriggers)
+    unsigned gatedMask_ = 0;
+    std::array<bool, kNumEnvelopes> envGateOpen_{};
+    std::array<bool, static_cast<size_t>(ModSource::Count)> srcGateOpen_{};
+    std::array<int, kNumModSeqs> gateModSeqStep_{};
+    std::array<double, kNumModSeqs> gateModSeqPhase_{};
+    std::array<std::uint32_t, kNumArpSeqs> gateArpSeqCount_{};
+    // Per arp sequencer, the transposition (semitones) of the oscillators on its gated envelopes. It follows the
+    // sequencer while it opens this voice and holds otherwise (an arp on another key, a release tail).
+    std::array<float, kNumArpSeqs> arpPitch_{};
+    bool gateFresh_ = true; // the first block after a key: any open gate triggers
+    void resetGates() noexcept {
+        envGateOpen_.fill(false);
+        srcGateOpen_.fill(false);
+        gateModSeqStep_.fill(-1);
+        gateModSeqPhase_.fill(0.0);
+        gateFresh_ = true;
+    }
 };
 
 // Polyphonic synth: kNumOscillators 8-slot oscillators, each with its own path (lanes), then the voice path and
@@ -253,10 +294,10 @@ public:
     void reset() noexcept;
 
     void setParameters(const SynthParameters& p) noexcept;
-    // Swaps one sequencer's steps between setParameters calls (a pattern change mid-block).
-    void setSeqSteps(int seq, const std::array<float, kSeqMaxSteps>& steps) noexcept {
-        if (seq >= 0 && seq < kNumSeqs)
-            params_.seq[static_cast<size_t>(seq)].steps = steps;
+    // Swaps one mod sequencer's steps between setParameters calls (a pattern change mid-block).
+    void setModSeqSteps(int modSeq, const std::array<float, kModSeqMaxSteps>& steps) noexcept {
+        if (modSeq >= 0 && modSeq < kNumModSeqs)
+            params_.modSeq[static_cast<size_t>(modSeq)].steps = steps;
     }
 
     void noteOn(int note, float velocity) noexcept; // velocity 0..1
@@ -264,6 +305,12 @@ public:
     void allNotesOff() noexcept;
     void setModWheel(float v) noexcept { modWheel_ = std::clamp(v, 0.0f, 1.0f); }
     void setAftertouch(float v) noexcept { aftertouch_ = std::clamp(v, 0.0f, 1.0f); }
+    // An arp sequencer's state (see ArpSeq.h): its value as a mod source (semitones / kArpSeqRange), and for
+    // its Env Gate routes the gate, the step count (a change retriggers), the transposition and the arp note.
+    void setArpSeq(int arpSeq, const ArpSeqOutput& out) noexcept {
+        if (arpSeq >= 0 && arpSeq < kNumArpSeqs)
+            arpSeq_[static_cast<size_t>(arpSeq)] = out;
+    }
     // Host transport at the next render's first sample: playing synced free-running LFOs lock to the beat.
     void setTransport(bool playing, double ppq) noexcept {
         playing_ = playing;
@@ -281,7 +328,13 @@ public:
     const Voice& voice(int index) const noexcept { return voices_[static_cast<size_t>(index)]; }
     const ModPlan& modPlan() const noexcept { return plan_; }
     double freeLfoPhase(int lfo) const noexcept { return freePhase_[static_cast<size_t>(lfo)]; }
-    double freeSeqPhase(int seq) const noexcept { return seqFreePhase_[static_cast<size_t>(seq)]; }
+    double freeModSeqPhase(int modSeq) const noexcept { return modSeqFreePhase_[static_cast<size_t>(modSeq)]; }
+    double freeEnvSeqPos(int envSeq) const noexcept { return envSeqFreePos_[static_cast<size_t>(envSeq)]; }
+    // Swaps one envelope sequencer's drawing between setParameters calls (a pattern change mid-block).
+    void setEnvSeqShape(int envSeq, const EnvSeqShape& shape) noexcept {
+        if (envSeq >= 0 && envSeq < kNumEnvSeqs)
+            params_.envSeq[static_cast<size_t>(envSeq)].shape = shape;
+    }
 
 private:
     struct SlotSmoothing {
@@ -325,8 +378,10 @@ private:
     std::uint64_t noteCounter_ = 0;
     ModPlan plan_;
     std::array<double, kNumLfos> freePhase_{};
-    std::array<double, kNumSeqs> seqFreePhase_{};
+    std::array<double, kNumModSeqs> modSeqFreePhase_{};
+    std::array<double, kNumEnvSeqs> envSeqFreePos_{};
     float modWheel_ = 0.0f, aftertouch_ = 0.0f;
+    std::array<ArpSeqOutput, kNumArpSeqs> arpSeq_{};
     bool playing_ = false;
     double ppq_ = 0.0;
 };

@@ -109,6 +109,7 @@ Registry build() {
         add(envId(e, "sustain"), env, env, "Sustain", P::EnvSustain, e - 1);
         add(envId(e, "release"), env, env, "Release", P::EnvRelease, e - 1);
         add(envId(e, "amount"), env, env, "Amount", P::EnvAmount, e - 1);
+        add(envGateId(e), env, env, "Gate", P::EnvGate, e - 1, 0, true); // the ENV panel's GATE socket
     }
     for (int l = 1; l <= kNumLfos; ++l) {
         const juce::String lfo = "LFO " + juce::String(l);

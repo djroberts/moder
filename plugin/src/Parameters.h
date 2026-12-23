@@ -2,14 +2,15 @@
 
 #include <juce_core/juce_core.h>
 
+#include <array>
 #include <utility>
 #include <vector>
 
 // Parameter IDs. Choice orders are saved in state: append only.
 namespace params {
 
-inline const juce::StringArray generatorTypes{"Off", "Basic", "Waveform", "Wavetable", "Custom", "Noise", "FM"};
-enum GeneratorType { TypeOff = 0, TypeBasic, TypeWaveform, TypeWavetable, TypeCustom, TypeNoise, TypeFm };
+inline const juce::StringArray generatorTypes{"Off", "Basic", "Waveform", "Wavetable", "Custom", "Noise", "FM", "Multisample"};
+enum GeneratorType { TypeOff = 0, TypeBasic, TypeWaveform, TypeWavetable, TypeCustom, TypeNoise, TypeFm, TypeMultisample };
 
 // moder::NoiseType order (append only).
 inline const juce::StringArray noiseTypes{"White", "Pink", "Arcade", "Brown", "Blue", "Dust", "Metallic"};
@@ -50,6 +51,7 @@ inline juce::String slotId(int osc, int slot, const char* name) {
     return "osc" + juce::String(osc) + "_s" + juce::String(slot + 1) + "_" + name;
 }
 inline juce::String envId(int env, const char* name) { return "env" + juce::String(env) + "_" + name; }
+inline juce::String envGateId(int env) { return envId(env, "gate"); } // virtual mod destination: no parameter
 
 // Warp stage 1 keeps the original ids (warp_mode / warp_amount); stages 2..4 are warp2_*, warp3_*, warp4_*.
 inline juce::String warpModeId(int osc, int slot, int stage) {
@@ -69,6 +71,7 @@ inline juce::String warpAmountId(int osc, int slot, int stage) {
 inline juce::Identifier slotPathProperty(int osc, int slot, bool wavetable) {
     return slotId(osc, slot, wavetable ? "wavetable_path" : "waveform_path");
 }
+inline juce::Identifier slotMultisampleProperty(int osc, int slot) { return slotId(osc, slot, "multisample_path"); } // an .sfz file
 
 // Custom (sculpted) waves: six mood sliders per slot (-1..1) shape the stored cycle, which is saved as a
 // base64 property of the plugin state.
@@ -104,6 +107,7 @@ inline juce::String warpSourceId(int key, int stage) { return warpSourceId(keyOs
 inline juce::String warpAmountId(int key, int stage) { return warpAmountId(keyOsc(key), keySlot(key), stage); }
 inline juce::String moodId(int key, int mood) { return moodId(keyOsc(key), keySlot(key), mood); }
 inline juce::Identifier slotPathProperty(int key, bool wavetable) { return slotPathProperty(keyOsc(key), keySlot(key), wavetable); }
+inline juce::Identifier slotMultisampleProperty(int key) { return slotMultisampleProperty(keyOsc(key), keySlot(key)); }
 inline juce::Identifier slotCycleProperty(int key) { return slotCycleProperty(keyOsc(key), keySlot(key)); }
 inline juce::Identifier slotFramesProperty(int key) { return slotFramesProperty(keyOsc(key), keySlot(key)); }
 
@@ -115,13 +119,30 @@ inline constexpr int kNumFmOps = 6;
 inline constexpr int kNumFmAlgorithms = 32; // routing presets
 inline constexpr int kFmOut = kNumFmOps;    // the "from" index of a routing's output column
 // An operator's settings, in store order (append only).
+// The Dx fields are the DX7 operator (raw DX7 values), used while the slot is in DX7 mode (FmVoiceField FmvDx).
 enum FmField {
     FmCoarse = 0, FmFine, FmDetune, FmFixed, FmFixedHz, FmLevel, FmVelocity, FmKeyScale,
-    FmAttack, FmHold, FmDecay, FmSustain, FmRelease, kNumFmFields
+    FmAttack, FmHold, FmDecay, FmSustain, FmRelease,
+    FmDxR1, FmDxR2, FmDxR3, FmDxR4, FmDxL1, FmDxL2, FmDxL3, FmDxL4,
+    FmDxOut, FmDxVel, FmDxAms, FmDxRateScale, FmDxBreak, FmDxLeftDepth, FmDxRightDepth, FmDxLeftCurve, FmDxRightCurve, FmDxDetune,
+    kNumFmFields
 };
 inline const char* const fmFieldNames[kNumFmFields] = {
     "coarse", "fine", "detune", "fixed", "hz", "level", "velocity", "keyscale",
-    "attack", "hold", "decay", "sustain", "release"};
+    "attack", "hold", "decay", "sustain", "release",
+    "dx_r1", "dx_r2", "dx_r3", "dx_r4", "dx_l1", "dx_l2", "dx_l3", "dx_l4",
+    "dx_out", "dx_vel", "dx_ams", "dx_rs", "dx_bp", "dx_ld", "dx_rd", "dx_lc", "dx_rc", "dx_det"};
+// An FM slot's voice-wide settings (append only): DX7 mode and the DX7's pitch envelope, LFO and transpose.
+enum FmVoiceField {
+    FmvDx = 0, FmvPitchR1, FmvPitchR2, FmvPitchR3, FmvPitchR4, FmvPitchL1, FmvPitchL2, FmvPitchL3, FmvPitchL4,
+    FmvLfoSpeed, FmvLfoDelay, FmvLfoPmd, FmvLfoAmd, FmvLfoWave, FmvLfoSync, FmvPitchModSens, FmvOscSync, FmvTranspose,
+    kNumFmVoiceFields
+};
+inline const char* const fmVoiceFieldNames[kNumFmVoiceFields] = {
+    "dx", "pr1", "pr2", "pr3", "pr4", "pl1", "pl2", "pl3", "pl4",
+    "lfo_speed", "lfo_delay", "lfo_pmd", "lfo_amd", "lfo_wave", "lfo_sync", "pms", "osc_sync", "transpose"};
+inline const juce::StringArray dxLfoWaves{"Triangle", "Saw Down", "Saw Up", "Square", "Sine", "S&H"};
+inline const juce::StringArray dxCurves{"-LIN", "-EXP", "+EXP", "+LIN"};
 inline int fmFieldIndex(const juce::String& name) {
     for (int f = 0; f < kNumFmFields; ++f)
         if (name == fmFieldNames[f])
@@ -355,21 +376,53 @@ inline const juce::StringArray modSources{"None", "Env 1", "Env 2", "Env 3", "LF
                                            "Velocity", "Note", "Mod Wheel", "Aftertouch", "Random",
                                            "Env 4", "Env 5", "Env 6", "Env 7", "Env 8",
                                            "LFO 4", "LFO 5", "LFO 6", "LFO 7", "LFO 8",
-                                           "Seq 1", "Seq 2", "Seq 3"};
-// Step sequencers seq1_* .. seq3_*: pattern (1..16), cc (0 = off, else the MIDI CC that picks the pattern),
+                                           "Mod Seq 1", "Mod Seq 2", "Mod Seq 3",
+                                           "Arp Seq 1", "Arp Seq 2", "Arp Seq 3",
+                                           "MS Env 1", "MS Env 2", "MS Env 3"};
+// Mod sequencers seq1_* .. seq3_*: pattern (1..16), cc (0 = off, else the MIDI CC that picks the pattern),
 // length, rate, sync, division, trigger, swing, glide, amount. The step values of the 16 patterns are not
 // host parameters: they are state properties seq1_pat1 .. seq3_pat16 (32 values each; absent = default).
-inline constexpr int kNumSeqs = 3;
-inline constexpr int kSeqMaxSteps = 32;
-inline constexpr int kSeqPatterns = 16;
-inline constexpr int kSeqMaxCc = 119; // 120..127 are channel mode messages
-inline juce::String seqId(int seq, const char* name) { return "seq" + juce::String(seq) + "_" + name; } // seq 1..
-inline juce::Identifier seqPatternProperty(int seq, int pattern) { // seq 1.., pattern 0..
-    return "seq" + juce::String(seq) + "_pat" + juce::String(pattern + 1);
+// The "seq" prefix of these ids predates the mod sequencer name; kept so saved presets still load.
+inline constexpr int kNumModSeqs = 3;
+inline constexpr int kModSeqMaxSteps = 32;
+inline constexpr int kModSeqPatterns = 16;
+inline constexpr int kModSeqMaxCc = 119; // 120..127 are channel mode messages
+inline juce::String modSeqId(int modSeq, const char* name) { return "seq" + juce::String(modSeq) + "_" + name; } // modSeq 1..
+inline juce::Identifier modSeqPatternProperty(int modSeq, int pattern) { // modSeq 1.., pattern 0..
+    return "seq" + juce::String(modSeq) + "_pat" + juce::String(pattern + 1);
 }
-inline const juce::StringArray seqTriggers{"Free", "Retrigger"};
+inline const juce::StringArray modSeqTriggers{"Free", "Retrigger"};
 // A CC value 0..127 -> pattern 0..15 (8 values each).
-inline int seqPatternFromCc(int value) { return juce::jlimit(0, kSeqPatterns - 1, value * kSeqPatterns / 128); }
+inline int modSeqPatternFromCc(int value) { return juce::jlimit(0, kModSeqPatterns - 1, value * kModSeqPatterns / 128); }
+// Arp sequencers arpseq1_* .. arpseq3_* (they play through the envelopes they gate, see moder/ArpSeq.h): arp
+// (arpModes), octaves (1..4), repeats (1..4), chance (0..1 a step plays), pattern (1..16), cc (as the mod sequencers'), length, rate, sync, division,
+// trigger, swing, gate, notes (show the steps as note names instead of semitones).
+// The steps of the 16 patterns are state properties arpseq1_pat1 .. arpseq3_pat16 (32 tokens each: semitones
+// from the key, "x" = rest; absent = the default).
+// moder::ArpMode order
+inline const juce::StringArray arpModes{"Off", "Up", "Down", "Up/Down", "Down/Up", "Up & Down",
+                                         "Converge", "Diverge", "As Played", "Random"};
+inline constexpr int kNumArpSeqs = 3;
+inline constexpr int kArpSeqPatterns = 16;
+inline juce::String arpSeqId(int arpSeq, const char* name) { return "arpseq" + juce::String(arpSeq) + "_" + name; } // arpSeq 1..
+inline juce::Identifier arpSeqPatternProperty(int arpSeq, int pattern) { // arpSeq 1.., pattern 0..
+    return "arpseq" + juce::String(arpSeq) + "_pat" + juce::String(pattern + 1);
+}
+// Envelope sequencers envseq1_* .. envseq3_* (see moder/EnvSeq.h): pattern (1..16), cc (as the mod
+// sequencers'), mode (One Shot / Loop), rate (units per second), sync, division (one unit), trigger, amount,
+// bipolar, grid (the editor's snap, not automatable). The drawings of the 16 patterns are state properties
+// envseq1_pat1 .. envseq3_pat16 ("x,y,curve" per point, space separated; absent = the default).
+inline constexpr int kNumEnvSeqs = 3;
+inline constexpr int kEnvSeqPatterns = 16;
+inline juce::String envSeqId(int envSeq, const char* name) { return "envseq" + juce::String(envSeq) + "_" + name; } // envSeq 1..
+inline juce::Identifier envSeqPatternProperty(int envSeq, int pattern) { // envSeq 1.., pattern 0..
+    return "envseq" + juce::String(envSeq) + "_pat" + juce::String(pattern + 1);
+}
+inline const juce::StringArray envSeqModes{"One Shot", "Loop"};
+// Snap grid: subdivisions of a unit (0 = off)
+inline const juce::StringArray envSeqGrids{"Off", "1/2", "1/3", "1/4", "1/6", "1/8", "1/12", "1/16", "1/32"};
+inline constexpr std::array<int, 9> kEnvSeqGridSteps{0, 2, 3, 4, 6, 8, 12, 16, 32};
+
 inline juce::String oscPitchId(int osc) { return oscId(osc, "pitch"); } // virtual destination: no parameter
 
 } // namespace params

@@ -24,6 +24,14 @@ set(MODER_PRESET_DIR "${_moder_home}/Documents/Moder/Presets" CACHE PATH "User p
 add_subdirectory(engine)
 
 if(MODER_COPY_PRESETS)
+    # The bundled folder used to be "wavetables". Copying onto it on a case-insensitive filesystem
+    # would keep the old name, so rename an installed lowercase folder first (via a temp name).
+    file(GLOB _moder_installed RELATIVE "${MODER_PRESET_DIR}" "${MODER_PRESET_DIR}/*")
+    if("wavetables" IN_LIST _moder_installed AND NOT "Wavetables" IN_LIST _moder_installed)
+        file(RENAME "${MODER_PRESET_DIR}/wavetables" "${MODER_PRESET_DIR}/wavetables.moder-rename")
+        file(RENAME "${MODER_PRESET_DIR}/wavetables.moder-rename" "${MODER_PRESET_DIR}/Wavetables")
+        message(STATUS "Renamed ${MODER_PRESET_DIR}/wavetables to Wavetables")
+    endif()
     add_custom_target(moder_presets ALL
         COMMAND ${CMAKE_COMMAND} -E make_directory "${MODER_PRESET_DIR}"
         COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different

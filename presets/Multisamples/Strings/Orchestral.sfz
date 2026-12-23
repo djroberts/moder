@@ -1,0 +1,32 @@
+// Converted from Orchestral.talsmpl (TAL-Sampler). One <group> per TAL sample layer; layers sound together.
+// TAL amp envelope, normalized 0..1 in TAL units (not converted): attack=0.5271 decay=0.0000 sustain=1.0000 release=0.7279
+
+<group> // layer A
+<region> sample=Orchestral_S1.flac pitch_keycenter=42 lokey=0 hikey=47 offset=0 end=349235 loop_mode=loop_continuous loop_start=174618 loop_end=349235 volume=0.166
+<region> sample=Orchestral_S2.flac pitch_keycenter=48 lokey=48 hikey=53 offset=0 end=349235 loop_mode=loop_continuous loop_start=174618 loop_end=349235 volume=0.015
+<region> sample=Orchestral_S3.flac pitch_keycenter=54 lokey=54 hikey=59 offset=0 end=349235 loop_mode=loop_continuous loop_start=174618 loop_end=349235
+<region> sample=Orchestral_S4.flac pitch_keycenter=60 lokey=60 hikey=65 offset=0 end=349235 loop_mode=loop_continuous loop_start=174618 loop_end=349235 loop_crossfade=0.457146
+<region> sample=Orchestral_S5.flac pitch_keycenter=66 lokey=66 hikey=71 offset=0 end=349235 loop_mode=loop_continuous loop_start=174618 loop_end=349235
+<region> sample=Orchestral_S6.flac pitch_keycenter=72 lokey=72 hikey=77 offset=0 end=349235 loop_mode=loop_continuous loop_start=174618 loop_end=349235
+<region> sample=Orchestral_S7.flac pitch_keycenter=78 lokey=78 hikey=83 offset=0 end=349235 loop_mode=loop_continuous loop_start=174618 loop_end=349235 volume=0.325
+<region> sample=Orchestral_S8.flac pitch_keycenter=84 lokey=84 hikey=127 offset=0 end=349235 loop_mode=loop_continuous loop_start=174618 loop_end=349235
+
+<group> // layer B
+<region> sample=Orchestral_S9.flac pitch_keycenter=42 lokey=0 hikey=47 offset=0 end=349235 loop_mode=loop_continuous loop_start=174618 loop_end=349235
+<region> sample=Orchestral_S10.flac pitch_keycenter=48 lokey=48 hikey=53 offset=0 end=349235 loop_mode=loop_continuous loop_start=174618 loop_end=349235 volume=1.420
+<region> sample=Orchestral_S11.flac pitch_keycenter=54 lokey=54 hikey=59 offset=0 end=349235 loop_mode=loop_continuous loop_start=174618 loop_end=349235
+<region> sample=Orchestral_S12.flac pitch_keycenter=60 lokey=60 hikey=65 offset=0 end=349235 loop_mode=loop_continuous loop_start=174618 loop_end=349235 loop_crossfade=0.457146
+<region> sample=Orchestral_S13.flac pitch_keycenter=66 lokey=66 hikey=71 offset=0 end=349235 loop_mode=loop_continuous loop_start=174618 loop_end=349235 volume=0.677
+<region> sample=Orchestral_S14.flac pitch_keycenter=72 lokey=72 hikey=77 offset=0 end=349235 loop_mode=loop_continuous loop_start=174618 loop_end=349235
+<region> sample=Orchestral_S15.flac pitch_keycenter=78 lokey=78 hikey=83 offset=0 end=349235 loop_mode=loop_continuous loop_start=174618 loop_end=349235
+<region> sample=Orchestral_S16.flac pitch_keycenter=84 lokey=84 hikey=127 offset=0 end=349235 loop_mode=loop_continuous loop_start=174618 loop_end=349235
+
+<group> // layer C
+<region> sample=Orchestral_S17.flac pitch_keycenter=42 lokey=0 hikey=47 offset=0 end=349235 loop_mode=loop_continuous loop_start=174618 loop_end=349235 volume=0.123
+<region> sample=Orchestral_S18.flac pitch_keycenter=48 lokey=48 hikey=53 offset=0 end=349235 loop_mode=loop_continuous loop_start=174618 loop_end=349235 volume=0.113
+<region> sample=Orchestral_S19.flac pitch_keycenter=54 lokey=54 hikey=59 offset=0 end=349235 loop_mode=loop_continuous loop_start=174618 loop_end=349235
+<region> sample=Orchestral_S20.flac pitch_keycenter=60 lokey=60 hikey=65 offset=0 end=349235 loop_mode=loop_continuous loop_start=174618 loop_end=349235 loop_crossfade=0.457146 volume=0.018
+<region> sample=Orchestral_S21.flac pitch_keycenter=66 lokey=66 hikey=71 offset=0 end=349235 loop_mode=loop_continuous loop_start=174618 loop_end=349235
+<region> sample=Orchestral_S22.flac pitch_keycenter=72 lokey=72 hikey=77 offset=0 end=349235 loop_mode=loop_continuous loop_start=174618 loop_end=349235 volume=0.100
+<region> sample=Orchestral_S23.flac pitch_keycenter=78 lokey=78 hikey=83 offset=0 end=349235 loop_mode=loop_continuous loop_start=174618 loop_end=349235
+<region> sample=Orchestral_S24.flac pitch_keycenter=84 lokey=84 hikey=127 offset=0 end=349235 loop_mode=loop_continuous loop_start=174618 loop_end=349235

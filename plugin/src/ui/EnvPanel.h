@@ -1,6 +1,7 @@
 #pragma once
 
 #include "EnvelopeDisplay.h"
+#include "GateSocket.h"
 #include "Knob.h"
 #include "../Parameters.h"
 
@@ -19,7 +20,8 @@ public:
           decay   (s, params::envId (env, "decay"),   "Decay",   accent),
           sustain (s, params::envId (env, "sustain"), "Sustain", accent),
           release (s, params::envId (env, "release"), "Release", accent),
-          amount  (s, params::envId (env, "amount"),  "Amount",  accent)
+          amount  (s, params::envId (env, "amount"),  "Amount",  accent),
+          gate    (params::envGateId (env))
     {
         for (auto* c : std::initializer_list<juce::Component*> { &display, &attack, &hold, &decay, &sustain, &release, &amount })
             addAndMakeVisible (c);
@@ -45,6 +47,9 @@ public:
 private:
     EnvelopeDisplay display;
     Knob attack, hold, decay, sustain, release, amount;
+
+public:
+    GateSocket gate; // Env Gate drop target (the editor wires it)
 };
 
 } // namespace moder

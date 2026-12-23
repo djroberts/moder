@@ -1,0 +1,593 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<tal curprogram="0" version="3.00000000000000000000">
+  <programs>
+    <program path="D:\TalBank\Strings\MarcatoLow.talsmpl" programname="MarcatoLow"
+             category="" modulation="0.00000000000000000000" volume="0.26407486200332641602"
+             portamentomode="0.00000000000000000000" portamentointensity="0.00000000000000000000"
+             numvoices="1.00000000000000000000" polymode="1.00000000000000000000"
+             filtercutoff="1.00000000000000000000" filterresonance="0.00000000000000000000"
+             filtermode="0.00000000000000000000" filterkeyboardvalue="1.00000000000000000000"
+             filterenvelope="0.50000000000000000000" filterlayera="0.00000000000000000000"
+             filterlayerb="0.00000000000000000000" filterlayerc="0.00000000000000000000"
+             filterlayerd="0.00000000000000000000" lfophase1="0.00000000000000000000"
+             lfophase2="0.00000000000000000000" lfophase3="0.00000000000000000000"
+             globalvelocity="0.00000000000000000000" portamentotime="0.00000000000000000000"
+             paramReserved24="0.00000000000000000000" paramReserved34="0.00000000000000000000"
+             paramReserved44="0.00000000000000000000" samplejitter="0.00000000000000000000"
+             lforate1="0.30000001192092895508" lfowaveform1="0.00000000000000000000"
+             lfotrigger1="0.00000000000000000000" lfosync1="0.00000000000000000000"
+             lforate2="0.30000001192092895508" lfowaveform2="0.00000000000000000000"
+             lfotrigger2="0.00000000000000000000" lfosync2="0.00000000000000000000"
+             lforate3="0.30000001192092895508" lfowaveform3="0.00000000000000000000"
+             lfotrigger3="0.00000000000000000000" lfosync3="0.00000000000000000000"
+             adsrampattack="0.25650393962860107422" adsramphold="0.00000000000000000000"
+             adsrampdecay="1.00000000000000000000" adsrampsustain="1.00000000000000000000"
+             adsramprelease="0.70103740692138671875" adsrvcfattack="0.00000000000000000000"
+             adsrvcfhold="0.00000000000000000000" adsrvcfdecay="0.00000000000000000000"
+             adsrvcfsustain="1.00000000000000000000" adsrvcfrelease="0.00000000000000000000"
+             adsrmodattack="0.00000000000000000000" adsrmodhold="0.00000000000000000000"
+             adsrmoddecay="0.00000000000000000000" adsrmodsustain="1.00000000000000000000"
+             adsrmodrelease="0.00000000000000000000" samplebits="1.00000000000000000000"
+             samplesamplerate="1.00000000000000000000" paramReserved45="0.00000000000000000000"
+             samplehiss="0.00000000000000000000" samplesaturation="0.00000000000000000000"
+             sampledacvolume="1.00000000000000000000" sampleresamplermode="0.66666668653488159180"
+             sampleenableda="1.00000000000000000000" samplestretchfollowa="0.00000000000000000000"
+             layertransposea="0.50000000000000000000" samplevolumea="0.50000000000000000000"
+             samplepana="0.50000000000000000000" samplestretcha="0.50000000000000000000"
+             adsrampcrush="0.00000000000000000000" adsrvcfcrush="0.00000000000000000000"
+             adsrmodcrush="0.00000000000000000000" oneshot="0.00000000000000000000"
+             lowPassa="1.00000000000000000000" highPassa="0.00000000000000000000"
+             sampletunea="0.50000000000000000000" samplefinetunea="0.50000000000000000000"
+             samplestarta="0.00000000000000000000" sampleenda="0.00000000000000000000"
+             samplestretchsizea="0.50000000000000000000" sampleloopstarta="0.00000000000000000000"
+             sampleloopenda="0.00000000000000000000" sampleloopfadea="0.00000000000000000000"
+             sampledelaya="0.00000000000000000000" sampleenabledb="0.00000000000000000000"
+             samplestretchfollowb="0.00000000000000000000" layertransposeb="0.50000000000000000000"
+             samplevolumeb="0.50000000000000000000" samplepanb="0.50000000000000000000"
+             samplestretchb="0.50000000000000000000" lfounipolar1="0.00000000000000000000"
+             lfounipolar2="0.00000000000000000000" lfounipolar3="0.00000000000000000000"
+             reserved0b="0.00000000000000000000" lowPassb="1.00000000000000000000"
+             highPassb="0.00000000000000000000" sampletuneb="0.50000000000000000000"
+             samplefinetuneb="0.50000000000000000000" samplestartb="0.00000000000000000000"
+             sampleendb="0.00000000000000000000" samplestretchsizeb="0.50000000000000000000"
+             sampleloopstartb="0.00000000000000000000" sampleloopendb="0.00000000000000000000"
+             sampleloopfadeb="0.00000000000000000000" sampledelayb="0.00000000000000000000"
+             sampleenabledc="0.00000000000000000000" samplestretchfollowc="0.00000000000000000000"
+             layertransposec="0.50000000000000000000" samplevolumec="0.50000000000000000000"
+             samplepanc="0.50000000000000000000" samplestretchc="0.50000000000000000000"
+             reserved1c="0.00000000000000000000" reserved2c="0.00000000000000000000"
+             reserved3c="0.00000000000000000000" reserved4c="0.00000000000000000000"
+             lowPassc="1.00000000000000000000" highPassc="0.00000000000000000000"
+             sampletunec="0.50000000000000000000" samplefinetunec="0.50000000000000000000"
+             samplestartc="0.00000000000000000000" sampleendc="0.00000000000000000000"
+             samplestretchsizec="0.50000000000000000000" sampleloopstartc="0.00000000000000000000"
+             sampleloopendc="0.00000000000000000000" sampleloopfadec="0.00000000000000000000"
+             sampledelayc="0.00000000000000000000" sampleenabledd="0.00000000000000000000"
+             samplestretchfollowd="0.00000000000000000000" layertransposed="0.50000000000000000000"
+             samplevolumed="0.50000000000000000000" samplepand="0.50000000000000000000"
+             samplestretchd="0.50000000000000000000" reserved1d="0.00000000000000000000"
+             reserved2d="0.00000000000000000000" reserved3d="0.00000000000000000000"
+             reserved4d="0.00000000000000000000" lowPassd="1.00000000000000000000"
+             highPassd="0.00000000000000000000" sampletuned="0.50000000000000000000"
+             samplefinetuned="0.50000000000000000000" samplestartd="0.00000000000000000000"
+             sampleendd="0.00000000000000000000" samplestretchsized="0.50000000000000000000"
+             sampleloopstartd="0.00000000000000000000" sampleloopendd="0.00000000000000000000"
+             sampleloopfaded="0.00000000000000000000" sampledelayd="0.00000000000000000000"
+             effecteq1enabled="0.00000000000000000000" effecteq1freq="0.43976378440856933594"
+             effecteq1amount="0.79616147279739379883" effecteq1q="0.70078736543655395508"
+             effectreverbon="1.00000000000000000000" effectreverbamount="0.38454741239547729492"
+             effectreverbdelay="0.00000000000000000000" effectreverbsize="0.50000000000000000000"
+             effectreverblow="1.00000000000000000000" effectreverbhigh="0.00000000000000000000"
+             effectdelayon="0.00000000000000000000" effectdelaysync="0.00000000000000000000"
+             effectdelayamount="0.50000000000000000000" effectdelaytime="0.50000000000000000000"
+             effectdelaytimespread="0.00000000000000000000" effectdelayspread="0.00000000000000000000"
+             effectdelaydepth="0.00000000000000000000" effectdelayrate="0.00000000000000000000"
+             effectdelayfeedback="0.50000000000000000000" effectdelaylow="1.00000000000000000000"
+             effectdelayhigh="0.00000000000000000000" mastertune="0.50000000000000000000"
+             sampleasymemuii="1.00000000000000000000" parammodmatrix0="0.00000000000000000000"
+             parammodmatrix1="0.00000000000000000000" parammodmatrix2="0.50000000000000000000"
+             parammodmatrix3="0.50000000000000000000" includewaveinpreset="0.00000000000000000000">
+      <samplelayer0>
+        <multisamples>
+          <multisample url="MarcatoLow_S1.wav" rootkey="43" lowkey="0" highkey="47"
+                       loopstartsample="15428" loopendsample="38596" startsample="0"
+                       endsample="38604" fadeinsamples="0.00000000000000000000" loopenabled="1"
+                       volume="1.00000000000000000000" detune="0.50000000000000000000"
+                       transpose="0.50000000000000000000" isromsample="0" slice="0"
+                       reverse="0" phaseinverse="0" stereoinverse="0" track="1" autozerocrossingloop="0"
+                       pingpongloop="0" mutegroup="0"/>
+          <multisample url="MarcatoLow_S2.wav" rootkey="52" lowkey="48" highkey="56"
+                       loopstartsample="13240" loopendsample="39680" startsample="0"
+                       endsample="39688" fadeinsamples="0.00000000000000000000" loopenabled="1"
+                       volume="1.00000000000000000000" detune="0.50000000000000000000"
+                       transpose="0.50000000000000000000" isromsample="0" slice="0"
+                       reverse="0" phaseinverse="0" stereoinverse="0" track="1" autozerocrossingloop="0"
+                       pingpongloop="0" mutegroup="0"/>
+          <multisample url="MarcatoLow_S3.wav" rootkey="60" lowkey="57" highkey="64"
+                       loopstartsample="9920" loopendsample="34805" startsample="0"
+                       endsample="34813" fadeinsamples="0.00000000000000000000" loopenabled="1"
+                       volume="1.00000000000000000000" detune="0.50000000000000000000"
+                       transpose="0.50000000000000000000" isromsample="0" slice="0"
+                       reverse="0" phaseinverse="0" stereoinverse="0" track="1" autozerocrossingloop="0"
+                       pingpongloop="0" mutegroup="0"/>
+          <multisample url="MarcatoLow_S4.wav" rootkey="67" lowkey="65" highkey="69"
+                       loopstartsample="12795" loopendsample="36104" startsample="0"
+                       endsample="36112" fadeinsamples="0.00000000000000000000" loopenabled="1"
+                       volume="1.00000000000000000000" detune="0.50000000000000000000"
+                       transpose="0.50000000000000000000" isromsample="0" slice="0"
+                       reverse="0" phaseinverse="0" stereoinverse="0" track="1" autozerocrossingloop="0"
+                       pingpongloop="0" mutegroup="0"/>
+          <multisample url="MarcatoLow_S5.wav" rootkey="72" lowkey="70" highkey="75"
+                       loopstartsample="16378" loopendsample="44170" startsample="0"
+                       endsample="44178" fadeinsamples="0.00000000000000000000" loopenabled="1"
+                       volume="1.00000000000000000000" detune="0.50000000000000000000"
+                       transpose="0.50000000000000000000" isromsample="0" slice="0"
+                       reverse="0" phaseinverse="0" stereoinverse="0" track="1" autozerocrossingloop="0"
+                       pingpongloop="0" mutegroup="0"/>
+          <multisample url="MarcatoLow_S6.wav" rootkey="79" lowkey="76" highkey="84"
+                       loopstartsample="12407" loopendsample="40294" startsample="0"
+                       endsample="40302" fadeinsamples="0.00000000000000000000" loopenabled="1"
+                       volume="1.00000000000000000000" detune="0.50000000000000000000"
+                       transpose="0.50000000000000000000" isromsample="0" slice="0"
+                       reverse="0" phaseinverse="0" stereoinverse="0" track="1" autozerocrossingloop="0"
+                       pingpongloop="0" mutegroup="0"/>
+          <multisample url="MarcatoLow_S7.wav" rootkey="88" lowkey="85" highkey="127"
+                       loopstartsample="15286" loopendsample="30230" startsample="0"
+                       endsample="30238" fadeinsamples="0.00000000000000000000" loopenabled="1"
+                       volume="1.00000000000000000000" detune="0.50000000000000000000"
+                       transpose="0.50000000000000000000" isromsample="0" slice="0"
+                       reverse="0" phaseinverse="0" stereoinverse="0" track="1" autozerocrossingloop="0"
+                       pingpongloop="0" mutegroup="0"/>
+        </multisamples>
+      </samplelayer0>
+      <samplelayer1>
+        <multisamples/>
+      </samplelayer1>
+      <samplelayer2>
+        <multisamples/>
+      </samplelayer2>
+      <samplelayer3>
+        <multisamples/>
+      </samplelayer3>
+      <voicetunings>
+        <voicetuning cutoff="0.50000000000000000000" detune="0.50000000000000000000"
+                     attack="0.50000000000000000000" decay="0.50000000000000000000"
+                     release="0.50000000000000000000"/>
+        <voicetuning cutoff="0.50000000000000000000" detune="0.50000000000000000000"
+                     attack="0.50000000000000000000" decay="0.50000000000000000000"
+                     release="0.50000000000000000000"/>
+        <voicetuning cutoff="0.50000000000000000000" detune="0.50000000000000000000"
+                     attack="0.50000000000000000000" decay="0.50000000000000000000"
+                     release="0.50000000000000000000"/>
+        <voicetuning cutoff="0.50000000000000000000" detune="0.50000000000000000000"
+                     attack="0.50000000000000000000" decay="0.50000000000000000000"
+                     release="0.50000000000000000000"/>
+        <voicetuning cutoff="0.50000000000000000000" detune="0.50000000000000000000"
+                     attack="0.50000000000000000000" decay="0.50000000000000000000"
+                     release="0.50000000000000000000"/>
+        <voicetuning cutoff="0.50000000000000000000" detune="0.50000000000000000000"
+                     attack="0.50000000000000000000" decay="0.50000000000000000000"
+                     release="0.50000000000000000000"/>
+        <voicetuning cutoff="0.50000000000000000000" detune="0.50000000000000000000"
+                     attack="0.50000000000000000000" decay="0.50000000000000000000"
+                     release="0.50000000000000000000"/>
+        <voicetuning cutoff="0.50000000000000000000" detune="0.50000000000000000000"
+                     attack="0.50000000000000000000" decay="0.50000000000000000000"
+                     release="0.50000000000000000000"/>
+        <voicetuning cutoff="0.50000000000000000000" detune="0.50000000000000000000"
+                     attack="0.50000000000000000000" decay="0.50000000000000000000"
+                     release="0.50000000000000000000"/>
+        <voicetuning cutoff="0.50000000000000000000" detune="0.50000000000000000000"
+                     attack="0.50000000000000000000" decay="0.50000000000000000000"
+                     release="0.50000000000000000000"/>
+        <voicetuning cutoff="0.50000000000000000000" detune="0.50000000000000000000"
+                     attack="0.50000000000000000000" decay="0.50000000000000000000"
+                     release="0.50000000000000000000"/>
+        <voicetuning cutoff="0.50000000000000000000" detune="0.50000000000000000000"
+                     attack="0.50000000000000000000" decay="0.50000000000000000000"
+                     release="0.50000000000000000000"/>
+      </voicetunings>
+      <modmatrix>
+        <entry parameterid="-1" modmatrixsourceid="0" modmatrixamount="0.50000000000000000000"/>
+        <entry parameterid="-1" modmatrixsourceid="0" modmatrixamount="0.50000000000000000000"/>
+        <entry parameterid="-1" modmatrixsourceid="0" modmatrixamount="0.50000000000000000000"/>
+        <entry parameterid="-1" modmatrixsourceid="0" modmatrixamount="0.50000000000000000000"/>
+        <entry parameterid="-1" modmatrixsourceid="0" modmatrixamount="0.50000000000000000000"/>
+        <entry parameterid="-1" modmatrixsourceid="0" modmatrixamount="0.50000000000000000000"/>
+        <entry parameterid="-1" modmatrixsourceid="0" modmatrixamount="0.50000000000000000000"/>
+        <entry parameterid="-1" modmatrixsourceid="0" modmatrixamount="0.50000000000000000000"/>
+        <entry parameterid="-1" modmatrixsourceid="0" modmatrixamount="0.50000000000000000000"/>
+        <entry parameterid="-1" modmatrixsourceid="0" modmatrixamount="0.50000000000000000000"/>
+      </modmatrix>
+      <tuningtable>
+        <entry tuning="0.00000000000000000000"/>
+        <entry tuning="1.00000000000000000000"/>
+        <entry tuning="2.00000000000000000000"/>
+        <entry tuning="3.00000000000000000000"/>
+        <entry tuning="4.00000000000000000000"/>
+        <entry tuning="5.00000000000000000000"/>
+        <entry tuning="6.00000000000000000000"/>
+        <entry tuning="7.00000000000000000000"/>
+        <entry tuning="8.00000000000000000000"/>
+        <entry tuning="9.00000000000000000000"/>
+        <entry tuning="10.00000000000000000000"/>
+        <entry tuning="11.00000000000000000000"/>
+        <entry tuning="12.00000000000000000000"/>
+        <entry tuning="13.00000000000000000000"/>
+        <entry tuning="14.00000000000000000000"/>
+        <entry tuning="15.00000000000000000000"/>
+        <entry tuning="16.00000000000000000000"/>
+        <entry tuning="17.00000000000000000000"/>
+        <entry tuning="18.00000000000000000000"/>
+        <entry tuning="19.00000000000000000000"/>
+        <entry tuning="20.00000000000000000000"/>
+        <entry tuning="21.00000000000000000000"/>
+        <entry tuning="22.00000000000000000000"/>
+        <entry tuning="23.00000000000000000000"/>
+        <entry tuning="24.00000000000000000000"/>
+        <entry tuning="25.00000000000000000000"/>
+        <entry tuning="26.00000000000000000000"/>
+        <entry tuning="27.00000000000000000000"/>
+        <entry tuning="28.00000000000000000000"/>
+        <entry tuning="29.00000000000000000000"/>
+        <entry tuning="30.00000000000000000000"/>
+        <entry tuning="31.00000000000000000000"/>
+        <entry tuning="32.00000000000000000000"/>
+        <entry tuning="33.00000000000000000000"/>
+        <entry tuning="34.00000000000000000000"/>
+        <entry tuning="35.00000000000000000000"/>
+        <entry tuning="36.00000000000000000000"/>
+        <entry tuning="37.00000000000000000000"/>
+        <entry tuning="38.00000000000000000000"/>
+        <entry tuning="39.00000000000000000000"/>
+        <entry tuning="40.00000000000000000000"/>
+        <entry tuning="41.00000000000000000000"/>
+        <entry tuning="42.00000000000000000000"/>
+        <entry tuning="43.00000000000000000000"/>
+        <entry tuning="44.00000000000000000000"/>
+        <entry tuning="45.00000000000000000000"/>
+        <entry tuning="46.00000000000000000000"/>
+        <entry tuning="47.00000000000000000000"/>
+        <entry tuning="48.00000000000000000000"/>
+        <entry tuning="49.00000000000000000000"/>
+        <entry tuning="50.00000000000000000000"/>
+        <entry tuning="51.00000000000000000000"/>
+        <entry tuning="52.00000000000000000000"/>
+        <entry tuning="53.00000000000000000000"/>
+        <entry tuning="54.00000000000000000000"/>
+        <entry tuning="55.00000000000000000000"/>
+        <entry tuning="56.00000000000000000000"/>
+        <entry tuning="57.00000000000000000000"/>
+        <entry tuning="58.00000000000000000000"/>
+        <entry tuning="59.00000000000000000000"/>
+        <entry tuning="60.00000000000000000000"/>
+        <entry tuning="61.00000000000000000000"/>
+        <entry tuning="62.00000000000000000000"/>
+        <entry tuning="63.00000000000000000000"/>
+        <entry tuning="64.00000000000000000000"/>
+        <entry tuning="65.00000000000000000000"/>
+        <entry tuning="66.00000000000000000000"/>
+        <entry tuning="67.00000000000000000000"/>
+        <entry tuning="68.00000000000000000000"/>
+        <entry tuning="69.00000000000000000000"/>
+        <entry tuning="70.00000000000000000000"/>
+        <entry tuning="71.00000000000000000000"/>
+        <entry tuning="72.00000000000000000000"/>
+        <entry tuning="73.00000000000000000000"/>
+        <entry tuning="74.00000000000000000000"/>
+        <entry tuning="75.00000000000000000000"/>
+        <entry tuning="76.00000000000000000000"/>
+        <entry tuning="77.00000000000000000000"/>
+        <entry tuning="78.00000000000000000000"/>
+        <entry tuning="79.00000000000000000000"/>
+        <entry tuning="80.00000000000000000000"/>
+        <entry tuning="81.00000000000000000000"/>
+        <entry tuning="82.00000000000000000000"/>
+        <entry tuning="83.00000000000000000000"/>
+        <entry tuning="84.00000000000000000000"/>
+        <entry tuning="85.00000000000000000000"/>
+        <entry tuning="86.00000000000000000000"/>
+        <entry tuning="87.00000000000000000000"/>
+        <entry tuning="88.00000000000000000000"/>
+        <entry tuning="89.00000000000000000000"/>
+        <entry tuning="90.00000000000000000000"/>
+        <entry tuning="91.00000000000000000000"/>
+        <entry tuning="92.00000000000000000000"/>
+        <entry tuning="93.00000000000000000000"/>
+        <entry tuning="94.00000000000000000000"/>
+        <entry tuning="95.00000000000000000000"/>
+        <entry tuning="96.00000000000000000000"/>
+        <entry tuning="97.00000000000000000000"/>
+        <entry tuning="98.00000000000000000000"/>
+        <entry tuning="99.00000000000000000000"/>
+        <entry tuning="100.00000000000000000000"/>
+        <entry tuning="101.00000000000000000000"/>
+        <entry tuning="102.00000000000000000000"/>
+        <entry tuning="103.00000000000000000000"/>
+        <entry tuning="104.00000000000000000000"/>
+        <entry tuning="105.00000000000000000000"/>
+        <entry tuning="106.00000000000000000000"/>
+        <entry tuning="107.00000000000000000000"/>
+        <entry tuning="108.00000000000000000000"/>
+        <entry tuning="109.00000000000000000000"/>
+        <entry tuning="110.00000000000000000000"/>
+        <entry tuning="111.00000000000000000000"/>
+        <entry tuning="112.00000000000000000000"/>
+        <entry tuning="113.00000000000000000000"/>
+        <entry tuning="114.00000000000000000000"/>
+        <entry tuning="115.00000000000000000000"/>
+        <entry tuning="116.00000000000000000000"/>
+        <entry tuning="117.00000000000000000000"/>
+        <entry tuning="118.00000000000000000000"/>
+        <entry tuning="119.00000000000000000000"/>
+        <entry tuning="120.00000000000000000000"/>
+        <entry tuning="121.00000000000000000000"/>
+        <entry tuning="122.00000000000000000000"/>
+        <entry tuning="123.00000000000000000000"/>
+        <entry tuning="124.00000000000000000000"/>
+        <entry tuning="125.00000000000000000000"/>
+        <entry tuning="126.00000000000000000000"/>
+        <entry tuning="127.00000000000000000000"/>
+      </tuningtable>
+    </program>
+  </programs>
+  <midimap>
+    <map param="0" controllernumber="0"/>
+    <map param="0" controllernumber="1"/>
+    <map param="0" controllernumber="2"/>
+    <map param="0" controllernumber="3"/>
+    <map param="0" controllernumber="4"/>
+    <map param="0" controllernumber="5"/>
+    <map param="0" controllernumber="6"/>
+    <map param="0" controllernumber="7"/>
+    <map param="0" controllernumber="8"/>
+    <map param="0" controllernumber="9"/>
+    <map param="0" controllernumber="10"/>
+    <map param="0" controllernumber="11"/>
+    <map param="0" controllernumber="12"/>
+    <map param="0" controllernumber="13"/>
+    <map param="0" controllernumber="14"/>
+    <map param="0" controllernumber="15"/>
+    <map param="0" controllernumber="16"/>
+    <map param="0" controllernumber="17"/>
+    <map param="0" controllernumber="18"/>
+    <map param="0" controllernumber="19"/>
+    <map param="0" controllernumber="20"/>
+    <map param="0" controllernumber="21"/>
+    <map param="0" controllernumber="22"/>
+    <map param="0" controllernumber="23"/>
+    <map param="0" controllernumber="24"/>
+    <map param="0" controllernumber="25"/>
+    <map param="0" controllernumber="26"/>
+    <map param="0" controllernumber="27"/>
+    <map param="0" controllernumber="28"/>
+    <map param="0" controllernumber="29"/>
+    <map param="0" controllernumber="30"/>
+    <map param="0" controllernumber="31"/>
+    <map param="0" controllernumber="32"/>
+    <map param="0" controllernumber="33"/>
+    <map param="0" controllernumber="34"/>
+    <map param="0" controllernumber="35"/>
+    <map param="0" controllernumber="36"/>
+    <map param="0" controllernumber="37"/>
+    <map param="0" controllernumber="38"/>
+    <map param="0" controllernumber="39"/>
+    <map param="0" controllernumber="40"/>
+    <map param="0" controllernumber="41"/>
+    <map param="0" controllernumber="42"/>
+    <map param="0" controllernumber="43"/>
+    <map param="0" controllernumber="44"/>
+    <map param="0" controllernumber="45"/>
+    <map param="0" controllernumber="46"/>
+    <map param="0" controllernumber="47"/>
+    <map param="0" controllernumber="48"/>
+    <map param="0" controllernumber="49"/>
+    <map param="0" controllernumber="50"/>
+    <map param="0" controllernumber="51"/>
+    <map param="0" controllernumber="52"/>
+    <map param="0" controllernumber="53"/>
+    <map param="0" controllernumber="54"/>
+    <map param="0" controllernumber="55"/>
+    <map param="0" controllernumber="56"/>
+    <map param="0" controllernumber="57"/>
+    <map param="0" controllernumber="58"/>
+    <map param="0" controllernumber="59"/>
+    <map param="0" controllernumber="60"/>
+    <map param="0" controllernumber="61"/>
+    <map param="0" controllernumber="62"/>
+    <map param="0" controllernumber="63"/>
+    <map param="0" controllernumber="64"/>
+    <map param="0" controllernumber="65"/>
+    <map param="0" controllernumber="66"/>
+    <map param="0" controllernumber="67"/>
+    <map param="0" controllernumber="68"/>
+    <map param="0" controllernumber="69"/>
+    <map param="0" controllernumber="70"/>
+    <map param="0" controllernumber="71"/>
+    <map param="0" controllernumber="72"/>
+    <map param="0" controllernumber="73"/>
+    <map param="0" controllernumber="74"/>
+    <map param="0" controllernumber="75"/>
+    <map param="0" controllernumber="76"/>
+    <map param="0" controllernumber="77"/>
+    <map param="0" controllernumber="78"/>
+    <map param="0" controllernumber="79"/>
+    <map param="0" controllernumber="80"/>
+    <map param="0" controllernumber="81"/>
+    <map param="0" controllernumber="82"/>
+    <map param="0" controllernumber="83"/>
+    <map param="0" controllernumber="84"/>
+    <map param="0" controllernumber="85"/>
+    <map param="0" controllernumber="86"/>
+    <map param="0" controllernumber="87"/>
+    <map param="0" controllernumber="88"/>
+    <map param="0" controllernumber="89"/>
+    <map param="0" controllernumber="90"/>
+    <map param="0" controllernumber="91"/>
+    <map param="0" controllernumber="92"/>
+    <map param="0" controllernumber="93"/>
+    <map param="0" controllernumber="94"/>
+    <map param="0" controllernumber="95"/>
+    <map param="0" controllernumber="96"/>
+    <map param="0" controllernumber="97"/>
+    <map param="0" controllernumber="98"/>
+    <map param="0" controllernumber="99"/>
+    <map param="0" controllernumber="100"/>
+    <map param="0" controllernumber="101"/>
+    <map param="0" controllernumber="102"/>
+    <map param="0" controllernumber="103"/>
+    <map param="0" controllernumber="104"/>
+    <map param="0" controllernumber="105"/>
+    <map param="0" controllernumber="106"/>
+    <map param="0" controllernumber="107"/>
+    <map param="0" controllernumber="108"/>
+    <map param="0" controllernumber="109"/>
+    <map param="0" controllernumber="110"/>
+    <map param="0" controllernumber="111"/>
+    <map param="0" controllernumber="112"/>
+    <map param="0" controllernumber="113"/>
+    <map param="0" controllernumber="114"/>
+    <map param="0" controllernumber="115"/>
+    <map param="0" controllernumber="116"/>
+    <map param="0" controllernumber="117"/>
+    <map param="0" controllernumber="118"/>
+    <map param="0" controllernumber="119"/>
+    <map param="0" controllernumber="120"/>
+    <map param="0" controllernumber="121"/>
+    <map param="0" controllernumber="122"/>
+    <map param="0" controllernumber="123"/>
+    <map param="0" controllernumber="124"/>
+    <map param="0" controllernumber="125"/>
+    <map param="0" controllernumber="126"/>
+    <map param="0" controllernumber="127"/>
+    <map param="0" controllernumber="128"/>
+    <map param="0" controllernumber="129"/>
+    <map param="0" controllernumber="130"/>
+    <map param="0" controllernumber="131"/>
+    <map param="0" controllernumber="132"/>
+    <map param="0" controllernumber="133"/>
+    <map param="0" controllernumber="134"/>
+    <map param="0" controllernumber="135"/>
+    <map param="0" controllernumber="136"/>
+    <map param="0" controllernumber="137"/>
+    <map param="0" controllernumber="138"/>
+    <map param="0" controllernumber="139"/>
+    <map param="0" controllernumber="140"/>
+    <map param="0" controllernumber="141"/>
+    <map param="0" controllernumber="142"/>
+    <map param="0" controllernumber="143"/>
+    <map param="0" controllernumber="144"/>
+    <map param="0" controllernumber="145"/>
+    <map param="0" controllernumber="146"/>
+    <map param="0" controllernumber="147"/>
+    <map param="0" controllernumber="148"/>
+    <map param="0" controllernumber="149"/>
+    <map param="0" controllernumber="150"/>
+    <map param="0" controllernumber="151"/>
+    <map param="0" controllernumber="152"/>
+    <map param="0" controllernumber="153"/>
+    <map param="0" controllernumber="154"/>
+    <map param="0" controllernumber="155"/>
+    <map param="0" controllernumber="156"/>
+    <map param="0" controllernumber="157"/>
+    <map param="0" controllernumber="158"/>
+    <map param="0" controllernumber="159"/>
+    <map param="0" controllernumber="160"/>
+    <map param="0" controllernumber="161"/>
+    <map param="0" controllernumber="162"/>
+    <map param="0" controllernumber="163"/>
+    <map param="0" controllernumber="164"/>
+    <map param="0" controllernumber="165"/>
+    <map param="0" controllernumber="166"/>
+    <map param="0" controllernumber="167"/>
+    <map param="0" controllernumber="168"/>
+    <map param="0" controllernumber="169"/>
+    <map param="0" controllernumber="170"/>
+    <map param="0" controllernumber="171"/>
+    <map param="0" controllernumber="172"/>
+    <map param="0" controllernumber="173"/>
+    <map param="0" controllernumber="174"/>
+    <map param="0" controllernumber="175"/>
+    <map param="0" controllernumber="176"/>
+    <map param="0" controllernumber="177"/>
+    <map param="0" controllernumber="178"/>
+    <map param="0" controllernumber="179"/>
+    <map param="0" controllernumber="180"/>
+    <map param="0" controllernumber="181"/>
+    <map param="0" controllernumber="182"/>
+    <map param="0" controllernumber="183"/>
+    <map param="0" controllernumber="184"/>
+    <map param="0" controllernumber="185"/>
+    <map param="0" controllernumber="186"/>
+    <map param="0" controllernumber="187"/>
+    <map param="0" controllernumber="188"/>
+    <map param="0" controllernumber="189"/>
+    <map param="0" controllernumber="190"/>
+    <map param="0" controllernumber="191"/>
+    <map param="0" controllernumber="192"/>
+    <map param="0" controllernumber="193"/>
+    <map param="0" controllernumber="194"/>
+    <map param="0" controllernumber="195"/>
+    <map param="0" controllernumber="196"/>
+    <map param="0" controllernumber="197"/>
+    <map param="0" controllernumber="198"/>
+    <map param="0" controllernumber="199"/>
+    <map param="0" controllernumber="200"/>
+    <map param="0" controllernumber="201"/>
+    <map param="0" controllernumber="202"/>
+    <map param="0" controllernumber="203"/>
+    <map param="0" controllernumber="204"/>
+    <map param="0" controllernumber="205"/>
+    <map param="0" controllernumber="206"/>
+    <map param="0" controllernumber="207"/>
+    <map param="0" controllernumber="208"/>
+    <map param="0" controllernumber="209"/>
+    <map param="0" controllernumber="210"/>
+    <map param="0" controllernumber="211"/>
+    <map param="0" controllernumber="212"/>
+    <map param="0" controllernumber="213"/>
+    <map param="0" controllernumber="214"/>
+    <map param="0" controllernumber="215"/>
+    <map param="0" controllernumber="216"/>
+    <map param="0" controllernumber="217"/>
+    <map param="0" controllernumber="218"/>
+    <map param="0" controllernumber="219"/>
+    <map param="0" controllernumber="220"/>
+    <map param="0" controllernumber="221"/>
+    <map param="0" controllernumber="222"/>
+    <map param="0" controllernumber="223"/>
+    <map param="0" controllernumber="224"/>
+    <map param="0" controllernumber="225"/>
+    <map param="0" controllernumber="226"/>
+    <map param="0" controllernumber="227"/>
+    <map param="0" controllernumber="228"/>
+    <map param="0" controllernumber="229"/>
+    <map param="0" controllernumber="230"/>
+    <map param="0" controllernumber="231"/>
+    <map param="0" controllernumber="232"/>
+    <map param="0" controllernumber="233"/>
+    <map param="0" controllernumber="234"/>
+    <map param="0" controllernumber="235"/>
+    <map param="0" controllernumber="236"/>
+    <map param="0" controllernumber="237"/>
+    <map param="0" controllernumber="238"/>
+    <map param="0" controllernumber="239"/>
+    <map param="0" controllernumber="240"/>
+    <map param="0" controllernumber="241"/>
+    <map param="0" controllernumber="242"/>
+    <map param="0" controllernumber="243"/>
+    <map param="0" controllernumber="244"/>
+    <map param="0" controllernumber="245"/>
+    <map param="0" controllernumber="246"/>
+    <map param="0" controllernumber="247"/>
+    <map param="0" controllernumber="248"/>
+    <map param="0" controllernumber="249"/>
+    <map param="0" controllernumber="250"/>
+    <map param="0" controllernumber="251"/>
+    <map param="0" controllernumber="252"/>
+    <map param="0" controllernumber="253"/>
+    <map param="0" controllernumber="254"/>
+    <map param="0" controllernumber="255"/>
+  </midimap>
+</tal>

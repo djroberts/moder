@@ -1,0 +1,29 @@
+// Converted from SoftHarshStrings.talsmpl (TAL-Sampler). One <group> per TAL sample layer; layers sound together.
+// TAL amp envelope, normalized 0..1 in TAL units (not converted): attack=0.5973 decay=0.0000 sustain=1.0000 release=0.7730
+
+<group> // layer A
+<region> sample=SoftHarshStrings_S1.flac pitch_keycenter=24 lokey=24 hikey=35 offset=0 end=118172 loop_mode=loop_continuous loop_start=70904 loop_end=118172
+<region> sample=SoftHarshStrings_S2.flac pitch_keycenter=36 lokey=36 hikey=47 offset=0 end=118172 loop_mode=loop_continuous loop_start=70904 loop_end=118172
+<region> sample=SoftHarshStrings_S3.flac pitch_keycenter=48 lokey=48 hikey=59 offset=0 end=118172 loop_mode=loop_continuous loop_start=70904 loop_end=118172
+<region> sample=SoftHarshStrings_S4.flac pitch_keycenter=60 lokey=60 hikey=71 offset=0 end=118172 loop_mode=loop_continuous loop_start=70904 loop_end=118172
+<region> sample=SoftHarshStrings_S5.flac pitch_keycenter=72 lokey=72 hikey=83 offset=0 end=118172 loop_mode=loop_continuous loop_start=70904 loop_end=118172
+<region> sample=SoftHarshStrings_S6.flac pitch_keycenter=84 lokey=84 hikey=95 offset=0 end=118172 loop_mode=loop_continuous loop_start=70904 loop_end=118172
+<region> sample=SoftHarshStrings_S7.flac pitch_keycenter=96 lokey=96 hikey=107 offset=0 end=118172 loop_mode=loop_continuous loop_start=70904 loop_end=118172
+
+<group> // layer B
+<region> sample=SoftHarshStrings_S8.flac pitch_keycenter=24 lokey=24 hikey=35 offset=0 end=118172 loop_mode=loop_continuous loop_start=70904 loop_end=118172
+<region> sample=SoftHarshStrings_S9.flac pitch_keycenter=36 lokey=36 hikey=47 offset=0 end=118172 loop_mode=loop_continuous loop_start=70904 loop_end=118172
+<region> sample=SoftHarshStrings_S10.flac pitch_keycenter=48 lokey=48 hikey=59 offset=0 end=118172 loop_mode=loop_continuous loop_start=70904 loop_end=118172
+<region> sample=SoftHarshStrings_S11.flac pitch_keycenter=60 lokey=60 hikey=71 offset=0 end=118172 loop_mode=loop_continuous loop_start=70904 loop_end=118172
+<region> sample=SoftHarshStrings_S12.flac pitch_keycenter=72 lokey=72 hikey=83 offset=0 end=118172 loop_mode=loop_continuous loop_start=70904 loop_end=118172
+<region> sample=SoftHarshStrings_S13.flac pitch_keycenter=84 lokey=84 hikey=95 offset=0 end=118172 loop_mode=loop_continuous loop_start=70904 loop_end=118172 volume=0.186
+<region> sample=SoftHarshStrings_S14.flac pitch_keycenter=96 lokey=96 hikey=107 offset=0 end=118172 loop_mode=loop_continuous loop_start=70904 loop_end=118172
+
+<group> // layer C
+<region> sample=SoftHarshStrings_S15.flac pitch_keycenter=24 lokey=24 hikey=35 offset=0 end=118172 loop_mode=loop_continuous loop_start=70904 loop_end=118172
+<region> sample=SoftHarshStrings_S16.flac pitch_keycenter=36 lokey=36 hikey=47 offset=0 end=118172 loop_mode=loop_continuous loop_start=70904 loop_end=118172
+<region> sample=SoftHarshStrings_S17.flac pitch_keycenter=48 lokey=48 hikey=59 offset=0 end=118172 loop_mode=loop_continuous loop_start=70904 loop_end=118172
+<region> sample=SoftHarshStrings_S18.flac pitch_keycenter=60 lokey=60 hikey=71 offset=0 end=118172 loop_mode=loop_continuous loop_start=70904 loop_end=118172
+<region> sample=SoftHarshStrings_S19.flac pitch_keycenter=72 lokey=72 hikey=83 offset=0 end=118172 loop_mode=loop_continuous loop_start=70904 loop_end=118172
+<region> sample=SoftHarshStrings_S20.flac pitch_keycenter=84 lokey=84 hikey=95 offset=0 end=118172 loop_mode=loop_continuous loop_start=70904 loop_end=118172
+<region> sample=SoftHarshStrings_S21.flac pitch_keycenter=96 lokey=96 hikey=107 offset=0 end=118172 loop_mode=loop_continuous loop_start=70904 loop_end=118172

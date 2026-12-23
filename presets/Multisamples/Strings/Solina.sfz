@@ -1,0 +1,20 @@
+// Converted from Solina.talsmpl (TAL-Sampler). One <group> per TAL sample layer; layers sound together.
+// TAL amp envelope, normalized 0..1 in TAL units (not converted): attack=0.6218 decay=0.0000 sustain=1.0000 release=0.3344
+
+<group> // layer A
+<region> sample=viola_001.flac pitch_keycenter=24 lokey=24 hikey=35 offset=0 end=529151 loop_mode=loop_continuous loop_start=352768 loop_end=529135
+<region> sample=viola_002.flac pitch_keycenter=36 lokey=36 hikey=47 offset=0 end=529151 loop_mode=loop_continuous loop_start=352768 loop_end=529135
+<region> sample=viola_003.flac pitch_keycenter=48 lokey=48 hikey=59 offset=0 end=529151 loop_mode=loop_continuous loop_start=352768 loop_end=529135
+<region> sample=viola_004.flac pitch_keycenter=60 lokey=60 hikey=71 offset=0 end=529151 loop_mode=loop_continuous loop_start=352768 loop_end=529135
+<region> sample=viola_005.flac pitch_keycenter=72 lokey=72 hikey=83 offset=0 end=529151 loop_mode=loop_continuous loop_start=352768 loop_end=529135
+<region> sample=viola_006.flac pitch_keycenter=84 lokey=84 hikey=95 offset=0 end=529151 loop_mode=loop_continuous loop_start=352768 loop_end=529135
+<region> sample=viola_007.flac pitch_keycenter=96 lokey=96 hikey=107 offset=0 end=529151 loop_mode=loop_continuous loop_start=352768 loop_end=529135
+
+<group> // layer B
+<region> sample=humana_001.flac pitch_keycenter=24 lokey=24 hikey=35 offset=0 end=529151 loop_mode=loop_continuous loop_start=352768 loop_end=529135
+<region> sample=humana_002.flac pitch_keycenter=36 lokey=36 hikey=47 offset=0 end=529151 loop_mode=loop_continuous loop_start=352768 loop_end=529135
+<region> sample=humana_003.flac pitch_keycenter=48 lokey=48 hikey=59 offset=0 end=529151 loop_mode=loop_continuous loop_start=352768 loop_end=529135
+<region> sample=humana_004.flac pitch_keycenter=60 lokey=60 hikey=71 offset=0 end=529151 loop_mode=loop_continuous loop_start=352768 loop_end=529135
+<region> sample=humana_005.flac pitch_keycenter=72 lokey=72 hikey=83 offset=0 end=529151 loop_mode=loop_continuous loop_start=352768 loop_end=529135
+<region> sample=humana_006.flac pitch_keycenter=84 lokey=84 hikey=95 offset=0 end=529151 loop_mode=loop_continuous loop_start=352768 loop_end=529135
+<region> sample=humana_007.flac pitch_keycenter=96 lokey=96 hikey=107 offset=0 end=529151 loop_mode=loop_continuous loop_start=352768 loop_end=529135

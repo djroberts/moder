@@ -1,5 +1,6 @@
 // Headless test of the real plugin processor: source loading, MIDI -> audio, state round trip, editor.
 
+#include "../plugin/src/DxLibrary.h"
 #include "../plugin/src/ModDestinations.h"
 #include "../plugin/src/Parameters.h"
 #include "../plugin/src/PluginEditor.h"
@@ -93,7 +94,7 @@ bool waitFor(ModerProcessor& p, int slot, ModerProcessor::SourceKind kind) {
 int main() {
     juce::ScopedJuceInitialiser_GUI juce;
 
-    const auto akwf = juce::File(MODER_TEST_PRESETS_DIR).getChildFile("wavetables/AKWF");
+    const auto akwf = juce::File(MODER_TEST_PRESETS_DIR).getChildFile("Wavetables/AKWF");
 
     ModerProcessor p;
     p.setRateAndBufferSizeDetails(48000.0, kBlock);
@@ -169,6 +170,44 @@ int main() {
         for (size_t i = 0; i < a.size(); ++i)
             diff = std::max(diff, std::abs(a[i] - b[i]));
         CHECK(diff > 0.05f, "index 0 vs 1 max difference %g", double(diff));
+    }
+
+    std::puts("multisample slot plays an .sfz from the presets, only on mapped keys; restored from state");
+    {
+        const auto strings = juce::File(MODER_TEST_PRESETS_DIR).getChildFile("Multisamples/Strings");
+        using K = ModerProcessor::SourceKind;
+        ModerProcessor m;
+        m.setRateAndBufferSizeDetails(48000.0, kBlock);
+        m.prepareToPlay(48000.0, kBlock);
+        setParam(m, params::slotId(1, 0, "type"), params::TypeMultisample);
+        CHECK(play(m, 10) == 0.0f, "silent before a multisample is loaded");
+        m.setSlotSource(0, K::Multisample, strings.getChildFile("MarcatoHigh.sfz"));
+        CHECK(waitFor(m, 0, K::Multisample), "%s", m.slotStatus(0, K::Multisample).error.c_str());
+        const auto st = m.slotStatus(0, K::Multisample);
+        CHECK(st.name == "MarcatoHigh" && st.regions == 7 && st.layers == 2, "status %s: %d regions, %d layers", st.name.c_str(), st.regions, st.layers);
+        peak = play(m, 40, 40); // key 40: both layers
+        CHECK(peak > 0.01f, "multisample peak %g", double(peak));
+
+        m.setSlotSource(0, K::Multisample, strings.getChildFile("viola.sfz")); // keys 24..107
+        CHECK(waitFor(m, 0, K::Multisample), "%s", m.slotStatus(0, K::Multisample).error.c_str());
+        CHECK(play(m, 20, 60) > 0.01f, "mapped key sounds");
+        CHECK(play(m, 20, 12) == 0.0f, "unmapped key is silent");
+
+        juce::MemoryBlock ms;
+        m.getStateInformation(ms);
+        ModerProcessor r;
+        r.setRateAndBufferSizeDetails(48000.0, kBlock);
+        r.prepareToPlay(48000.0, kBlock);
+        r.setStateInformation(ms.getData(), static_cast<int>(ms.getSize()));
+        CHECK(r.slotSource(0, K::Multisample) == strings.getChildFile("viola.sfz"), "path %s",
+              r.slotSource(0, K::Multisample).getFullPathName().toRawUTF8());
+        CHECK(waitFor(r, 0, K::Multisample) && play(r, 20, 60) > 0.01f, "restored multisample plays");
+
+        // Every converted instrument in the presets loads
+        for (const auto& f : strings.findChildFiles(juce::File::findFiles, false, "*.sfz")) {
+            m.setSlotSource(0, K::Multisample, f);
+            CHECK(waitFor(m, 0, K::Multisample), "%s: %s", f.getFileName().toRawUTF8(), m.slotStatus(0, K::Multisample).error.c_str());
+        }
     }
 
     std::puts("swapping sources while playing (lock-free handoff)");
@@ -625,6 +664,160 @@ int main() {
         CHECK(pa > 0.01f && std::abs(pa - pb) < 1e-4f, "FM patch peak %g, restored %g", double(pa), double(pb));
     }
 
+    std::puts("DX7: load a voice, state round trip, snapshot restore, library scan, browser and settings");
+    {
+        namespace dx = moder::dx7;
+        // A small bank on disk: a few named voices (one twice, to fold) in a temp library folder
+        const auto root = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("moder-dx7-test");
+        root.deleteRecursively();
+        root.getChildFile("settings").createDirectory();
+        root.getChildFile("library/Factory").createDirectory();
+        const char* const names[] = {"E.PIANO 1 ", "BASS    1 ", "BRASS   1 ", "STRINGS 1 ", "MARIMBA   ", "E.PIANO 1 ", "TUB BELLS ", "INIT VOICE"};
+        std::vector<std::uint8_t> sx = {0xF0, 0x43, 0x00, 0x09, 0x20, 0x00};
+        for (int v = 0; v < 32; ++v) {
+            std::array<std::uint8_t, 128> vp{};
+            for (int op = 0; op < 6; ++op) {
+                std::uint8_t* o = vp.data() + op * 17;
+                o[0] = o[1] = o[2] = 99; o[3] = 60;          // rates
+                o[4] = o[5] = o[6] = 99; o[7] = 0;           // levels
+                o[8] = 39;
+                o[12] = 7 << 3;                               // detune centre
+                o[14] = op == 5 ? 99 : static_cast<std::uint8_t>(60 + v % 30); // OP1 full, the rest as modulators
+                o[15] = static_cast<std::uint8_t>((1 + op % 3) << 1);
+            }
+            for (int i = 0; i < 4; ++i) { vp[static_cast<size_t>(102 + i)] = 99; vp[static_cast<size_t>(106 + i)] = 50; }
+            vp[110] = static_cast<std::uint8_t>(v % 32);
+            vp[111] = 5 | (1 << 3);
+            vp[112] = 35; vp[116] = 1 | (4 << 1) | (3 << 4); vp[117] = 24;
+            const char* n = names[v % 8];
+            for (int i = 0; i < 10; ++i)
+                vp[static_cast<size_t>(118 + i)] = static_cast<std::uint8_t>(n[i]);
+            if (v >= 8)
+                vp[127] = static_cast<std::uint8_t>('0' + v / 8); // a numbered name
+            sx.insert(sx.end(), vp.begin(), vp.end());
+        }
+        std::copy_n(sx.begin() + 6 + 5 * 128, 128, sx.begin() + 6 + 13 * 128); // voice 14 repeats voice 6 exactly
+        sx.push_back(0);
+        sx.push_back(0xF7);
+        const auto bankFile = root.getChildFile("library/Factory/ROM1A.syx");
+        bankFile.replaceWithData(sx.data(), sx.size());
+        const auto voices = dx::parseSysex(sx.data(), sx.size());
+        CHECK(voices.size() == 32, "test bank: %zu voices", voices.size());
+
+        ModerProcessor a;
+        setParam(a, params::slotId(1, 0, "type"), params::TypeFm);
+        const int key = 0;
+        const auto before = a.captureFm(key);
+        a.loadDxVoice(key, voices[0], "Factory/ROM1A.syx #1", true);
+        CHECK(a.fmIsDx(key) && a.fmVoiceName(key) == "E.PIANO 1", "loaded: dx %d, name '%s'", a.fmIsDx(key) ? 1 : 0, a.fmVoiceName(key).toRawUTF8());
+        const auto set = a.fmSettings(key);
+        CHECK(set.dx.on && set.ops[0].dx.outputLevel == 99 && set.ops[1].dx.outputLevel == 60, "engine settings: OL %d / %d",
+              set.ops[0].dx.outputLevel, set.ops[1].dx.outputLevel);
+        CHECK(std::abs(set.mod[5][5] - dx::feedbackCell(5)) < 1e-6f, "feedback 5 cell %g", double(set.mod[5][5]));
+        CHECK(a.state().getRawParameterValue(params::envId(1, "sustain"))->load() > 0.99f, "amp envelope fitted");
+
+        juce::MemoryBlock st;
+        a.getStateInformation(st);
+        ModerProcessor b;
+        b.setStateInformation(st.getData(), static_cast<int>(st.getSize()));
+        CHECK(b.fmIsDx(key) && b.fmVoiceName(key) == "E.PIANO 1" && b.fmVoiceSource(key) == "Factory/ROM1A.syx #1", "dx voice after the round trip");
+        for (int f = 0; f < params::kNumFmVoiceFields; ++f)
+            CHECK(std::abs(a.fmVoiceValue(key, f) - b.fmVoiceValue(key, f)) < 1e-4f, "voice field %s", params::fmVoiceFieldNames[f]);
+        for (int k = 0; k < params::kNumFmOps; ++k)
+            for (int f = 0; f < params::kNumFmFields; ++f)
+                CHECK(std::abs(a.fmValue(key, k, f) - b.fmValue(key, k, f)) < 1e-3f, "op %d %s after the round trip", k + 1, params::fmFieldNames[f]);
+        for (auto* m : {&a, &b}) {
+            m->setRateAndBufferSizeDetails(48000.0, kBlock);
+            m->prepareToPlay(48000.0, kBlock);
+        }
+        const float pa = play(a, 20), pb = play(b, 20);
+        CHECK(pa > 0.05f && pa < 6.0f && std::abs(pa - pb) < 1e-4f, "DX voice peak %g, restored %g", double(pa), double(pb));
+
+        a.restoreFm(key, before);
+        CHECK(!a.fmIsDx(key) && a.fmVoiceName(key).isEmpty() && a.fmRoute(key, 0, params::kFmOut) == 1.0f, "snapshot restored");
+        a.loadDxVoice(key, voices[2], {}, false);
+        a.leaveDxMode(key);
+        CHECK(!a.fmIsDx(key) && a.fmValue(key, 0, params::FmLevel) > 0.9f, "left dx mode: level %g", double(a.fmValue(key, 0, params::FmLevel)));
+
+        // categories
+        CHECK(DxLibrary::guessCategory("E.PIANO 1", "", "") == DxLibrary::EPiano, "category: e.piano");
+        CHECK(DxLibrary::guessCategory("BASS    1", "", "") == DxLibrary::Bass, "category: bass");
+        CHECK(DxLibrary::guessCategory("BASSOON", "", "") == DxLibrary::Wind, "category: bassoon");
+        CHECK(DxLibrary::guessCategory("STEEL DRUM", "", "") == DxLibrary::Mallets, "category: steel drum");
+        CHECK(DxLibrary::guessCategory("COWBELL", "", "") == DxLibrary::Percussion, "category: cowbell");
+        CHECK(DxLibrary::guessCategory("JUPITER", "PADS 2", "") == DxLibrary::Pad, "category: from the bank");
+        CHECK(DxLibrary::guessCategory("INIT VOICE", "", "") == DxLibrary::Other, "category: init");
+
+        // The library: scan the folder (settings kept in the temp folder), then the browser and settings overlays
+        setenv("MODER_SETTINGS_DIR", root.getChildFile("settings").getFullPathName().toRawUTF8(), 1);
+        {
+            juce::SharedResourcePointer<DxLibrary> lib;
+            lib->setFolder(root.getChildFile("library"));
+            for (int i = 0; i < 500 && (lib->isScanning() || lib->voices()->empty()); ++i)
+                juce::Thread::sleep(10);
+            const auto list = lib->voices();
+            CHECK(list->size() == 31 && lib->numDuplicates() == 1, "library: %zu voices, %d duplicates", list->size(), lib->numDuplicates());
+            CHECK(!list->empty() && (*list)[0].bank == "ROM1A" && (*list)[0].folder == "Factory" && (*list)[0].category == DxLibrary::EPiano,
+                  "library: first voice bank / folder / category");
+            CHECK(root.getChildFile("settings/dx7-library.cache").existsAsFile(), "library: cache written");
+            lib->setFavourite((*list)[1].hash, true);
+            CHECK(lib->isFavourite((*list)[1].hash), "favourite");
+
+            setParam(a, params::slotId(1, 0, "type"), params::TypeFm);
+            std::unique_ptr<juce::AudioProcessorEditor> editor(a.createEditor());
+            auto* ed = dynamic_cast<ModerEditor*>(editor.get());
+            CHECK(ed != nullptr, "editor");
+            if (ed != nullptr) {
+                const auto snapshotDir = juce::SystemStats::getEnvironmentVariable("MODER_SNAPSHOT_DIR", {});
+                auto shot = [&](const juce::String& name) {
+                    if (snapshotDir.isEmpty())
+                        return;
+                    const auto image = ed->createComponentSnapshot(ed->getLocalBounds(), true, 1.0f);
+                    juce::File file = juce::File(snapshotDir).getChildFile(name + ".png");
+                    file.deleteFile();
+                    juce::FileOutputStream out(file);
+                    juce::PNGImageFormat().writeImageToStream(image, out);
+                    std::printf("  wrote %s\n", file.getFullPathName().toRawUTF8());
+                };
+                moder::showSettings(*ed);
+                CHECK(ed->overlay() != nullptr, "settings overlay");
+                shot("editor_settings");
+                ed->closeOverlay();
+                const auto beforeBrowse = a.captureFm(key);
+                moder::showDxBrowser(*ed, a, key);
+                CHECK(ed->overlay() != nullptr, "browser overlay");
+                // select the third voice: auditions it into the slot
+                std::function<juce::ListBox*(juce::Component&)> findVoices = [&](juce::Component& c) -> juce::ListBox* {
+                    for (auto* child : c.getChildren()) {
+                        if (auto* lb = dynamic_cast<juce::ListBox*>(child); lb != nullptr && lb->getRowHeight() == 30)
+                            return lb;
+                        if (auto* found = findVoices(*child))
+                            return found;
+                    }
+                    return nullptr;
+                };
+                auto* list2 = ed->overlay() != nullptr ? findVoices(*ed->overlay()) : nullptr;
+                CHECK(list2 != nullptr && list2->getListBoxModel()->getNumRows() == 31, "browser lists the library");
+                if (list2 != nullptr)
+                    list2->selectRow(2);
+                CHECK(a.fmIsDx(key) && a.fmVoiceName(key) == "BRASS   1", "audition: '%s'", a.fmVoiceName(key).toRawUTF8());
+                shot("editor_dx_browser");
+                ed->overlay()->content().dismiss(); // cancel: back to what was there
+                CHECK(a.fmIsDx(key) == (beforeBrowse.voice[params::FmvDx] > 0.5f) && a.fmVoiceName(key) == beforeBrowse.name, "browser cancel restores");
+                a.loadDxVoice(key, (*list)[0].data, {}, true);
+                std::function<void(juce::Component&)> refreshCards = [&](juce::Component& c) { // (the editor's timer does this)
+                    if (auto* card = dynamic_cast<moder::SlotCard*>(&c))
+                        card->refresh();
+                    for (auto* child : c.getChildren())
+                        refreshCards(*child);
+                };
+                refreshCards(*ed);
+                shot("editor_dx_slot");
+            }
+        }
+        root.deleteRecursively();
+    }
+
     std::puts("custom (sculpted) wave: sculpt from source, moods, state round trip");
     {
         auto pump = [](ModerProcessor& m) { m.pollBakes(); };
@@ -706,8 +899,8 @@ int main() {
         c.setCustomMoodScope(1, 3); // moods on frame 3 only
         c.pollBakes();
         setParam(c, params::slotId(1, 1, "level"), 1.0f);
-        const float peak = play(c, 30);
-        CHECK(peak > 0.0f, "custom table plays non-finite audio");
+        const float customPeak = play(c, 30);
+        CHECK(customPeak > 0.0f, "custom table plays non-finite audio");
     }
 
     std::puts("sculpt editor on a table: moods reach every frame (scope ALL)");
@@ -782,12 +975,12 @@ int main() {
         const float squashed = play(l, 30, 57);
         CHECK(squashed < 0.7f * dry, "shaper curve had no effect: %g vs %g", double(squashed), double(dry));
 
-        juce::MemoryBlock state;
-        l.getStateInformation(state);
+        juce::MemoryBlock saved;
+        l.getStateInformation(saved);
         ModerProcessor r;
         r.setRateAndBufferSizeDetails(48000.0, kBlock);
         r.prepareToPlay(48000.0, kBlock);
-        r.setStateInformation(state.getData(), static_cast<int>(state.getSize()));
+        r.setStateInformation(saved.getData(), static_cast<int>(saved.getSize()));
         const auto back = r.insertCurve(0, fxSlot(r, 0, 0, 2));
         { // LFO pull curves survive the round trip too
             ModerProcessor::LfoPull pull{};
@@ -894,12 +1087,12 @@ int main() {
         CHECK(play(m, 30, 57) == 0.0f, "switched-off route still plays");
         setParam(m, params::modId(0, "on"), 1.0f);
 
-        juce::MemoryBlock state;
-        m.getStateInformation(state);
+        juce::MemoryBlock saved;
+        m.getStateInformation(saved);
         ModerProcessor r;
         r.setRateAndBufferSizeDetails(48000.0, kBlock);
         r.prepareToPlay(48000.0, kBlock);
-        r.setStateInformation(state.getData(), static_cast<int>(state.getSize()));
+        r.setStateInformation(saved.getData(), static_cast<int>(saved.getSize()));
         CHECK(r.modDest(0) == params::oscId(1, "level"), "destination not restored: '%s'", r.modDest(0).toRawUTF8());
         CHECK(std::abs(play(r, 30, 57) - routed) < 1e-3f, "restored route sounds different");
         r.clearModSlot(0);
@@ -1029,10 +1222,10 @@ int main() {
             auto tree = juce::ValueTree::fromXml(*xml);
             tree.removeChild(tree.getChildWithName("BUSFX"), nullptr);
             auto addParam = [&](const juce::String& id, float v) {
-                juce::ValueTree p{"PARAM"};
-                p.setProperty("id", id, nullptr);
-                p.setProperty("value", v, nullptr);
-                tree.appendChild(p, nullptr);
+                juce::ValueTree node{"PARAM"};
+                node.setProperty("id", id, nullptr);
+                node.setProperty("value", v, nullptr);
+                tree.appendChild(node, nullptr);
             };
             addParam(params::legacyBusFxId(1, 0, "type"), static_cast<float>(moderfx::FxDelay));
             addParam(params::legacyBusFxId(1, 0, "on"), 1.0f);
@@ -1049,45 +1242,124 @@ int main() {
         }
     }
 
-    std::puts("sequencer patterns: edit, select by parameter and MIDI CC, state round trip");
+    std::puts("mod sequencer patterns: edit, select by parameter and MIDI CC, state round trip");
     {
         ModerProcessor s;
         s.setRateAndBufferSizeDetails(48000.0, kBlock);
         s.prepareToPlay(48000.0, kBlock);
-        CHECK(s.seqPattern(0, 5) == ModerProcessor::defaultSeqPattern() && s.seqPatternIndex(0) == 0, "defaults");
-        auto steps = ModerProcessor::defaultSeqPattern();
+        CHECK(s.modSeqPattern(0, 5) == ModerProcessor::defaultModSeqPattern() && s.modSeqPatternIndex(0) == 0, "defaults");
+        auto steps = ModerProcessor::defaultModSeqPattern();
         steps[3] = 0.25f;
-        s.setSeqPattern(0, 5, steps);
-        s.setSeqStep(2, 15, 0, 0.0f);
-        CHECK(s.seqPattern(0, 5)[3] == 0.25f && s.seqPattern(0, 4) == ModerProcessor::defaultSeqPattern(), "edit one pattern");
+        s.setModSeqPattern(0, 5, steps);
+        s.setModSeqStep(2, 15, 0, 0.0f);
+        CHECK(s.modSeqPattern(0, 5)[3] == 0.25f && s.modSeqPattern(0, 4) == ModerProcessor::defaultModSeqPattern(), "edit one pattern");
 
-        s.selectSeqPattern(1, 7);
-        CHECK(s.seqPatternIndex(1) == 7, "select by parameter: %d", s.seqPatternIndex(1));
+        s.selectModSeqPattern(1, 7);
+        CHECK(s.modSeqPatternIndex(1) == 7, "select by parameter: %d", s.modSeqPatternIndex(1));
 
-        // Seq 1 listens on CC 20 by default; value 40 -> pattern 6 (index 5); other CCs leave it alone
+        // Mod Seq 1 listens on CC 20 by default; value 40 -> pattern 6 (index 5); other CCs leave it alone
         juce::AudioBuffer<float> buffer(2, kBlock);
         juce::MidiBuffer midi;
         midi.addEvent(juce::MidiMessage::controllerEvent(1, 20, 40), 0);
         midi.addEvent(juce::MidiMessage::controllerEvent(1, 30, 127), 1);
         s.processBlock(buffer, midi);
-        CHECK(s.seqPatternIndex(0) == 5 && s.seqPatternIndex(2) == 0, "CC select: seq1 %d seq3 %d", s.seqPatternIndex(0),
-              s.seqPatternIndex(2));
-        CHECK(params::seqPatternFromCc(0) == 0 && params::seqPatternFromCc(7) == 0 && params::seqPatternFromCc(8) == 1
-                  && params::seqPatternFromCc(127) == 15,
+        CHECK(s.modSeqPatternIndex(0) == 5 && s.modSeqPatternIndex(2) == 0, "CC select: mod1 %d mod3 %d", s.modSeqPatternIndex(0),
+              s.modSeqPatternIndex(2));
+        CHECK(params::modSeqPatternFromCc(0) == 0 && params::modSeqPatternFromCc(7) == 0 && params::modSeqPatternFromCc(8) == 1
+                  && params::modSeqPatternFromCc(127) == 15,
               "CC value mapping");
-        setParam(s, params::seqId(3, "cc"), 0.0f); // off
+        setParam(s, params::modSeqId(3, "cc"), 0.0f); // off
         juce::MidiBuffer cc;
         cc.addEvent(juce::MidiMessage::controllerEvent(1, 22, 127), 0);
         s.processBlock(buffer, cc);
-        CHECK(s.seqPatternIndex(2) == 0, "CC off is ignored");
+        CHECK(s.modSeqPatternIndex(2) == 0, "CC off is ignored");
 
         juce::MemoryBlock saved;
         s.getStateInformation(saved);
         ModerProcessor r;
         r.setStateInformation(saved.getData(), static_cast<int>(saved.getSize()));
-        CHECK(r.seqPattern(0, 5) == s.seqPattern(0, 5) && r.seqPattern(2, 15)[0] == 0.0f
-                  && r.seqPattern(1, 3) == ModerProcessor::defaultSeqPattern() && r.seqPatternIndex(0) == 5,
+        CHECK(r.modSeqPattern(0, 5) == s.modSeqPattern(0, 5) && r.modSeqPattern(2, 15)[0] == 0.0f
+                  && r.modSeqPattern(1, 3) == ModerProcessor::defaultModSeqPattern() && r.modSeqPatternIndex(0) == 5,
               "patterns not restored");
+    }
+
+    std::puts("envelope sequencer: drawn patterns, sanitising, state round trip");
+    {
+        ModerProcessor s;
+        s.setRateAndBufferSizeDetails(48000.0, kBlock);
+        s.prepareToPlay(48000.0, kBlock);
+        CHECK(s.envSeqPattern(2, 5) == ModerProcessor::defaultEnvSeqPattern() && s.envSeqPatternIndex(2) == 0, "env seq defaults");
+        ModerProcessor::EnvSeqPattern shape{};
+        shape.count = 4; // unsorted, first not at 0, values out of range: cleaned up
+        shape.points[0] = {3.5f, 0.25f, 0.5f};
+        shape.points[1] = {0.2f, 2.0f, -0.25f};
+        shape.points[2] = {1.0f, 0.5f, 0.0f};
+        shape.points[3] = {40.0f, 0.0f, 0.0f};
+        s.setEnvSeqPattern(2, 5, shape);
+        const auto got = s.envSeqPattern(2, 5);
+        CHECK(got.count == 4 && got.points[0].x == 0.0f && got.points[0].y == 1.0f && got.points[2].x == 3.5f
+                  && std::abs(moder::envSeqLength(got) - 40.0) < 1e-6,
+              "env seq sanitised");
+
+        juce::MemoryBlock saved;
+        s.getStateInformation(saved);
+        ModerProcessor r;
+        r.setStateInformation(saved.getData(), static_cast<int>(saved.getSize()));
+        CHECK(r.envSeqPattern(2, 5) == got && r.envSeqPattern(0, 0) == ModerProcessor::defaultEnvSeqPattern(),
+              "env seq patterns not restored");
+        CHECK(params::modSources.size() == static_cast<int>(moder::ModSource::Count), "source names");
+    }
+
+    std::puts("arp sequencer: patterns with rests, state round trip, keys pick the root, CC select");
+    {
+        ModerProcessor s;
+        s.setRateAndBufferSizeDetails(48000.0, kBlock);
+        s.prepareToPlay(48000.0, kBlock);
+        CHECK(s.arpSeqPattern(1, 3) == ModerProcessor::defaultArpSeqPattern() && s.arpSeqPatternIndex(1) == 0, "seq defaults");
+        auto steps = ModerProcessor::defaultArpSeqPattern();
+        steps[0] = 7;
+        steps[1] = moder::kArpSeqRest;
+        steps[2] = -12;
+        s.setArpSeqPattern(1, 3, steps);
+        s.setArpSeqStep(0, 0, 4, 99); // out of range: a rest
+        CHECK(s.arpSeqPattern(1, 3) == steps && moder::arpSeqIsRest(s.arpSeqPattern(0, 0)[4]), "seq edit");
+
+        juce::MemoryBlock saved;
+        s.getStateInformation(saved);
+        ModerProcessor r;
+        r.setStateInformation(saved.getData(), static_cast<int>(saved.getSize()));
+        CHECK(r.arpSeqPattern(1, 3) == steps && r.arpSeqPattern(2, 0) == ModerProcessor::defaultArpSeqPattern(),
+              "seq patterns not restored");
+
+        // Off: a key plays as usual. On: the held key only sets the root, the sequencer plays (sound either way),
+        // and nothing hangs after the key is released.
+        juce::AudioBuffer<float> buffer(2, kBlock);
+        auto run = [&](ModerProcessor& proc, juce::MidiBuffer events, int blocks) {
+            float loudest = 0.0f;
+            for (int b = 0; b < blocks; ++b) {
+                buffer.clear();
+                proc.processBlock(buffer, events);
+                events.clear();
+                loudest = std::max(loudest, buffer.getMagnitude(0, kBlock));
+            }
+            return loudest;
+        };
+        juce::MidiBuffer on;
+        on.addEvent(juce::MidiMessage::noteOn(1, 60, 0.8f), 0);
+        CHECK(run(s, on, 40) > 0.01f, "keys play while the sequencer runs");
+        CHECK(s.uiVoices().arpSeqStep[0].load() >= 0, "playing step shown");
+        juce::MidiBuffer off;
+        off.addEvent(juce::MidiMessage::noteOff(1, 60), 0);
+        run(s, off, 1);
+        CHECK(s.uiVoices().arpSeqStep[0].load() == -1, "stops when the key is released");
+        run(s, {}, 400); // the release tail
+        CHECK(run(s, {}, 1) < 1e-4f, "no hanging notes after release");
+
+        // Arp Seq 2 listens on CC 24 by default
+        juce::MidiBuffer cc;
+        cc.addEvent(juce::MidiMessage::controllerEvent(1, 24, 127), 0);
+        s.processBlock(buffer, cc);
+        CHECK(s.arpSeqPatternIndex(1) == 15 && s.arpSeqPatternIndex(0) == 0, "seq CC select: %d", s.arpSeqPatternIndex(1));
     }
 
     if (failures == 0)

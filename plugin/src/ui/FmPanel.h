@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../DxLibrary.h"
 #include "../PluginProcessor.h"
 #include "../Parameters.h"
 #include "Knob.h"
@@ -52,7 +53,7 @@ public:
 
 private:
     struct Hit { int row = -1, col = -1; bool rowLabel = false; };   // col params::kFmOut = OUT
-    Hit hitTest (juce::Point<float>) const;
+    Hit cellAt (juce::Point<float>) const;
     juce::Rectangle<float> cellBounds (int row, int col) const;
     juce::Rectangle<float> grid() const;
     void updateTip (const Hit&);
@@ -65,8 +66,59 @@ private:
     float dragStart = 0.0f;
 };
 
+/** A DX7 operator envelope (DX7 mode): the four levels and rates as a curve with four handles. Drag a handle
+    up / down for its level, left / right for its rate (right = slower); double-click resets it. */
+class DxEnvelopeEditor final : public juce::Component, public juce::SettableTooltipClient
+{
+public:
+    DxEnvelopeEditor (ModerProcessor&, int slotKey, int op, juce::Colour accent);
+
+    void paint (juce::Graphics&) override;
+    void mouseMove (const juce::MouseEvent&) override;
+    void mouseExit (const juce::MouseEvent&) override;
+    void mouseDown (const juce::MouseEvent&) override;
+    void mouseDrag (const juce::MouseEvent&) override;
+    void mouseUp (const juce::MouseEvent&) override;
+    void mouseDoubleClick (const juce::MouseEvent&) override;
+    void refresh();   // repaints when the store changed
+
+private:
+    juce::Rectangle<float> curveArea() const;
+    std::array<juce::Point<float>, 5> handles() const;
+    int handleAt (juce::Point<float>) const;   // 1..4, -1 = none
+    std::array<std::uint8_t, 4> rates() const, levels() const;
+
+    ModerProcessor& processor;
+    const int slot, op;
+    const juce::Colour accent;
+    std::array<int, 8> shownValues {};
+    int hover = -1, dragging = -1;
+    int dragRate = 0, dragLevel = 0;
+};
+
+/** The DX7 voice of an FM slot: a pill with the voice name (or "Load DX7 voice"); click opens the browser,
+    the menu (right-click) also leaves DX7 mode. */
+class DxVoicePill final : public juce::Component, public juce::SettableTooltipClient
+{
+public:
+    DxVoicePill (ModerProcessor&, int slotKey, juce::Colour accent);
+    void paint (juce::Graphics&) override;
+    void mouseEnter (const juce::MouseEvent&) override { repaint(); }
+    void mouseExit (const juce::MouseEvent&) override { repaint(); }
+    void mouseUp (const juce::MouseEvent&) override;
+    void refresh();
+
+private:
+    ModerProcessor& processor;
+    const int slot;
+    const juce::Colour accent;
+    juce::String shownName;
+    bool shownDx = false;
+};
+
 /** The selected operator's settings: tabs 1..6 (a dot on operators that are heard or modulate), then
-    Ratio / Fine / Fixed + Hz / Detune / Level / Velocity / Key Scale and its envelope A H D S R. */
+    Ratio / Fine / Fixed + Hz / Detune / Level / Velocity / Key Scale and its envelope A H D S R.
+    In DX7 mode: Ratio / Fine / Hz / Detune / Output / Velocity / Amp Mod / Rate Scale and the DX7 envelope. */
 class FmOperatorPanel final : public juce::Component
 {
 public:
@@ -90,9 +142,11 @@ private:
     TabBar tabs;
     juce::ToggleButton fixed { "FIXED" };
     std::shared_ptr<void> fixedBinding;
-    std::vector<std::unique_ptr<Knob>> knobs;   // by kFields order
+    std::vector<std::unique_ptr<Knob>> knobs;   // by kFields order (kDxFields in DX7 mode)
+    std::unique_ptr<DxEnvelopeEditor> dxEnv;
     juce::Rectangle<int> envArea, titleArea;
     int shownFixed = -1;
+    bool dxMode = false;
 };
 
 } // namespace moder

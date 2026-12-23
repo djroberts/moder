@@ -1,0 +1,11 @@
+// Converted from LightFairStrings.talsmpl (TAL-Sampler). One <group> per TAL sample layer; layers sound together.
+// TAL amp envelope, normalized 0..1 in TAL units (not converted): attack=0.4267 decay=0.0000 sustain=1.0000 release=0.7429
+
+<group> // layer A
+<region> sample=LightFairStrings_S1.flac pitch_keycenter=60 lokey=0 hikey=127 offset=0 end=16383 loop_mode=loop_continuous loop_start=3536 loop_end=16383 loop_crossfade=0.038448
+
+<group> // layer B
+<region> sample=LightFairStrings_S2.flac pitch_keycenter=60 lokey=0 hikey=127 offset=0 end=16383 loop_mode=loop_continuous loop_start=3372 loop_end=16383 loop_crossfade=0.050621
+
+<group> // layer C
+<region> sample=LightFairStrings_S3.flac pitch_keycenter=60 lokey=0 hikey=127 offset=0 end=16383 loop_mode=loop_continuous loop_start=1029 loop_end=13010 loop_crossfade=0.050199

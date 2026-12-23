@@ -1,0 +1,22 @@
+// Converted from SlowStrings1.talsmpl (TAL-Sampler). One <group> per TAL sample layer; layers sound together.
+// TAL amp envelope, normalized 0..1 in TAL units (not converted): attack=0.5170 decay=0.0000 sustain=1.0000 release=0.7881
+
+<group> // layer A
+<region> sample=SlowStrings11.flac pitch_keycenter=72 lokey=0 hikey=127 offset=0 end=8191 loop_mode=loop_continuous loop_start=2919 loop_end=7655 loop_crossfade=0.021263
+
+<group> // layer B
+<region> sample=SlowStrings12.flac pitch_keycenter=31 lokey=24 hikey=35 offset=0 end=19277 loop_mode=loop_continuous loop_start=7704 loop_end=19273 loop_crossfade=0.030000
+<region> sample=SlowStrings13.flac pitch_keycenter=40 lokey=36 hikey=44 offset=0 end=19819 loop_mode=loop_continuous loop_start=6612 loop_end=19815 loop_crossfade=0.030000
+<region> sample=SlowStrings14.flac pitch_keycenter=48 lokey=45 hikey=52 offset=0 end=17382 loop_mode=loop_continuous loop_start=4953 loop_end=17378 loop_crossfade=0.030000
+<region> sample=SlowStrings15.flac pitch_keycenter=55 lokey=53 hikey=57 offset=0 end=18031 loop_mode=loop_continuous loop_start=6389 loop_end=18027 loop_crossfade=0.030000
+<region> sample=SlowStrings16.flac pitch_keycenter=60 lokey=58 hikey=63 offset=0 end=22064 loop_mode=loop_continuous loop_start=8180 loop_end=22060 loop_crossfade=0.030000
+<region> sample=SlowStrings17.flac pitch_keycenter=67 lokey=64 hikey=72 offset=0 end=20126 loop_mode=loop_continuous loop_start=6196 loop_end=20122 loop_crossfade=0.030000
+<region> sample=SlowStrings18.flac pitch_keycenter=76 lokey=73 hikey=120 offset=0 end=15094 loop_mode=loop_continuous loop_start=7630 loop_end=15090 loop_crossfade=0.030000
+
+<group> // layer C
+<region> sample=SlowStrings16.flac pitch_keycenter=48 lokey=47 hikey=52 offset=0 end=22064 loop_mode=loop_continuous loop_start=8180 loop_end=22060 loop_crossfade=0.030000
+<region> sample=SlowStrings17.flac pitch_keycenter=55 lokey=53 hikey=60 offset=0 end=20126 loop_mode=loop_continuous loop_start=6196 loop_end=20122 loop_crossfade=0.030000
+<region> sample=SlowStrings18.flac pitch_keycenter=64 lokey=61 hikey=65 offset=0 end=15094 loop_mode=loop_continuous loop_start=7630 loop_end=15090 loop_crossfade=0.030000
+<region> sample=SlowStrings19.flac pitch_keycenter=67 lokey=66 hikey=72 offset=0 end=21193 loop_mode=loop_continuous loop_start=8631 loop_end=21189 loop_crossfade=0.030000
+<region> sample=SlowStrings110.flac pitch_keycenter=76 lokey=73 hikey=80 offset=0 end=11703 loop_mode=loop_continuous loop_start=2801 loop_end=11699 loop_crossfade=0.030000
+<region> sample=SlowStrings111.flac pitch_keycenter=84 lokey=81 hikey=96 offset=0 end=11676 loop_mode=loop_continuous loop_start=3486 loop_end=11672 loop_crossfade=0.030000

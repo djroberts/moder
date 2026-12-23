@@ -5,6 +5,7 @@
 #include "moder/Fft.h"
 #include "moder/Oscillator.h"
 #include "moder/Sculpt.h"
+#include "moder/ArpSeq.h"
 #include "moder/Synth.h"
 #include "moder/Warp.h"
 #include "moder/WavFile.h"
@@ -41,7 +42,7 @@ int failures = 0;
 using cd = std::complex<double>;
 namespace fs = std::filesystem;
 
-const fs::path akwfDir = fs::path(MODER_TEST_PRESETS_DIR) / "wavetables" / "AKWF";
+const fs::path akwfDir = fs::path(MODER_TEST_PRESETS_DIR) / "Wavetables" / "AKWF";
 
 struct Stereo {
     std::vector<float> l, r;
@@ -1788,6 +1789,182 @@ void testResonatorFlangerFormant() {
     }
 }
 
+void testArpSeq() {
+    std::puts("arp sequencer: steps, rests, gate, retrigger, release, arp modes");
+    struct Ev {
+        int at;
+        bool open;
+        int semis, note, shift;
+    };
+    std::array<moder::ArpSeqSettings, moder::kNumArpSeqs> s{};
+    auto& q = s[0];
+    q.timing.sync = false;
+    q.timing.rateHz = 10.0f; // 4800 samples per step at 48 kHz
+    q.timing.length = 4;
+    q.gate = 0.5f;
+    q.steps = {};
+    q.steps[1] = 7;
+    q.steps[2] = moder::kArpSeqRest;
+    q.steps[3] = -12;
+
+    moder::ArpSeqPlayer p;
+    p.prepare(48000.0);
+    std::vector<Ev> ev;
+    int clock = 0;
+    std::uint32_t lastCount = 0;
+    auto run = [&](int n) {
+        p.process(s, 120.0, n, [&](int off) {
+            const auto& o = p.output(0);
+            if (o.count != lastCount && o.open) // a new step that opens
+                ev.push_back({clock + off, true, o.semitones, o.note, o.octaveShift});
+            else if (!o.open && (ev.empty() || ev.back().open))
+                ev.push_back({clock + off, false, o.semitones, o.note, o.octaveShift});
+            lastCount = o.count;
+        });
+        clock += n;
+    };
+    run(1000);
+    CHECK(ev.empty() && !p.output(0).open, "silent without a key");
+    p.keyDown(60);
+    run(4 * 4800 + 10);
+    std::vector<Ev> ons;
+    for (const auto& e : ev)
+        if (e.open)
+            ons.push_back(e);
+    CHECK(ons.size() == 4, "3 steps + the next pass: %d", static_cast<int>(ons.size()));
+    if (ons.size() == 4) {
+        CHECK(ons[0].semis == 0 && ons[0].at == 1000 && ons[0].note == -1, "step 1 at the key @%d", ons[0].at);
+        CHECK(ons[1].semis == 7 && std::abs(ons[1].at - 5800) <= 1, "step 2 +7 @%d", ons[1].at);
+        CHECK(ons[2].semis == -12 && std::abs(ons[2].at - 15400) <= 1, "step 4 -12 (step 3 rests) @%d", ons[2].at);
+        CHECK(ons[3].semis == 0, "wraps to step 1");
+    }
+    // gate 50 %: step 1's gate closes half a step in
+    const auto off1 = std::find_if(ev.begin(), ev.end(), [](const Ev& e) { return !e.open; });
+    CHECK(off1 != ev.end() && std::abs(off1->at - (1000 + 2400)) <= 1, "gate length");
+
+    // Releasing the last key closes the gate at once and keeps the transposition (release tails hold pitch)
+    run(4800); // into step 2 (+7)
+    p.keyUp(60);
+    run(64);
+    CHECK(!p.output(0).open && p.output(0).semitones == 7 && p.playingStep(0) == -1, "release closes, holds +7");
+
+    // Retrigger: a fresh key starts from step 1; a length of 1 repeats its step every pass
+    q.timing.length = 1;
+    q.gate = 1.0f;
+    ev.clear();
+    p.keyDown(50);
+    run(3 * 4800);
+    int count = 0;
+    for (const auto& e : ev)
+        count += e.open ? 1 : 0;
+    CHECK(count == 3, "length 1 retriggers each step: %d", count);
+    p.allKeysUp();
+    run(10);
+
+    // Arp: each step picks one held key in turn; the step semitones still apply
+    q.timing.length = 2;
+    q.steps[0] = 0;
+    q.steps[1] = 12;
+    q.mode = moder::ArpMode::Up;
+    q.octaves = 2;
+    ev.clear();
+    p.keyDown(67);
+    p.keyDown(60);
+    run(4 * 4800 + 10);
+    std::vector<std::pair<int, int>> picked; // note, octave shift + semitones
+    for (const auto& e : ev)
+        if (e.open)
+            picked.push_back({e.note, e.shift + e.semis});
+    const std::vector<std::pair<int, int>> up{{60, 0}, {67, 12}, {60, 12}, {67, 24}, {60, 0}};
+    CHECK(picked == up, "arp up over 2 octaves (%d steps)", static_cast<int>(picked.size()));
+
+    q.mode = moder::ArpMode::Down;
+    q.octaves = 1;
+    q.steps[1] = 0;
+    p.allKeysUp();
+    run(10);
+    ev.clear();
+    p.keyDown(64);
+    p.keyDown(60);
+    p.keyDown(67);
+    run(3 * 4800 + 10);
+    picked.clear();
+    for (const auto& e : ev)
+        if (e.open)
+            picked.push_back({e.note, e.shift});
+    CHECK((picked == std::vector<std::pair<int, int>>{{67, 0}, {64, 0}, {60, 0}, {67, 0}}), "arp down");
+
+    q.mode = moder::ArpMode::UpDown;
+    p.allKeysUp();
+    run(10);
+    ev.clear();
+    p.keyDown(64);
+    p.keyDown(60);
+    p.keyDown(67);
+    run(5 * 4800 + 10);
+    std::vector<int> notes;
+    for (const auto& e : ev)
+        if (e.open)
+            notes.push_back(e.note);
+    CHECK((notes == std::vector<int>{60, 64, 67, 64, 60, 64}), "arp up/down");
+
+    q.mode = moder::ArpMode::AsPlayed;
+    p.allKeysUp();
+    run(10);
+    ev.clear();
+    p.keyDown(64);
+    p.keyDown(60);
+    p.keyDown(67);
+    run(3 * 4800 + 10);
+    notes.clear();
+    for (const auto& e : ev)
+        if (e.open)
+            notes.push_back(e.note);
+    CHECK((notes == std::vector<int>{64, 60, 67, 64}), "arp as played");
+
+    // The other walks over 4 keys (C E G B), 7 steps each
+    auto walk = [&](moder::ArpMode mode, int repeats = 1) {
+        q.mode = mode;
+        q.repeats = repeats;
+        p.allKeysUp();
+        run(10);
+        ev.clear();
+        for (int k : {64, 71, 60, 67})
+            p.keyDown(k);
+        run(6 * 4800 + 10);
+        std::vector<int> out;
+        for (const auto& e : ev)
+            if (e.open)
+                out.push_back(e.note);
+        return out;
+    };
+    CHECK((walk(moder::ArpMode::DownUp) == std::vector<int>{71, 67, 64, 60, 64, 67, 71}), "arp down/up");
+    CHECK((walk(moder::ArpMode::UpAndDown) == std::vector<int>{60, 64, 67, 71, 71, 67, 64}), "arp up & down (ends twice)");
+    CHECK((walk(moder::ArpMode::Converge) == std::vector<int>{60, 71, 64, 67, 60, 71, 64}), "arp converge");
+    CHECK((walk(moder::ArpMode::Diverge) == std::vector<int>{67, 64, 71, 60, 67, 64, 71}), "arp diverge");
+    CHECK((walk(moder::ArpMode::Up, 2) == std::vector<int>{60, 60, 64, 64, 67, 67, 71}), "arp repeats");
+    const auto random = walk(moder::ArpMode::Random, 2);
+    bool pairs = random.size() == 7;
+    for (size_t k = 0; pairs && k + 1 < random.size(); k += 2)
+        pairs = random[k] == random[k + 1];
+    CHECK(pairs, "random repeats the same note");
+
+    // Chance 0: every step rests (the gate never opens); 1: every step plays
+    q.chance = 0.0f;
+    CHECK(walk(moder::ArpMode::Up).empty(), "chance 0 rests");
+    q.chance = 0.5f;
+    const auto some = walk(moder::ArpMode::Up);
+    CHECK(!some.empty() && some.size() < 7, "chance 50 %%: %d of 7 steps", static_cast<int>(some.size()));
+    const int order[4] = {60, 64, 67, 71};
+    for (size_t k = 0; k < some.size(); ++k) // a skipped step does not move the arp
+        CHECK(some[k] == order[k % 4], "chance keeps the arp order");
+    q.chance = 1.0f;
+    q.repeats = 1;
+
+    CHECK(std::string(moder::arpSeqNoteName(-1)) == "B" && moder::arpSeqNoteOctave(-1) == 2 && moder::arpSeqNoteOctave(12) == 4,
+          "note names");
+}
+
 void testModulation() {
     std::puts("modulation: scales, LFO, envelopes, velocity, routes");
     { // knob travel round trips
@@ -1843,39 +2020,91 @@ void testModulation() {
         Rig a(p), b(q);
         CHECK(maxDiff(a.out, b.out) < 1e-6f, "LFO 8 differs from LFO 1 with the same settings (%g)", maxDiff(a.out, b.out));
     }
-    { // step sequencer: steps, length wrap, swing, glide, amount; source mapping
-        moder::SeqSettings s;
+    { // mod sequencer: steps, length wrap, swing, glide, amount; source mapping
+        moder::ModSeqSettings s;
         s.length = 4;
         s.steps = {};
         s.steps[0] = 1.0f;
         s.steps[1] = 0.5f;
         s.steps[3] = 0.25f;
-        CHECK(moder::seqStepAt(s, 0.10) == 0 && moder::seqStepAt(s, 0.30) == 1 && moder::seqStepAt(s, 0.99) == 3, "step lookup");
-        CHECK(moder::seqValueAt(s, 0.30) == 0.5f && moder::seqValueAt(s, 0.80) == 0.25f, "step values");
+        CHECK(moder::modSeqStepAt(s, 0.10) == 0 && moder::modSeqStepAt(s, 0.30) == 1 && moder::modSeqStepAt(s, 0.99) == 3, "step lookup");
+        CHECK(moder::modSeqValueAt(s, 0.30) == 0.5f && moder::modSeqValueAt(s, 0.80) == 0.25f, "step values");
         s.swing = 1.0f; // step 1 starts 3/4 of the way into the pair
-        CHECK(moder::seqStepAt(s, 0.30) == 0 && moder::seqStepAt(s, 0.40) == 1, "swing delays the off step");
+        CHECK(moder::modSeqStepAt(s, 0.30) == 0 && moder::modSeqStepAt(s, 0.40) == 1, "swing delays the off step");
         s.swing = 0.0f;
         s.glide = 0.5f; // halfway through the glide region of step 0 -> halfway to step 1
-        CHECK(std::abs(moder::seqValueAt(s, 0.1875) - 0.75f) < 1e-4f, "glide midpoint %g", double(moder::seqValueAt(s, 0.1875)));
+        CHECK(std::abs(moder::modSeqValueAt(s, 0.1875) - 0.75f) < 1e-4f, "glide midpoint %g", double(moder::modSeqValueAt(s, 0.1875)));
         s.glide = 0.0f;
         s.amount = 0.5f;
-        CHECK(moder::seqValueAt(s, 0.0) == 0.5f, "amount scales the output");
+        CHECK(moder::modSeqValueAt(s, 0.0) == 0.5f, "amount scales the output");
         s.length = 3; // odd length: the last step still plays
-        CHECK(moder::seqStepAt(s, 0.9) == 2, "odd length last step");
-        for (int q = 0; q < moder::kNumSeqs; ++q)
-            CHECK(moder::modSourceSeq(moder::seqModSource(q)) == q && !moder::modSourceIsBipolar(moder::seqModSource(q)),
-                  "Seq %d source mapping", q + 1);
+        CHECK(moder::modSeqStepAt(s, 0.9) == 2, "odd length last step");
+        for (int q = 0; q < moder::kNumModSeqs; ++q)
+            CHECK(moder::modSourceModSeq(moder::modSeqSource(q)) == q && !moder::modSourceIsBipolar(moder::modSeqSource(q)),
+                  "ModSeq %d source mapping", q + 1);
     }
-    { // sequencer -> osc level: on / off steps at 4 steps per second gate the sound
+    { // envelope sequencer: curved segments, one shot holds, loop wraps, bipolar centres, source mapping
+        moder::EnvSeqSettings s;
+        s.shape.count = 3;
+        s.shape.points[0] = {0.0f, 0.0f, 0.6f}; // the curve bends the segment that starts here
+        s.shape.points[1] = {1.0f, 1.0f, 0.0f};
+        s.shape.points[2] = {2.0f, 0.5f, 0.0f};
+        CHECK(std::abs(moder::envSeqLength(s.shape) - 2.0) < 1e-9, "length = last point");
+        CHECK(std::abs(moder::envSeqShapeAt(s.shape, 1.5) - 0.75f) < 1e-4f, "straight segment");
+        CHECK(moder::envSeqShapeAt(s.shape, 0.5) < 0.5f, "a positive curve starts slow %g", double(moder::envSeqShapeAt(s.shape, 0.5)));
+        s.mode = moder::EnvSeqMode::OneShot;
+        CHECK(std::abs(moder::envSeqWrap(s, 7.0) - 2.0) < 1e-9, "one shot holds the end");
+        s.mode = moder::EnvSeqMode::Loop;
+        CHECK(std::abs(moder::envSeqWrap(s, 5.0) - 1.0) < 1e-9, "loop wraps");
+        CHECK(std::abs(moder::envSeqValueAt(s, 1.0) - 1.0f) < 1e-6f && std::abs(moder::envSeqValueAt(s, 0.0)) < 1e-6f, "unipolar");
+        s.bipolar = true;
+        CHECK(std::abs(moder::envSeqValueAt(s, 0.0) + 1.0f) < 1e-6f && std::abs(moder::envSeqValueAt(s, 2.0)) < 1e-6f, "bipolar");
+        moder::SynthParameters p;
+        p.envSeq[1].bipolar = true;
+        for (int q = 0; q < moder::kNumEnvSeqs; ++q)
+            CHECK(moder::modSourceEnvSeq(moder::envSeqModSource(q)) == q, "EnvSeq %d source mapping", q + 1);
+        CHECK(moder::sourceIsBipolar(moder::ModSource::EnvSeq2, p) && !moder::sourceIsBipolar(moder::ModSource::EnvSeq1, p),
+              "env seq polarity follows its setting");
+    }
+    { // envelope sequencer -> osc level: a one-shot ramp down silences the voice after its unit
         moder::SynthParameters p = base;
         p.osc[0].level = 0.0f;
-        auto& s = p.seq[0];
+        auto& s = p.envSeq[0];
+        s.sync = false;
+        s.rateHz = 10.0f; // a unit = 0.1 s
+        s.mode = moder::EnvSeqMode::OneShot;
+        s.shape.count = 2;
+        s.shape.points[0] = {0.0f, 1.0f, 0.0f};
+        s.shape.points[1] = {1.0f, 0.0f, 0.0f};
+        p.mod.count = 1;
+        p.mod.routes[0] = {moder::ModSource::EnvSeq1, moder::ModTarget{moder::ModParam::OscLevel, 0, 0}, 1.0f, false};
+        moder::Synth synth;
+        synth.prepare(48000.0, 512);
+        synth.setParameters(p);
+        synth.noteOn(60, 1.0f);
+        std::vector<float> l(2400), r(2400);
+        float* ch[] = {l.data(), r.data()};
+        synth.render(ch, 2, 0, 2400); // 50 ms: half way down
+        float early = 0.0f;
+        for (float v : l)
+            early = std::max(early, std::abs(v));
+        for (int b = 0; b < 4; ++b)
+            synth.render(ch, 2, 0, 2400); // 250 ms: past the end
+        float late = 0.0f;
+        for (float v : l)
+            late = std::max(late, std::abs(v));
+        CHECK(early > 0.01f && late < 1e-3f, "env seq level: early %g late %g", double(early), double(late));
+    }
+    { // mod sequencer -> osc level: on / off steps at 4 steps per second gate the sound
+        moder::SynthParameters p = base;
+        p.osc[0].level = 0.0f;
+        auto& s = p.modSeq[0];
         s.sync = false;
         s.rateHz = 4.0f;
         s.length = 2;
         s.steps[0] = 1.0f;
         s.steps[1] = 0.0f;
-        route(p, moder::ModSource::Seq1, moder::ModParam::OscLevel, 1.0f);
+        route(p, moder::ModSource::ModSeq1, moder::ModParam::OscLevel, 1.0f);
         Rig r(p);
         auto peak = [&](int from, int to) {
             float m = 0.0f;
@@ -1884,7 +2113,94 @@ void testModulation() {
             return m;
         };
         const float on = peak(2000, 10000), off = peak(14000, 22000); // step 0: 0..12000, step 1: 12000..24000
-        CHECK(on > 0.05f && off < 1e-3f, "sequencer gate: on %g, off %g", double(on), double(off));
+        CHECK(on > 0.05f && off < 1e-3f, "mod sequencer gate: on %g, off %g", double(on), double(off));
+    }
+    { // Env Gate: a mod sequencer opens / closes / retriggers the amp envelope while the key is held
+        auto peakOf = [](const std::vector<float>& x, int from, int to) {
+            float m = 0.0f;
+            for (int i = from; i < to; ++i)
+                m = std::max(m, std::abs(x[static_cast<size_t>(i)]));
+            return m;
+        };
+        moder::SynthParameters p = base;
+        p.env1.release = 0.005f;
+        auto& s = p.modSeq[0];
+        s.sync = false;
+        s.rateHz = 4.0f; // 12000 samples per step
+        s.length = 3;
+        s.steps[0] = 1.0f;
+        s.steps[1] = 0.0f; // closed: the envelope releases
+        s.steps[2] = 1.0f;
+        s.gate = 1.0f;
+        route(p, moder::ModSource::ModSeq1, moder::ModParam::EnvGate, 0.5f, 0);
+        Rig r(p, 1.0f, 36000);
+        const float a = peakOf(r.out, 2000, 10000), b = peakOf(r.out, 14000, 22000), c = peakOf(r.out, 26000, 34000);
+        CHECK(a > 0.05f && b < 1e-3f && c > 0.05f, "env gate on / off / on: %g %g %g", double(a), double(b), double(c));
+        CHECK(r.synth.activeVoiceCount() == 1, "the held voice stays alive while its gate is closed");
+
+        // Two open steps in a row with a 50 % gate: closes half way, the next step retriggers
+        s.length = 2;
+        s.steps[1] = 1.0f;
+        s.gate = 0.5f;
+        Rig g(p, 1.0f, 24000);
+        const float on1 = peakOf(g.out, 1000, 5000), gap = peakOf(g.out, 8000, 11800), on2 = peakOf(g.out, 13000, 17000);
+        CHECK(on1 > 0.05f && gap < 1e-3f && on2 > 0.05f, "gate length / retrigger: %g %g %g", double(on1), double(gap), double(on2));
+
+        // Released: the gate does not reopen it
+        g.synth.noteOff(57);
+        std::vector<float> tail(24000, 0.0f);
+        float* ch[] = {tail.data()};
+        g.synth.render(ch, 1, 0, 24000);
+        CHECK(peakOf(tail, 4000, 24000) < 1e-4f && g.synth.activeVoiceCount() == 0, "key-up releases a gated voice");
+    }
+    { // Arp sequencer on an Env Gate: transposes only the oscillators on that envelope; an arp opens only its key's voice
+        auto hz = [](const std::vector<float>& x, int from) { // rising zero crossings per second
+            int n = 0;
+            for (size_t i = static_cast<size_t>(from) + 1; i < x.size(); ++i)
+                n += x[i - 1] <= 0.0f && x[i] > 0.0f ? 1 : 0;
+            return static_cast<double>(n) * 48000.0 / static_cast<double>(x.size() - static_cast<size_t>(from));
+        };
+        moder::SynthParameters p = base;
+        p.modEnv[0] = {0.0f, 0.0f, 0.0f, 1.0f, 0.1f};
+        for (int o = 0; o < 2; ++o) {
+            p.osc[static_cast<size_t>(o)].slots[0].table = &moder::builtinWavetable(moder::Waveform::Sine);
+            p.osc[static_cast<size_t>(o)].slots[0].level = 1.0f;
+        }
+        p.osc[1].ampEnv = 1; // envelope 2, gated by Arp Seq 1
+        route(p, moder::ModSource::ArpSeq1, moder::ModParam::EnvGate, 0.5f, 1);
+        auto play = [&](const moder::SynthParameters& sp, int arpNote) {
+            moder::Synth synth;
+            synth.prepare(48000.0, 512);
+            synth.setParameters(sp);
+            moder::ArpSeqOutput out;
+            out.open = true;
+            out.count = 1;
+            out.semitones = 12;
+            out.note = arpNote;
+            synth.setArpSeq(0, out);
+            synth.noteOn(57, 1.0f); // 220 Hz
+            std::vector<float> x(24000, 0.0f);
+            float* ch[] = {x.data()};
+            synth.render(ch, 1, 0, 24000);
+            return x;
+        };
+        moder::SynthParameters only1 = p, only0 = p;
+        only1.osc[0].slots[0].level = 0.0f;
+        only0.osc[1].slots[0].level = 0.0f;
+        const double gated = hz(play(only1, -1), 2400), key = hz(play(only0, -1), 2400);
+        CHECK(std::abs(gated - 440.0) < 5.0, "the gated oscillator plays the step (+12): %.1f Hz", gated);
+        CHECK(std::abs(key - 220.0) < 5.0, "the other oscillator plays the key: %.1f Hz", key);
+        // The arp picked another key: this voice's gated oscillator stays closed (compared with it switched off,
+        // so the start-up level smoothing of the other oscillator does not count)
+        moder::SynthParameters none = only1;
+        none.osc[1].slots[0].level = 0.0f;
+        const auto other = play(only1, 60), silent = play(none, 60);
+        float m = 0.0f;
+        for (size_t i = 0; i < other.size(); ++i)
+            m = std::max(m, std::abs(other[i] - silent[i]));
+        CHECK(m < 1e-4f, "arp on another key: the voice's gated oscillator is silent (%g)", double(m));
+        const double mine = hz(play(only1, 57), 2400);
+        CHECK(std::abs(mine - 440.0) < 5.0, "arp on this key: it plays (%.1f Hz)", mine);
     }
     { // a route with nothing to do (amount 0) changes nothing, bit for bit
         moder::SynthParameters p = base;
@@ -2045,6 +2361,222 @@ double partialAmp(const std::vector<float>& x, double fs, double hz, size_t from
         im += x[from + i] * std::sin(ph);
     }
     return len > 0 ? 2.0 * std::sqrt(re * re + im * im) / static_cast<double>(len) : 0.0;
+}
+
+void testDx7() {
+    std::puts("dx7: sysex parsing, voice conversion, output levels, envelopes, velocity, transpose, feedback");
+    namespace dx = moder::dx7;
+    const double fs = 48000.0;
+    const auto* sine = &moder::builtinWavetable(moder::Waveform::Sine);
+
+    { // a square LFO (FUNK BASS2: speed 44, AM) ramps its edges instead of stepping: no clicks
+        dx::Lfo lfo;
+        lfo.set(44, 0, 3, true, fs);
+        lfo.keyDown(0.0);
+        double prev = -1.0, maxStep = 0.0, lo = 1.0, hi = 0.0;
+        for (int i = 0; i < 48000; ++i) {
+            double v = 0.0, d = 0.0;
+            lfo.process(v, d);
+            if (prev >= 0.0)
+                maxStep = std::max(maxStep, std::abs(v - prev));
+            prev = v;
+            lo = std::min(lo, v);
+            hi = std::max(hi, v);
+        }
+        CHECK(maxStep < 0.02, "square LFO step %g", maxStep);
+        CHECK(lo < 0.01 && hi > 0.99, "square LFO range %g..%g", lo, hi);
+    }
+
+    { // a packed bank: header, 32 voices, checksum; fields land where they should
+        std::vector<std::uint8_t> sx = {0xF0, 0x43, 0x00, 0x09, 0x20, 0x00};
+        for (int v = 0; v < 32; ++v) {
+            std::array<std::uint8_t, 128> p{};
+            p[0] = 10; p[7] = 20;                               // OP6 R1, L4
+            p[11] = 2 | (3 << 2);                               // OP6 curves
+            p[12] = 5 | (9 << 3);                               // OP6 rate scale, detune
+            p[13] = 1 | (6 << 2);                               // OP6 AMS, velocity
+            p[14] = 88;                                         // OP6 output level
+            p[15] = 1 | (17 << 1);                              // OP6 fixed, coarse
+            p[16] = 42;
+            p[5 * 17 + 14] = 77;                                // OP1 output level
+            p[110] = 21; p[111] = 6 | (1 << 3);                 // algorithm 22, feedback 6, key sync
+            p[116] = 1 | (4 << 1) | (5 << 4);                   // LFO sync, sine, PMS 5
+            p[117] = 36;
+            const char* name = "TEST VOICE";
+            for (int i = 0; i < 10; ++i)
+                p[static_cast<size_t>(118 + i)] = static_cast<std::uint8_t>(name[i]);
+            p[118] = static_cast<std::uint8_t>('A' + v % 26);
+            sx.insert(sx.end(), p.begin(), p.end());
+        }
+        sx.push_back(0);
+        sx.push_back(0xF7);
+        const auto voices = dx::parseSysex(sx.data(), sx.size());
+        CHECK(voices.size() == 32, "bank: %zu voices", voices.size());
+        if (voices.size() == 32) {
+            const auto& v = voices[3];
+            CHECK(dx::voiceName(v) == "DEST VOICE", "bank: name '%s'", dx::voiceName(v).c_str());
+            CHECK(v[0] == 10 && v[7] == 20 && v[dx::OpLeftCurve] == 2 && v[dx::OpRightCurve] == 3, "bank: rates / curves");
+            CHECK(v[dx::OpRateScale] == 5 && v[dx::OpDetune] == 9 && v[dx::OpAmpModSens] == 1 && v[dx::OpVelSens] == 6, "bank: packed bits");
+            CHECK(v[dx::OpOutputLevel] == 88 && v[dx::OpMode] == 1 && v[dx::OpCoarse] == 17 && v[dx::OpFine] == 42, "bank: oscillator");
+            CHECK(v[static_cast<size_t>(dx::opBase(0) + dx::OpOutputLevel)] == 77, "bank: OP1 is stored last");
+            CHECK(v[dx::Algorithm] == 21 && v[dx::Feedback] == 6 && v[dx::OscSync] == 1, "bank: algorithm / feedback");
+            CHECK(v[dx::LfoSync] == 1 && v[dx::LfoWave] == 4 && v[dx::PitchModSens] == 5 && v[dx::Transpose] == 36, "bank: lfo");
+        }
+        std::vector<std::uint8_t> bare(sx.begin() + 6, sx.begin() + 6 + 4096); // headerless VMEM
+        CHECK(dx::parseSysex(bare.data(), bare.size()).size() == 32, "bare bank");
+        std::vector<std::uint8_t> single = {0xF0, 0x43, 0x00, 0x00, 0x01, 0x1B};
+        const auto init = dx::initVoice();
+        single.insert(single.end(), init.begin(), init.end());
+        single.push_back(0);
+        single.push_back(0xF7);
+        const auto one = dx::parseSysex(single.data(), single.size());
+        CHECK(one.size() == 1 && dx::voiceName(one[0]) == "INIT VOICE", "single voice dump");
+        CHECK(dx::parseSysex(single.data(), 20).empty(), "truncated dump: nothing");
+    }
+
+    auto render = [&](const moder::FmSettings& set, double hz, float velocity, int len, int releaseAt = -1) {
+        moder::SlotRamps slots{};
+        auto& r = slots[0];
+        r = constantSlot(sine, 1.0f);
+        r.fm = &set;
+        r.fmAmount = set.amount;
+        r.fmFeedback = set.feedback;
+        for (size_t k = 0; k < r.fmLevel.size(); ++k)
+            r.fmLevel[k] = set.ops[k].level;
+        r.oversample = 1;
+        auto osc = std::make_unique<moder::SlotOscillator>();
+        osc->prepare(fs, 64);
+        osc->setFrequency(hz);
+        osc->resetPhase();
+        osc->noteOn(velocity);
+        std::vector<float> l(static_cast<size_t>(len), 0.0f), rr(static_cast<size_t>(len), 0.0f);
+        for (int i = 0; i < len; i += 64) {
+            if (releaseAt >= 0 && i == releaseAt)
+                osc->noteOff();
+            osc->render(l.data() + i, rr.data() + i, std::min(64, len - i), slots);
+        }
+        return l;
+    };
+    auto rms = [](const std::vector<float>& x, size_t from, size_t to) {
+        double s = 0.0;
+        for (size_t i = from; i < to; ++i)
+            s += static_cast<double>(x[i]) * x[i];
+        return std::sqrt(s / static_cast<double>(std::max<size_t>(1, to - from)));
+    };
+    const int n = 1 << 14;
+
+    { // init voice: one sine at full level
+        moder::FmSettings set;
+        dx::toFmSettings(dx::initVoice(), set);
+        CHECK(set.dx.on && set.out[0] > 0.0f, "init voice: dx mode, operator 1 heard");
+        const auto x = render(set, 440.0, 1.0f, n);
+        CHECK(std::abs(partialAmp(x, fs, 440.0) - 1.0) < 0.03, "init voice: fundamental %.4f", partialAmp(x, fs, 440.0));
+        CHECK(partialAmp(x, fs, 880.0) < 3e-3, "init voice: 2nd harmonic %.4f", partialAmp(x, fs, 880.0)); // (the attack's step)
+        // output level 90 is 9 * 32 / 256 octaves of level (~6.8 dB) below 99
+        auto v = dx::initVoice();
+        v[static_cast<size_t>(dx::opBase(0) + dx::OpOutputLevel)] = 90;
+        moder::FmSettings quiet;
+        dx::toFmSettings(v, quiet);
+        const double ratio = partialAmp(render(quiet, 440.0, 1.0f, n), fs, 440.0) / partialAmp(x, fs, 440.0);
+        CHECK(std::abs(ratio - std::exp2(-9.0 * 32.0 / 256.0)) < 0.02, "output level 90: %.4f", ratio);
+        // transpose +12: an octave up
+        v = dx::initVoice();
+        v[dx::Transpose] = 36;
+        moder::FmSettings up;
+        dx::toFmSettings(v, up);
+        const auto u = render(up, 440.0, 1.0f, n);
+        CHECK(partialAmp(u, fs, 880.0) > 0.9 && partialAmp(u, fs, 440.0) < 0.01, "transpose: %.3f at 880", partialAmp(u, fs, 880.0));
+    }
+    { // envelope: decay to L2 0, release to L4 0
+        auto v = dx::initVoice();
+        const int b = dx::opBase(0);
+        v[static_cast<size_t>(b + dx::OpR2)] = 60;
+        v[static_cast<size_t>(b + dx::OpL2)] = 0;
+        v[static_cast<size_t>(b + dx::OpL3)] = 0;
+        moder::FmSettings set;
+        dx::toFmSettings(v, set);
+        const auto x = render(set, 440.0, 1.0f, 1 << 16);
+        const double early = rms(x, 0, 2048), late = rms(x, x.size() - 4096, x.size());
+        CHECK(early > 0.3 && late < 0.1 * early, "decay: %.4f -> %.4f", early, late);
+        v = dx::initVoice();
+        v[static_cast<size_t>(b + dx::OpR4)] = 70;
+        dx::toFmSettings(v, set);
+        const auto r = render(set, 440.0, 1.0f, 1 << 16, 4096);
+        const double held = rms(r, 0, 4096), after = rms(r, r.size() - 4096, r.size());
+        CHECK(held > 0.5 && after < 0.05 * held, "release: %.4f -> %.4f", held, after);
+        const double rel = dx::releaseSeconds({99, 99, 99, 70}, {99, 99, 99, 0}, 99 << 5, 0);
+        CHECK(rel > 0.02 && rel < 5.0, "release time estimate %.3f s", rel);
+    }
+    { // velocity sensitivity 7: soft notes are quieter, sensitivity 0: not
+        auto v = dx::initVoice();
+        v[static_cast<size_t>(dx::opBase(0) + dx::OpVelSens)] = 7;
+        moder::FmSettings set;
+        dx::toFmSettings(v, set);
+        const double soft = partialAmp(render(set, 440.0, 0.3f, n), fs, 440.0), hard = partialAmp(render(set, 440.0, 1.0f, n), fs, 440.0);
+        CHECK(soft < 0.5 * hard, "velocity 7: %.4f vs %.4f", soft, hard); // (as on a DX7, a hard note is louder than with 0)
+        dx::toFmSettings(dx::initVoice(), set);
+        const double flatSoft = partialAmp(render(set, 440.0, 0.3f, n), fs, 440.0), flatHard = partialAmp(render(set, 440.0, 1.0f, n), fs, 440.0);
+        CHECK(std::abs(flatSoft - flatHard) < 0.01, "velocity 0: %.4f vs %.4f", flatSoft, flatHard);
+    }
+    { // retrigger while sounding (repeated notes, stolen voices): no step in the output
+        auto v = dx::initVoice();
+        v[static_cast<size_t>(dx::opBase(0) + dx::OpR1)] = 66; // a FUNK BASS-like carrier: medium attack, slow decay
+        v[static_cast<size_t>(dx::opBase(0) + dx::OpR2)] = 38;
+        v[static_cast<size_t>(dx::opBase(0) + dx::OpL2)] = 0;
+        moder::FmSettings set;
+        dx::toFmSettings(v, set);
+        moder::SlotRamps slots{};
+        slots[0] = constantSlot(sine, 1.0f);
+        slots[0].fm = &set;
+        slots[0].fmAmount = 1.0f;
+        slots[0].fmFeedback = 1.0f;
+        for (size_t k = 0; k < 6; ++k)
+            slots[0].fmLevel[k] = 1.0f;
+        slots[0].oversample = 1;
+        auto osc = std::make_unique<moder::SlotOscillator>();
+        osc->prepare(fs, 64);
+        osc->setFrequency(110.0);
+        osc->resetPhase();
+        osc->noteOn(1.0f);
+        const int len = 1 << 14, at = 6400; // retrigger ~133 ms in, mid-cycle
+        std::vector<float> l(static_cast<size_t>(len)), r(static_cast<size_t>(len));
+        for (int i = 0; i < len; i += 64) {
+            if (i == at) { // as Voice::noteOn does for a voice that is still sounding
+                osc->resetPhase();
+                osc->noteOn(1.0f);
+            }
+            osc->render(l.data() + i, r.data() + i, 64, slots);
+        }
+        float before = 0.0f, across = 0.0f;
+        for (int i = 1; i < len; ++i) {
+            const float d = std::abs(l[static_cast<size_t>(i)] - l[static_cast<size_t>(i - 1)]);
+            (i >= at - 2 && i <= at + 2 ? across : before) = std::max(i >= at - 2 && i <= at + 2 ? across : before, d);
+        }
+        CHECK(across < 1.5f * before + 1e-3f, "retrigger step %.4f vs largest step otherwise %.4f", across, before);
+    }
+    { // algorithm 1 with modulators and feedback 7, LFO on: harmonics, finite, bounded
+        auto v = dx::initVoice();
+        v[dx::Feedback] = 7;
+        v[static_cast<size_t>(dx::opBase(1) + dx::OpOutputLevel)] = 80; // 2 -> 1
+        v[static_cast<size_t>(dx::opBase(5) + dx::OpOutputLevel)] = 99; // 6 feeds back into itself, 6 -> 5 -> 4 -> 3 (silent 5, 4)
+        v[dx::LfoPmd] = 50;
+        v[dx::LfoAmd] = 50;
+        v[static_cast<size_t>(dx::opBase(0) + dx::OpAmpModSens)] = 3;
+        v[dx::LfoSpeed] = 70;
+        moder::FmSettings set;
+        dx::toFmSettings(v, set);
+        CHECK(std::abs(set.mod[5][5] - 1.0f) < 1e-6f, "feedback 7 = full cell");
+        CHECK(dx::feedbackFromCell(set.mod[5][5]) == 7 && dx::feedbackFromCell(dx::feedbackCell(3)) == 3, "feedback round trip");
+        const auto x = render(set, 220.0, 1.0f, n);
+        bool finite = true;
+        float peak = 0.0f;
+        for (float s : x) {
+            finite = finite && std::isfinite(s);
+            peak = std::max(peak, std::abs(s));
+        }
+        CHECK(finite && peak < 2.5f, "fm voice: finite %d, peak %.3f", finite ? 1 : 0, peak);
+        CHECK(partialAmp(x, fs, 440.0) > 0.01, "fm voice: harmonics %.4f", partialAmp(x, fs, 440.0));
+    }
 }
 
 void testFm() {
@@ -2255,12 +2787,248 @@ void testFm() {
     }
 }
 
+// A multisample slot ramp at full level, centre pan.
+moder::SlotRamp multisampleSlot(const moder::Multisample* ms) {
+    moder::SlotRamp r;
+    r.table = &moder::builtinWavetable(moder::Waveform::Sine); // marks the slot active
+    r.multisample = ms;
+    r.levelStart = r.levelEnd = 1.0f;
+    return r;
+}
+
+moder::SampleBuffer dcSample(float value, int frames, double rate = 48000.0) {
+    moder::SampleBuffer b;
+    b.left.assign(static_cast<size_t>(frames), value);
+    b.sampleRate = rate;
+    return b;
+}
+
+void testMultisample() {
+    std::puts("multisample");
+    using moder::parseSfzNote;
+    CHECK(parseSfzNote("c4") == 60 && parseSfzNote("C#4") == 61 && parseSfzNote("db4") == 61 && parseSfzNote("a-1") == 9,
+          "note names");
+    CHECK(parseSfzNote("64") == 64 && parseSfzNote("x4") == -1 && parseSfzNote("200") == -1, "plain numbers");
+
+    // Parsing: inheritance, comments, spaces in paths, backslashes, ignored opcodes
+    {
+        const char* text = R"(
+// a comment
+<control> default_path=Samples\
+<global> volume=-6 ampeg_release=0.5
+<group> lovel=1 hivel=64 /* block
+comment */ lokey=c4 hikey=c5
+<region> sample=Soft Strings\A 3.wav pitch_keycenter=a3
+<region> sample=b.wav key=72 volume=0
+<group> lovel=65
+<region> sample=c.wav
+)";
+        std::string err;
+        const auto f = moder::parseSfz(text, &err);
+        CHECK(f.has_value(), "parse: %s", err.c_str());
+        if (f) {
+            CHECK(f->defaultPath == "Samples/", "default_path '%s'", f->defaultPath.c_str());
+            CHECK(f->regions.size() == 3, "%zu regions", f->regions.size());
+            if (f->regions.size() == 3) {
+                const auto& r0 = f->regions[0].opcodes;
+                CHECK(r0.at("sample") == "Soft Strings/A 3.wav", "sample with spaces '%s'", r0.at("sample").c_str());
+                CHECK(r0.at("volume") == "-6" && r0.at("hivel") == "64" && r0.at("lokey") == "c4", "inherits global and group");
+                CHECK(f->regions[1].opcodes.at("volume") == "0", "region overrides global");
+                CHECK(!f->regions[2].opcodes.contains("hivel") && f->regions[2].opcodes.at("lovel") == "65",
+                      "a new group drops the previous group's opcodes");
+            }
+            CHECK(std::any_of(f->warnings.begin(), f->warnings.end(), [](const std::string& w) { return w.find("ampeg_release") != std::string::npos; }),
+                  "unsupported opcode listed");
+        }
+        CHECK(!moder::parseSfz("<region sample=a.wav", &err).has_value(), "unclosed header fails");
+        CHECK(!moder::parseSfz("<region> lokey=1", &err).has_value(), "region without sample fails");
+    }
+
+    // Regions: defaults, clamping, loop modes, layers and velocity zones
+    {
+        moder::Multisample ms;
+        ms.samples = {dcSample(0.25f, 100), dcSample(0.5f, 100), dcSample(0.125f, 100)};
+        const auto f = moder::parseSfz(R"(
+<group> lokey=0 hikey=127
+<region> sample=soft.wav hivel=63 loop_start=10 loop_end=89
+<region> sample=hard.wav lovel=64 offset=5 end=500 loop_mode=loop_sustain loop_start=20 loop_end=60
+<group> lokey=60 hikey=60
+<region> sample=pad.wav pan=-100 volume=-6.0206
+)");
+        CHECK(f.has_value(), "parse");
+        const std::map<std::string, int> idx{{"soft.wav", 0}, {"hard.wav", 1}, {"pad.wav", 2}};
+        std::string err;
+        CHECK(f && moder::buildRegions(*f, ms, [&](const std::string& s) { return idx.contains(s) ? idx.at(s) : -1; }, &err), "build: %s", err.c_str());
+        if (ms.regions.size() == 3) {
+            const auto& soft = ms.regions[0];
+            CHECK(soft.loop == moder::SampleLoop::Continuous && soft.loopStart == 10 && soft.loopEnd == 89 && soft.end == 99,
+                  "loop points without a mode loop");
+            const auto& hard = ms.regions[1];
+            CHECK(hard.start == 5 && hard.end == 99 && hard.loop == moder::SampleLoop::Sustain, "end clamped to the sample");
+            CHECK(std::abs(ms.regions[2].gain - 0.5f) < 1e-4f && ms.regions[2].pan == -1.0f, "volume and pan");
+            CHECK(ms.layers == 2 && ms.velocityZones == 2, "layers %d zones %d", ms.layers, ms.velocityZones);
+        }
+
+        // Playback: velocity picks the zone, the extra group layers on key 60 (panned hard left).
+        auto play = [&](double hz, float velocity) {
+            moder::SlotOscillator osc;
+            osc.prepare(48000.0, 64);
+            osc.setFrequency(hz);
+            osc.noteOn(velocity);
+            moder::SlotRamps slots{};
+            slots[0] = multisampleSlot(&ms);
+            Stereo out{std::vector<float>(64, 0.0f), std::vector<float>(64, 0.0f)};
+            osc.render(out.l.data(), out.r.data(), 64, slots);
+            return out;
+        };
+        const double c4 = 440.0 * std::exp2((60 - 69) / 12.0), d4 = 440.0 * std::exp2((62 - 69) / 12.0);
+        auto soft = play(d4, 0.3f), hard = play(d4, 0.9f), layered = play(c4, 0.3f);
+        CHECK(std::abs(soft.l[10] - 0.25f) < 1e-5f && std::abs(soft.r[10] - 0.25f) < 1e-5f, "soft zone %g", double(soft.l[10]));
+        CHECK(std::abs(hard.l[10] - 0.5f) < 1e-5f, "hard zone %g", double(hard.l[10]));
+        // pad: 0.125 * 0.5 gain, hard left = sqrt(2) on the left, 0 on the right
+        CHECK(std::abs(layered.l[10] - (0.25f + 0.0625f * std::sqrt(2.0f))) < 1e-4f && std::abs(layered.r[10] - 0.25f) < 1e-4f,
+              "layer %g / %g", double(layered.l[10]), double(layered.r[10]));
+
+        // Unison: an octave stack plays a second copy at twice the rate; the voices share the slot's power
+        {
+            moder::Multisample tone;
+            moder::SampleBuffer sine;
+            sine.sampleRate = 48000.0;
+            for (int i = 0; i < 4800; ++i)
+                sine.left.push_back(static_cast<float>(std::sin(2.0 * std::numbers::pi * 440.0 * i / 48000.0)));
+            tone.samples = {sine};
+            moder::buildRegions(*moder::parseSfz("<region> sample=s.wav pitch_keycenter=69"), tone, [](const std::string&) { return 0; });
+            auto renderTone = [&](int stack) {
+                moder::SlotOscillator osc;
+                osc.prepare(48000.0, 2048);
+                osc.setFrequency(440.0);
+                osc.noteOn(1.0f);
+                moder::SlotRamps slots{};
+                slots[0] = multisampleSlot(&tone);
+                slots[0].stack = stack;
+                std::vector<float> l(2048, 0.0f), r(2048, 0.0f);
+                osc.render(l.data(), r.data(), 2048, slots);
+                return l;
+            };
+            auto magnitude = [](const std::vector<float>& x, double hz) {
+                std::complex<double> acc;
+                for (size_t i = 0; i < x.size(); ++i)
+                    acc += static_cast<double>(x[i]) * std::polar(1.0, -2.0 * std::numbers::pi * hz * static_cast<double>(i) / 48000.0);
+                return std::abs(acc) / static_cast<double>(x.size());
+            };
+            const auto plain = renderTone(0), stacked = renderTone(1);
+            CHECK(magnitude(plain, 880.0) < 0.01 && magnitude(stacked, 880.0) > 0.1, "octave stack adds 880 Hz: %g -> %g",
+                  magnitude(plain, 880.0), magnitude(stacked, 880.0));
+            CHECK(magnitude(stacked, 440.0) > 0.1, "root still plays %g", magnitude(stacked, 440.0));
+        }
+    }
+
+    // Pitch: at the key centre the sample plays as is, an octave up at twice the rate; loops and ends.
+    {
+        moder::Multisample ms;
+        moder::SampleBuffer ramp;
+        ramp.sampleRate = 48000.0;
+        for (int i = 0; i < 400; ++i)
+            ramp.left.push_back(static_cast<float>(i) / 400.0f);
+        ms.samples = {ramp};
+        auto regions = [&](const char* text) {
+            ms.regions.clear();
+            const auto f = moder::parseSfz(text);
+            moder::buildRegions(*f, ms, [](const std::string&) { return 0; });
+        };
+        auto render = [&](double hz, int n, int releaseAt = -1) {
+            moder::SlotOscillator osc;
+            osc.prepare(48000.0, n);
+            osc.setFrequency(hz);
+            osc.noteOn(1.0f);
+            moder::SlotRamps slots{};
+            slots[0] = multisampleSlot(&ms);
+            std::vector<float> l(static_cast<size_t>(n), 0.0f), r(static_cast<size_t>(n), 0.0f);
+            const int first = releaseAt > 0 ? releaseAt : n;
+            osc.render(l.data(), r.data(), first, slots);
+            if (first < n) {
+                osc.noteOff();
+                osc.render(l.data() + first, r.data() + first, n - first, slots);
+            }
+            return l;
+        };
+        regions("<region> sample=r.wav pitch_keycenter=69");
+        auto unity = render(440.0, 300);
+        CHECK(std::abs(unity[123] - 123.0f / 400.0f) < 1e-5f, "unity %g", double(unity[123]));
+        auto up = render(880.0, 100);
+        CHECK(std::abs(up[50] - 100.0f / 400.0f) < 1e-5f, "octave up %g", double(up[50]));
+        regions("<region> sample=r.wav pitch_keycenter=69 tune=1200");
+        CHECK(std::abs(render(440.0, 100)[50] - 100.0f / 400.0f) < 1e-5f, "tune");
+        regions("<region> sample=r.wav pitch_keycenter=69");
+        auto ended = render(440.0, 600);
+        CHECK(ended[399] > 0.99f && ended[450] == 0.0f, "no_loop stops at the end: %g", double(ended[450]));
+        regions("<region> sample=r.wav pitch_keycenter=69 loop_mode=loop_continuous loop_start=100 loop_end=199");
+        auto looped = render(440.0, 1000);
+        CHECK(std::abs(looped[250] - 150.0f / 400.0f) < 1e-5f && std::abs(looped[950] - 150.0f / 400.0f) < 1e-5f,
+              "loop %g %g", double(looped[250]), double(looped[950]));
+        // Without a crossfade the ramp jumps back a quarter at the seam; a 50-frame crossfade makes it continuous
+        auto maxStep = [](const std::vector<float>& x, int from, int to) {
+            float m = 0.0f;
+            for (int i = from; i < to; ++i)
+                m = std::max(m, std::abs(x[static_cast<size_t>(i + 1)] - x[static_cast<size_t>(i)]));
+            return m;
+        };
+        CHECK(maxStep(looped, 150, 900) > 0.2f, "seam jump without crossfade %g", double(maxStep(looped, 150, 900)));
+        regions("<region> sample=r.wav pitch_keycenter=69 loop_mode=loop_continuous loop_start=100 loop_end=199 loop_crossfade=0.00104167");
+        CHECK(ms.regions[0].crossfade == 50, "crossfade %d frames", ms.regions[0].crossfade);
+        auto faded = render(440.0, 1000);
+        CHECK(maxStep(faded, 150, 900) < 0.02f, "seam step with crossfade %g", double(maxStep(faded, 150, 900)));
+        CHECK(std::abs(faded[120] - 120.0f / 400.0f) < 1e-5f, "first pass before the fade untouched %g", double(faded[120]));
+        regions("<region> sample=r.wav pitch_keycenter=69 loop_mode=loop_continuous loop_start=20 loop_end=199 loop_crossfade=1");
+        CHECK(ms.regions[0].crossfade == 20, "crossfade limited to the audio before the loop: %d", ms.regions[0].crossfade);
+        regions("<region> sample=r.wav pitch_keycenter=69 loop_mode=loop_sustain loop_start=100 loop_end=199");
+        auto sustain = render(440.0, 1200, 550); // released at 550 = 150 in the loop: plays 150..399 and stops
+        CHECK(std::abs(sustain[500] - 100.0f / 400.0f) < 1e-5f, "sustain loops while held %g", double(sustain[500]));
+        CHECK(std::abs(sustain[700] - 300.0f / 400.0f) < 1e-5f && sustain[850] == 0.0f, "released: plays out %g %g",
+              double(sustain[700]), double(sustain[850]));
+    }
+
+    // Loading: an SFZ file next to its WAV, a sample used twice is decoded once.
+    {
+        const fs::path dir = fs::temp_directory_path() / "moder_test_sfz";
+        fs::create_directories(dir / "sub");
+        {
+            std::vector<std::int16_t> pcm(256, 16384);
+            std::FILE* fp = std::fopen((dir / "sub" / "a.wav").string().c_str(), "wb");
+            auto w32 = [&](std::uint32_t v) { std::fwrite(&v, 4, 1, fp); };
+            auto w16 = [&](std::uint16_t v) { std::fwrite(&v, 2, 1, fp); };
+            const auto dataBytes = static_cast<std::uint32_t>(pcm.size() * 2);
+            std::fwrite("RIFF", 1, 4, fp); w32(36 + dataBytes); std::fwrite("WAVE", 1, 4, fp);
+            std::fwrite("fmt ", 1, 4, fp); w32(16); w16(1); w16(1); w32(44100); w32(88200); w16(2); w16(16);
+            std::fwrite("data", 1, 4, fp); w32(dataBytes); std::fwrite(pcm.data(), 2, pcm.size(), fp);
+            std::fclose(fp);
+            std::FILE* sfz = std::fopen((dir / "inst.sfz").string().c_str(), "wb");
+            std::fputs("<control> default_path=sub/\n<region> sample=a.wav hikey=59\n<region> sample=a.wav lokey=60\n", sfz);
+            std::fclose(sfz);
+        }
+        std::string err;
+        const auto ms = moder::loadMultisample(dir / "inst.sfz", moder::readWavDecoder(), &err);
+        CHECK(ms && ms->samples.size() == 1 && ms->regions.size() == 2, "load: %s", err.c_str());
+        if (ms)
+            CHECK(ms->name == "inst" && ms->samples[0].sampleRate == 44100.0 && std::abs(ms->samples[0].left[0] - 0.5f) < 1e-4f, "sample data");
+        std::FILE* bad = std::fopen((dir / "bad.sfz").string().c_str(), "wb");
+        std::fputs("<region> sample=missing.wav\n", bad);
+        std::fclose(bad);
+        CHECK(!moder::loadMultisample(dir / "bad.sfz", moder::readWavDecoder(), &err) && err.find("missing.wav") != std::string::npos,
+              "missing sample error: %s", err.c_str());
+        fs::remove_all(dir);
+    }
+}
+
 int main() {
+    testMultisample();
     testFm();
+    testDx7();
     testLanes();
     testDistortionAndRing();
     testResonatorFlangerFormant();
     testModulation();
+    testArpSeq();
     testMultiOscillator();
     testSculpt();
     testWarpModes();

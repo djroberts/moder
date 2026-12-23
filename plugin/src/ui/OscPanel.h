@@ -39,6 +39,7 @@ private:
     void applyNoiseLayout();
     bool isNoiseSlot() const { return shownType == params::TypeNoise; }
     bool isFmSlot() const { return shownType == params::TypeFm; }
+    bool isMultisampleSlot() const { return shownType == params::TypeMultisample; }
     void ensureFm();   // the FM views are made the first time the slot is FM
 
     ModerProcessor& processor;
@@ -60,6 +61,9 @@ private:
     Knob fmAmount, fmFeedback;
     std::unique_ptr<FmMatrixView> fmView;
     std::unique_ptr<FmOperatorPanel> fmOps;
+    std::unique_ptr<DxVoicePill> dxPill;   // the DX7 voice (shown once a sysex library is set, or in DX7 mode)
+    bool dxPillShown = false;
+    juce::SharedResourcePointer<DxLibrary> dxLibrary;
     TabBar fmTabs;
     bool fmUnisonPage = false;
     void showFmPage (bool unison);
@@ -100,7 +104,7 @@ private:
     juce::Rectangle<int> statusArea;
     LaneMask laneMask { processor.state(), params::keyId (slot, "lanes") };   // the osc lanes this slot feeds (chips over the send knobs)
     std::array<std::unique_ptr<Knob>, kNumLanes> laneSends;                  // per-lane send level
-    juce::Rectangle<int> lanesPanel;
+    juce::Rectangle<int> lanesPanel, lanesTitle;
     int shownLanes = -1;
 };
 
