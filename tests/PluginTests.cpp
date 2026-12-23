@@ -1,7 +1,10 @@
 // Headless test of the real plugin processor: source loading, MIDI -> audio, state round trip, editor.
 
+#include "../plugin/src/ModDestinations.h"
 #include "../plugin/src/Parameters.h"
+#include "../plugin/src/PluginEditor.h"
 #include "../plugin/src/PluginProcessor.h"
+#include "../plugin/src/ui/FmPanel.h"
 #include "../plugin/src/ui/SculptEditor.h"
 #include "../plugin/src/ui/TabBar.h"
 
@@ -30,6 +33,23 @@ void setParam(ModerProcessor& p, const juce::String& id, float plainValue) {
     auto* param = p.state().getParameter(id);
     param->setValueNotifyingHost(param->convertTo0to1(plainValue));
 }
+
+// Inserts (not host parameters): the k-th insert of a lane (or its last one, if it has fewer)
+int fxSlot(const ModerProcessor& p, int path, int lane, int k) {
+    const auto list = p.laneInserts(path, lane);
+    return list.empty() ? -1 : list[static_cast<size_t>(std::min<int>(k, static_cast<int>(list.size()) - 1))];
+}
+// Makes the k-th insert of a lane this kind (appending one if the lane has no k-th)
+void ensureFx(ModerProcessor& p, int path, int lane, int k, float kind) {
+    if (static_cast<int>(p.laneInserts(path, lane).size()) > k)
+        p.setInsertValue(path, fxSlot(p, path, lane, k), params::FieldKind, kind);
+    else
+        p.addInsert(path, lane, static_cast<int>(kind));
+}
+void setFx(ModerProcessor& p, int path, int lane, int k, const char* field, float value) {
+    p.setInsertValue(path, fxSlot(p, path, lane, k), params::insertFieldIndex(field), value);
+}
+void removeFx(ModerProcessor& p, int path, int lane, int k) { p.removeInsert(path, fxSlot(p, path, lane, k)); }
 
 // Runs `blocks` blocks with a note held; returns the output peak.
 float play(ModerProcessor& p, int blocks, int note = 60) {
@@ -386,6 +406,110 @@ int main() {
         setParam(pulse, params::slotId(1, 0, "model"), 1.0f); // Mini D
         snapshot(pulse, "editor_pulse");
 
+        // Lanes: osc 1 with a filter and a shaper (its LANES tab shown), voice lanes in parallel with a shaper curve
+        ModerProcessor lanes;
+        ensureFx(lanes, 0, 0, 0, params::KindFilter);
+        setFx(lanes, 0, 0, 0, "filter", 23.0f); // MG LP 24
+        setFx(lanes, 0, 0, 0, "res", 0.6f);
+        ensureFx(lanes, 0, 0, 1, params::KindShaper);
+        ensureFx(lanes, 0, 1, 0, params::KindFilter);
+        setFx(lanes, 0, 1, 0, "filter", 8.0f); // HP 12
+        setParam(lanes, params::slotLanesId(1, 0), 3.0f);                  // slot 1 feeds lanes 1 and 2
+        setParam(lanes, params::laneId(0, 0, "out"), 3.0f);                // lane 1 -> lane 3
+        setParam(lanes, params::laneId(0, 1, "pan"), 0.5f);
+        ensureFx(lanes, params::kVoicePath, 0, 0, params::KindShaper);
+        lanes.setInsertCurve(params::kVoicePath, fxSlot(lanes, params::kVoicePath, 0, 0), {{0.0f, 0.0f}, {0.4f, 0.55f}, {0.75f, 0.8f}, {1.0f, 0.85f}});
+        ensureFx(lanes, params::kVoicePath, 1, 1, params::KindFilter);
+        setParam(lanes, params::oscLanesId(1), 2.0f);                     // osc 1 into voice lane 2
+        setParam(lanes, params::slotId(3, 0, "type"), params::TypeBasic); // a badge on osc tab 3
+        // Distortion and ring inserts on the voice lanes, A1 (distortion) selected
+        ModerProcessor fx;
+        ensureFx(fx, params::kVoicePath, 0, 0, params::KindDistortion);
+        setFx(fx, params::kVoicePath, 0, 0, "dist_mode", 2.0f); // Fold
+        setFx(fx, params::kVoicePath, 0, 0, "dist_drive", 9.0f);
+        ensureFx(fx, params::kVoicePath, 0, 1, params::KindRing);
+        setFx(fx, params::kVoicePath, 0, 1, "ring_mode", 2.0f); // Shift Up
+        snapshot(fx, "editor_fx");
+        // Editing: every lane panel with its first insert selected (the compact grid + the editor)
+        snapshot(fx, "editor_fx_editing", [](juce::Component& root) {
+            std::function<void(juce::Component&)> visit = [&](juce::Component& c) {
+                if (auto* lp = dynamic_cast<moder::LanePanel*>(&c))
+                    lp->select(0);
+                for (auto* child : c.getChildren())
+                    visit(*child);
+            };
+            visit(root);
+        });
+        // The resonator's, flanger's and formant's editors (each selected on the voice lanes)
+        for (const auto& [kind, name] : {std::pair{params::KindResonator, "editor_fx_resonator"},
+                                         std::pair{params::KindFlanger, "editor_fx_flanger"},
+                                         std::pair{params::KindFormant, "editor_fx_formant"}}) {
+            ModerProcessor one;
+            ensureFx(one, params::kVoicePath, 0, 0, kind);
+            if (kind == params::KindFormant)
+                setFx(one, params::kVoicePath, 0, 0, "fm_vowel", 1.4f);
+            snapshot(one, name, [](juce::Component& root) {
+                std::function<void(juce::Component&)> visit = [&](juce::Component& c) {
+                    if (auto* lp = dynamic_cast<moder::LanePanel*>(&c))
+                        lp->select(0);
+                    for (auto* child : c.getChildren())
+                        visit(*child);
+                };
+                visit(root);
+            });
+        }
+        ModerProcessor ring;
+        ensureFx(ring, params::kVoicePath, 0, 0, params::KindRing);
+        snapshot(ring, "editor_ring");
+
+        // Buses: lanes 1 and 2 into buses 1 and 2, effects on bus 1 and main, the bus 1 reverb open
+        ModerProcessor bus;
+        setParam(bus, params::laneId(params::kVoicePath, 0, "out"), static_cast<float>(params::kLaneOutBus1));
+        setParam(bus, params::laneId(params::kVoicePath, 1, "out"), static_cast<float>(params::kLaneOutBus1 + 1));
+        bus.addBusFx(0, moderfx::FxReverb);
+        bus.addBusFx(0, moderfx::FxDelay);
+        bus.addBusFx(1, moderfx::FxChorus);
+        bus.addBusFx(params::kMainBus, moderfx::FxCompressor);
+        bus.setBusFxOn(0, 1, false);
+        snapshot(bus, "editor_lanes_to_buses");
+        snapshot(bus, "editor_buses", [](juce::Component& root) {
+            if (auto* e = dynamic_cast<ModerEditor*>(&root))
+                e->showVoiceTab(1);
+            std::function<void(juce::Component&)> visit = [&](juce::Component& c) {
+                if (auto* bp = dynamic_cast<moder::BusPanel*>(&c))
+                    bp->select(0);
+                for (auto* child : c.getChildren())
+                    visit(*child);
+            };
+            visit(root);
+        });
+
+        // Modulation: routes draw rings on their knobs; the LFO page and the matrix page
+        ModerProcessor mod;
+        CHECK(mod.addModRoute(static_cast<int>(moder::ModSource::Lfo1), params::slotId(1, 0, "level")) == 0, "route not in slot 1");
+        CHECK(mod.addModRoute(static_cast<int>(moder::ModSource::Env2), params::oscPitchId(1)) == 1, "route not in slot 2");
+        CHECK(mod.addModRoute(static_cast<int>(moder::ModSource::Velocity), params::slotId(1, 0, "pan")) == 2, "route not in slot 3");
+        setParam(mod, params::modId(1, "amt"), -0.3f);
+        snapshot(mod, "editor_mod_lfo", [](juce::Component& root) {
+            if (auto* e = dynamic_cast<ModerEditor*>(&root))
+                e->showModPage(8);
+        });
+        snapshot(mod, "editor_mod_matrix", [](juce::Component& root) {
+            if (auto* e = dynamic_cast<ModerEditor*>(&root))
+                e->showModPage(16); // the matrix (8 envelopes, 8 LFOs)
+        });
+
+        snapshot(lanes, "editor_lanes", [](juce::Component& root) {
+            std::function<void(juce::Component&)> visit = [&](juce::Component& c) {
+                for (auto* child : c.getChildren()) {
+                    if (auto* tabs = dynamic_cast<moder::TabBar*>(child); tabs != nullptr && tabs->getWidth() > 500)
+                        tabs->setSelected(moder::kNumGeneratorSlots); // the LANES tab
+                    visit(*child);
+                }
+            };
+            visit(root);
+        });
+
         // Noise slots: each type draws its own wave / spectrum views, and plays
         for (int t = 0; t < params::noiseTypes.size(); ++t) {
             ModerProcessor noise;
@@ -417,6 +541,88 @@ int main() {
             const float noisePeak = play(noise, 30);
             CHECK(noisePeak > 0.01f && noisePeak < 4.0f, "noise type %d: peak %g", t, double(noisePeak));
         }
+
+        // FM slot: routing matrix, operator editor (operator 2 selected), FM routes on its knobs
+        ModerProcessor fm;
+        setParam(fm, params::slotId(1, 0, "type"), params::TypeFm);
+        setParam(fm, params::slotId(1, 0, "fm_feedback"), 0.3f);
+        fm.applyFmPreset(0, 4); // algorithm 5: three pairs
+        fm.setFmRoute(0, 2, 2, 0.5f);      // 3 feeds back on itself
+        fm.setFmRoute(0, 0, 3, 0.4f);      // 4 -> 1 as well
+        for (int k = 1; k < params::kNumFmOps; ++k)
+            fm.setFmValue(0, k, params::FmLevel, 0.15f * static_cast<float>(k));
+        fm.setFmValue(0, 1, params::FmCoarse, 3.0f);
+        fm.setFmValue(0, 1, params::FmDecay, 800.0f);
+        fm.setFmValue(0, 1, params::FmSustain, 0.2f);
+        CHECK(fm.addModRoute(static_cast<int>(moder::ModSource::Velocity), params::slotId(1, 0, "fm_amount")) == 0, "FM amount route");
+        CHECK(fm.addModRoute(static_cast<int>(moder::ModSource::Env2), params::fmOpId(0, 1, "level")) == 1, "FM op level route");
+        snapshot(fm, "editor_fm", [](juce::Component& root) {
+            std::function<void(juce::Component&)> visit = [&](juce::Component& c) {
+                if (auto* ops = dynamic_cast<moder::FmOperatorPanel*>(&c))
+                    ops->setOperator(1);
+                for (auto* child : c.getChildren())
+                    visit(*child);
+            };
+            visit(root);
+        });
+        fm.setRateAndBufferSizeDetails(48000.0, kBlock);
+        fm.prepareToPlay(48000.0, kBlock);
+        const float fmPeak = play(fm, 30);
+        CHECK(fmPeak > 0.05f && fmPeak < 4.0f, "FM slot: peak %g", double(fmPeak));
+    }
+
+    std::puts("FM slot: operator store, state round trip, sound follows it");
+    {
+        ModerProcessor a;
+        setParam(a, params::slotId(2, 3, "type"), params::TypeFm);
+        setParam(a, params::slotId(1, 0, "type"), params::TypeOff);
+        const int key = params::slotKey(2, 3);
+        a.applyFmPreset(key, 17);
+        a.setFmRoute(key, 1, 4, 0.33f);
+        a.setFmValue(key, 2, params::FmCoarse, 7.0f);
+        a.setFmValue(key, 2, params::FmFine, 0.25f);
+        a.setFmValue(key, 5, params::FmFixed, 1.0f);
+        a.setFmValue(key, 5, params::FmFixedHz, 1234.0f);
+        a.setFmValue(key, 0, params::FmLevel, 0.5f);
+        a.setFmValue(key, 1, params::FmCoarse, 99.0f); // clamped to the range
+        CHECK(a.fmValue(key, 1, params::FmCoarse) == 32.0f, "coarse not clamped: %g", double(a.fmValue(key, 1, params::FmCoarse)));
+        CHECK(a.fmRoute(key + 1, 0, params::kFmOut) == 1.0f && a.fmRoute(key + 1, 1, params::kFmOut) == 0.0f
+                  && a.fmRoute(key + 1, 0, 1) == 0.0f,
+              "defaults: operator 1 heard alone");
+        CHECK(std::abs(params::fmRatio(7.0f, 0.25f) - 8.75f) < 1e-6f && params::fmRatio(0.0f, 0.0f) == 0.5f, "ratio");
+        int pk = 0, po = 0, pf = 0;
+        CHECK(params::parseFmOpId(params::fmOpId(key, 4, "level"), pk, po, pf) && pk == key && po == 4 && pf == params::FmLevel,
+              "fm op id round trip");
+        CHECK(!params::parseFmOpId(params::slotId(2, 3, "level"), pk, po, pf), "a slot id parsed as an FM op id");
+
+        juce::MemoryBlock st;
+        a.getStateInformation(st);
+        ModerProcessor b;
+        b.setStateInformation(st.getData(), static_cast<int>(st.getSize()));
+        for (int t = 0; t < params::kNumFmOps; ++t)
+            for (int f = 0; f <= params::kFmOut; ++f)
+                CHECK(std::abs(a.fmRoute(key, t, f) - b.fmRoute(key, t, f)) < 1e-6f, "route %d<-%d after the round trip", t + 1, f + 1);
+        CHECK(b.fmRoute(key, 1, 4) > 0.3f && b.fmRoute(0, 0, 1) == 0.0f, "routing after the round trip");
+        for (int k = 0; k < params::kNumFmOps; ++k)
+            for (int f = 0; f < params::kNumFmFields; ++f)
+                CHECK(std::abs(a.fmValue(key, k, f) - b.fmValue(key, k, f)) <= 1e-3f * std::max(1.0f, std::abs(a.fmValue(key, k, f))),
+                      "op %d %s: %g -> %g", k + 1, params::fmFieldNames[f], double(a.fmValue(key, k, f)), double(b.fmValue(key, k, f)));
+
+        // a state without FM data resets the store
+        ModerProcessor plain;
+        juce::MemoryBlock ps;
+        plain.getStateInformation(ps);
+        b.setStateInformation(ps.getData(), static_cast<int>(ps.getSize()));
+        CHECK(b.fmRoute(key, 1, 4) == 0.0f && b.fmValue(key, 2, params::FmCoarse) == 1.0f, "loading a patch kept old FM settings");
+
+        // the restored patch sounds like the original (loaded before prepare: no smoothing from the plain patch)
+        b.setStateInformation(st.getData(), static_cast<int>(st.getSize()));
+        for (auto* m : {&a, &b}) {
+            m->setRateAndBufferSizeDetails(48000.0, kBlock);
+            m->prepareToPlay(48000.0, kBlock);
+        }
+        const float pa = play(a, 20, 57), pb = play(b, 20, 57);
+        CHECK(pa > 0.01f && std::abs(pa - pb) < 1e-4f, "FM patch peak %g, restored %g", double(pa), double(pb));
     }
 
     std::puts("custom (sculpted) wave: sculpt from source, moods, state round trip");
@@ -527,6 +733,361 @@ int main() {
             if (after[f] != before[f]) ++changed;
         CHECK(changed == static_cast<int>(before.size()), "moods reached %d of %zu frames", changed, before.size());
         CHECK(std::abs(c.state().getRawParameterValue(params::moodId(1, 1, 0))->load()) < 1e-6f, "mood not reset");
+    }
+
+    std::puts("oscillators 2..8: own slots, sources and level");
+    {
+        ModerProcessor m;
+        m.setRateAndBufferSizeDetails(48000.0, kBlock);
+        m.prepareToPlay(48000.0, kBlock);
+        const float one = play(m, 30);
+        setParam(m, params::slotId(1, 0, "type"), params::TypeOff);
+        CHECK(play(m, 30) == 0.0f, "all oscillators off but not silent");
+        setParam(m, params::slotId(5, 0, "type"), params::TypeBasic);
+        play(m, 30); // (the slot level fades in over the first note)
+        const float five = play(m, 30);
+        CHECK(std::abs(five - one) < 1e-3f, "osc 5 slot 1 (%g) should match osc 1 slot 1 (%g)", double(five), double(one));
+        setParam(m, params::oscId(5, "level"), 0.0f);
+        play(m, 30); // (the level fades out)
+        CHECK(play(m, 30) == 0.0f, "osc 5 level 0 not silent");
+        setParam(m, params::oscId(5, "level"), 1.0f);
+
+        // A file source on osc 3 slot 8 is kept apart from osc 1 slot 8
+        const int key = params::slotKey(3, 7);
+        setParam(m, params::slotId(3, 7, "type"), params::TypeWaveform);
+        m.setSlotSource(key, ModerProcessor::SourceKind::Waveform, akwf.getChildFile("AKWF_cello/AKWF_cello_0001.wav"));
+        CHECK(waitFor(m, key, ModerProcessor::SourceKind::Waveform), "osc 3 source did not load");
+        CHECK(m.slotSource(7, ModerProcessor::SourceKind::Waveform) == juce::File{}, "osc 1 slot 8 got osc 3's source");
+    }
+
+    std::puts("lanes: parameters reach the engine, curves survive the state");
+    {
+        ModerProcessor l;
+        l.setRateAndBufferSizeDetails(48000.0, kBlock);
+        l.prepareToPlay(48000.0, kBlock);
+        const float dry = play(l, 30, 57);
+        // Voice lane A1: a low-pass far below the note
+        ensureFx(l, params::kVoicePath, 0, 0, params::KindFilter);
+        setFx(l, params::kVoicePath, 0, 0, "cutoff", 20.0f);
+        CHECK(play(l, 30, 57) < 0.1f * dry, "voice lane filter had no effect");
+        // ... at mix 0 it is dry again
+        setFx(l, params::kVoicePath, 0, 0, "mix", 0.0f);
+        CHECK(std::abs(play(l, 30, 57) - dry) < 0.02f * dry, "mix 0 is not dry");
+        removeFx(l, params::kVoicePath, 0, 0);
+
+        // Osc 1 lane 1 insert 3: a shaper with a squashing curve
+        ensureFx(l, 0, 0, 2, params::KindShaper);
+        const std::vector<moder::CurvePoint> squash{{0.0f, 0.0f}, {0.5f, 0.5f}, {1.0f, 0.55f}};
+        l.setInsertCurve(0, fxSlot(l, 0, 0, 2), squash);
+        const float squashed = play(l, 30, 57);
+        CHECK(squashed < 0.7f * dry, "shaper curve had no effect: %g vs %g", double(squashed), double(dry));
+
+        juce::MemoryBlock state;
+        l.getStateInformation(state);
+        ModerProcessor r;
+        r.setRateAndBufferSizeDetails(48000.0, kBlock);
+        r.prepareToPlay(48000.0, kBlock);
+        r.setStateInformation(state.getData(), static_cast<int>(state.getSize()));
+        const auto back = r.insertCurve(0, fxSlot(r, 0, 0, 2));
+        { // LFO pull curves survive the round trip too
+            ModerProcessor::LfoPull pull{};
+            moder::lfoPullBump(pull, 0.3, 0.7f, 0.08);
+            ModerProcessor a;
+            a.setLfoPull(5, pull);
+            juce::MemoryBlock st;
+            a.getStateInformation(st);
+            ModerProcessor b;
+            b.setStateInformation(st.getData(), static_cast<int>(st.getSize()));
+            const auto got = b.lfoPull(5);
+            for (size_t k = 0; k < pull.size(); ++k)
+                CHECK(std::abs(got[k] - pull[k]) < 1e-3f, "LFO 6 pull point %zu differs after the round trip", k);
+            CHECK(b.lfoPull(0) == ModerProcessor::LfoPull{}, "LFO 1 picked up a pull");
+        }
+        CHECK(back.size() == squash.size(), "curve has %zu points after the round trip", back.size());
+        for (size_t i = 0; i < std::min(back.size(), squash.size()); ++i)
+            CHECK(std::abs(back[i].x - squash[i].x) < 1e-3f && std::abs(back[i].y - squash[i].y) < 1e-3f, "point %zu differs", i);
+        CHECK(std::abs(play(r, 30, 57) - squashed) < 1e-3f, "restored lanes sound different");
+    }
+
+    std::puts("modulation: destinations match their knobs");
+    {
+        ModerProcessor m;
+        int checked = 0;
+        for (const auto& d : params::modDestinations()) {
+            CHECK(params::modDestById(d.id) == &d, "%s: id not unique", d.id.toRawUTF8());
+            if (d.isVirtual)
+                continue;
+            auto* param = dynamic_cast<juce::RangedAudioParameter*>(m.state().getParameter(d.id));
+            int fxPath = 0, fxSlot = 0, fxField = 0;   // insert settings: their field template
+            if (param == nullptr && params::parseFxId(d.id, fxPath, fxSlot, fxField))
+                param = &m.insertField(fxField);
+            int fmKey = 0, fmOp = 0, fmField = 0; // FM operator settings: theirs
+            if (param == nullptr && params::parseFmOpId(d.id, fmKey, fmOp, fmField))
+                param = &m.fmField(fmField);
+            CHECK(param != nullptr, "%s: no such parameter", d.id.toRawUTF8());
+            if (param == nullptr)
+                continue;
+            const auto scale = moder::modScale(d.target.param);
+            for (float u : {0.0f, 0.25f, 0.5f, 0.75f, 1.0f}) {
+                const float knob = param->getNormalisableRange().convertFrom0to1(u), engine = scale.fromNorm(u);
+                CHECK(std::abs(knob - engine) <= 1e-3f * std::max(1.0f, std::abs(knob)), "%s at %.2f: knob %g, engine %g",
+                      d.id.toRawUTF8(), double(u), double(knob), double(engine));
+            }
+            ++checked;
+        }
+        CHECK(checked > 1500, "only %d destinations", checked);
+        CHECK(params::findModDest(params::oscId(2, "semi")) == params::modDestById(params::oscPitchId(2)), "Step knob is not osc pitch");
+    }
+
+    std::puts("inserts: add, move, remove; mod routes and automation follow them; state round trip");
+    {
+        ModerProcessor m;
+        const int a = m.addInsert(0, 0, params::KindFilter), b = m.addInsert(0, 0, params::KindShaper);
+        const int c = m.addInsert(0, 1, params::KindRing);
+        CHECK(a >= 0 && b >= 0 && c >= 0, "add failed");
+        CHECK((m.laneInserts(0, 0) == std::vector<int>{a, b}), "lane 1 order");
+        m.moveInsert(0, b, 0, 0);
+        CHECK((m.laneInserts(0, 0) == std::vector<int>{b, a}), "reorder within a lane");
+        m.moveInsert(0, a, 1, 0);
+        CHECK((m.laneInserts(0, 1) == std::vector<int>{a, c}) && (m.laneInserts(0, 0) == std::vector<int>{b}), "move to another lane");
+        CHECK(m.insertLabel(0, a).startsWith("LP 24 (1)"), "label: %s", m.insertLabel(0, a).toRawUTF8());
+        const auto cutoffId = params::fxId(0, a, "cutoff");
+        CHECK(m.addModRoute(static_cast<int>(moder::ModSource::Lfo1), cutoffId) >= 0, "route to an insert");
+        const int autoSlot = m.assignAutomation(cutoffId);
+        CHECK(autoSlot == 0, "automation slot %d", autoSlot);
+        CHECK(m.state().getParameter(params::autoId(0))->getName(64).contains("LP 24"), "automation slot not renamed: %s",
+              m.state().getParameter(params::autoId(0))->getName(64).toRawUTF8());
+        m.setInsertValue(0, a, params::FieldCutoff, 500.0f);
+        juce::MemoryBlock blob;
+        m.getStateInformation(blob);
+        ModerProcessor r;
+        r.setStateInformation(blob.getData(), static_cast<int>(blob.getSize()));
+        CHECK((r.laneInserts(0, 1) == std::vector<int>{a, c}), "lanes not restored");
+        CHECK(std::abs(r.insertValue(0, a, params::FieldCutoff) - 500.0f) < 1.0f, "insert value not restored");
+        CHECK(r.automationSlotOf(cutoffId) == 0, "automation not restored");
+        m.removeInsert(0, a);
+        CHECK(m.automationSlotOf(cutoffId) < 0, "automation outlived its insert");
+        bool routed = false;
+        for (int s = 0; s < params::kNumModSlots; ++s)
+            routed = routed || m.modDest(s) == cutoffId;
+        CHECK(!routed, "mod route outlived its insert");
+    }
+
+    std::puts("modulation: routes reach the engine, survive the state; distortion / ring reach the engine");
+    {
+        ModerProcessor m;
+        m.setRateAndBufferSizeDetails(48000.0, kBlock);
+        m.prepareToPlay(48000.0, kBlock);
+        const float full = play(m, 30, 57);
+        setParam(m, params::oscId(1, "level"), 0.0f);
+        play(m, 30, 57); // (the level fades out)
+        CHECK(play(m, 30, 57) == 0.0f, "osc level 0 not silent");
+        // velocity -> osc 1 level: back to full at velocity 1
+        const int slot = m.addModRoute(static_cast<int>(moder::ModSource::Velocity), params::oscId(1, "level"));
+        CHECK(slot == 0, "first route went to slot %d", slot);
+        CHECK(m.addModRoute(static_cast<int>(moder::ModSource::Velocity), params::oscId(1, "level")) == 0, "duplicate route added");
+        setParam(m, params::modId(0, "amt"), 1.0f);
+        setParam(m, params::modId(0, "bipolar"), 0.0f);
+        const float routed = play(m, 30, 57);
+        CHECK(std::abs(routed - full) < 0.02f * full, "velocity -> level: %g, expected %g", double(routed), double(full));
+        setParam(m, params::modId(0, "on"), 0.0f);
+        CHECK(play(m, 30, 57) == 0.0f, "switched-off route still plays");
+        setParam(m, params::modId(0, "on"), 1.0f);
+
+        juce::MemoryBlock state;
+        m.getStateInformation(state);
+        ModerProcessor r;
+        r.setRateAndBufferSizeDetails(48000.0, kBlock);
+        r.prepareToPlay(48000.0, kBlock);
+        r.setStateInformation(state.getData(), static_cast<int>(state.getSize()));
+        CHECK(r.modDest(0) == params::oscId(1, "level"), "destination not restored: '%s'", r.modDest(0).toRawUTF8());
+        CHECK(std::abs(play(r, 30, 57) - routed) < 1e-3f, "restored route sounds different");
+        r.clearModSlot(0);
+        play(r, 30, 57);
+        CHECK(play(r, 30, 57) == 0.0f, "cleared route still plays");
+
+        ModerProcessor d;
+        d.setRateAndBufferSizeDetails(48000.0, kBlock);
+        d.prepareToPlay(48000.0, kBlock);
+        const float clean = play(d, 30, 57);
+        ensureFx(d, params::kVoicePath, 0, 0, params::KindDistortion);
+        setFx(d, params::kVoicePath, 0, 0, "dist_mode", 1.0f); // Hard clip
+        setFx(d, params::kVoicePath, 0, 0, "dist_drive", 36.0f);
+        setFx(d, params::kVoicePath, 0, 0, "dist_out", -12.0f);
+        const float clipped = play(d, 30, 57);
+        CHECK(clipped > 0.05f && std::abs(clipped - clean) > 0.05f * clean, "distortion had no effect (%g vs %g)", double(clipped), double(clean));
+        ensureFx(d, params::kVoicePath, 0, 0, params::KindRing);
+        setFx(d, params::kVoicePath, 0, 0, "ring_mode", 2.0f);
+        const float shifted = play(d, 30, 57);
+        CHECK(shifted > 0.05f, "frequency shifter silent (%g)", double(shifted));
+    }
+
+    std::puts("buses: voice lanes into buses, bus effects, chain editing");
+    {
+        auto fresh = [] {
+            auto proc = std::make_unique<ModerProcessor>();
+            proc->setRateAndBufferSizeDetails(48000.0, kBlock);
+            proc->prepareToPlay(48000.0, kBlock);
+            return proc;
+        };
+        auto mainOnly = fresh();
+        const float dry = play(*mainOnly, 30, 57);
+
+        // Lane 1 into bus 1 (no effects, unity): the same as main; bus volume 0: silent
+        auto routed = fresh();
+        setParam(*routed, params::laneId(params::kVoicePath, 0, "out"), static_cast<float>(params::kLaneOutBus1));
+        CHECK(routed->lanesIntoBus(0) == 1 && routed->lanesIntoBus(params::kMainBus) == 0b1110, "lane masks per bus wrong");
+        const float viaBus = play(*routed, 30, 57);
+        CHECK(std::abs(viaBus - dry) < 1e-3f, "bus at unity differs from main (%g vs %g)", double(viaBus), double(dry));
+        setParam(*routed, params::busId(0, "volume"), 0.0f);
+        play(*routed, 4, 57); // the gain ramps down over a block
+        CHECK(play(*routed, 30, 57) < 1e-6f, "bus volume 0 still sounds");
+
+        // Chain editing: packed, with moves and removal
+        auto chain = fresh();
+        CHECK(chain->addBusFx(1, moderfx::FxDelay) == 0 && chain->addBusFx(1, moderfx::FxChorus) == 1
+                  && chain->addBusFx(1, moderfx::FxReverb) == 2, "bus effects not appended");
+        chain->moveBusFx(1, 2, 0);
+        CHECK(chain->busFxType(1, 0) == moderfx::FxReverb && chain->busFxType(1, 1) == moderfx::FxDelay
+                  && chain->busFxType(1, 2) == moderfx::FxChorus, "move did not reorder");
+        chain->removeBusFx(1, 1);
+        CHECK(chain->busFxCount(1) == 2 && chain->busFxType(1, 1) == moderfx::FxChorus, "remove did not close the gap");
+        CHECK(chain->busFxOn(1, 0), "added effect not on");
+        // No per-bus limit: one bus takes more than four, until the shared pool is full
+        CHECK(chain->addBusFx(1, moderfx::FxPhaser) == 2 && chain->addBusFx(1, moderfx::FxFlanger) == 3
+                  && chain->addBusFx(1, moderfx::FxTremolo) == 4 && chain->busFxCount(1) == 5, "bus chain limited");
+        int added = 5;
+        while (chain->addBusFx(added % 2 == 0 ? 0 : params::kMainBus, moderfx::FxChorus) >= 0)
+            ++added;
+        CHECK(added == params::kBusFxPool && chain->addBusFx(2, moderfx::FxDelay) == -1, "pool size wrong (%d)", added);
+        // Moving to another bus keeps the effect (and its settings)
+        auto mover = fresh();
+        mover->addBusFx(0, moderfx::FxDelay);
+        mover->addBusFx(0, moderfx::FxReverb);
+        mover->setBusFxValue(mover->busFxPoolSlot(0, 1), params::BusFxMix, 0.25f);
+        CHECK(mover->moveBusFxToBus(0, 1, params::kMainBus, 0) == 0 && mover->busFxCount(0) == 1
+                  && mover->busFxType(params::kMainBus, 0) == moderfx::FxReverb
+                  && std::abs(mover->busFxValue(mover->busFxPoolSlot(params::kMainBus, 0), params::BusFxMix) - 0.25f) < 1e-6f,
+              "move between buses lost the effect");
+        // Host automation of a bus effect setting
+        const auto dest = params::busFxDestId(mover->busFxPoolSlot(params::kMainBus, 0), params::BusFxP1);
+        const int autoSlot = mover->assignAutomation(dest);
+        CHECK(autoSlot >= 0 && mover->automationSlotOf(dest) == autoSlot, "bus effect not automatable");
+        mover->removeBusFx(params::kMainBus, 0);
+        CHECK(mover->automationSlotOf(dest) < 0, "removed bus effect kept its automation");
+
+        // Main volume 0: silent
+        auto quiet = fresh();
+        setParam(*quiet, params::busId(params::kMainBus, "volume"), 0.0f);
+        play(*quiet, 4, 57);
+        CHECK(play(*quiet, 30, 57) < 1e-6f, "main volume 0 still sounds");
+
+        // A reverb on bus 1 leaves a tail after the note; on main too (main runs last)
+        auto tail = [&](ModerProcessor& proc) {
+            juce::AudioBuffer<float> buffer(2, kBlock);
+            for (int b = 0; b < 40; ++b) {
+                juce::MidiBuffer midi;
+                if (b == 0)
+                    midi.addEvent(juce::MidiMessage::noteOn(1, 57, 1.0f), 0);
+                if (b == 20)
+                    midi.addEvent(juce::MidiMessage::noteOff(1, 57), 0);
+                proc.processBlock(buffer, midi);
+            }
+            float late = 0.0f; // well after the amp release (the default release is short)
+            for (int b = 0; b < 200; ++b) {
+                juce::MidiBuffer none;
+                proc.processBlock(buffer, none);
+                if (b >= 150)
+                    late = std::max(late, buffer.getMagnitude(0, kBlock));
+            }
+            return late;
+        };
+        auto plain = fresh();
+        CHECK(tail(*plain) < 1e-5f, "no effects but a tail");
+        auto verb = fresh();
+        setParam(*verb, params::laneId(params::kVoicePath, 0, "out"), static_cast<float>(params::kLaneOutBus1 + 2)); // bus 3
+        verb->addBusFx(2, moderfx::FxCosmos);
+        CHECK(tail(*verb) > 1e-4f, "bus 3 reverb left no tail");
+        CHECK(verb->getTailLengthSeconds() > 0.0, "tail length not reported");
+        auto mainVerb = fresh();
+        mainVerb->addBusFx(params::kMainBus, moderfx::FxCosmos);
+        CHECK(tail(*mainVerb) > 1e-4f, "main reverb left no tail");
+
+        // State round trip keeps the routing and the chain
+        juce::MemoryBlock saved;
+        verb->getStateInformation(saved);
+        auto back = fresh();
+        back->setStateInformation(saved.getData(), static_cast<int>(saved.getSize()));
+        CHECK(back->busFxType(2, 0) == moderfx::FxCosmos && back->lanesIntoBus(2) == 1, "buses not restored");
+
+        // An older state (bus effects as host parameters) loads into the pool
+        {
+            auto legacy = fresh();
+            juce::MemoryBlock blob;
+            legacy->getStateInformation(blob);
+            auto xml = juce::AudioProcessor::getXmlFromBinary(blob.getData(), static_cast<int>(blob.getSize()));
+            auto tree = juce::ValueTree::fromXml(*xml);
+            tree.removeChild(tree.getChildWithName("BUSFX"), nullptr);
+            auto addParam = [&](const juce::String& id, float v) {
+                juce::ValueTree p{"PARAM"};
+                p.setProperty("id", id, nullptr);
+                p.setProperty("value", v, nullptr);
+                tree.appendChild(p, nullptr);
+            };
+            addParam(params::legacyBusFxId(1, 0, "type"), static_cast<float>(moderfx::FxDelay));
+            addParam(params::legacyBusFxId(1, 0, "on"), 1.0f);
+            addParam(params::legacyBusFxId(1, 0, "mix"), 0.3f);
+            addParam(params::legacyBusFxId(1, 1, "type"), static_cast<float>(moderfx::FxChorus));
+            juce::MemoryBlock old;
+            juce::AudioProcessor::copyXmlToBinary(*tree.createXml(), old);
+            auto loaded = fresh();
+            loaded->setStateInformation(old.getData(), static_cast<int>(old.getSize()));
+            CHECK(loaded->busFxCount(1) == 2 && loaded->busFxType(1, 0) == moderfx::FxDelay && loaded->busFxOn(1, 0)
+                      && !loaded->busFxOn(1, 1) && loaded->busFxType(1, 1) == moderfx::FxChorus
+                      && std::abs(loaded->busFxValue(loaded->busFxPoolSlot(1, 0), params::BusFxMix) - 0.3f) < 1e-6f,
+                  "older bus effects not migrated");
+        }
+    }
+
+    std::puts("sequencer patterns: edit, select by parameter and MIDI CC, state round trip");
+    {
+        ModerProcessor s;
+        s.setRateAndBufferSizeDetails(48000.0, kBlock);
+        s.prepareToPlay(48000.0, kBlock);
+        CHECK(s.seqPattern(0, 5) == ModerProcessor::defaultSeqPattern() && s.seqPatternIndex(0) == 0, "defaults");
+        auto steps = ModerProcessor::defaultSeqPattern();
+        steps[3] = 0.25f;
+        s.setSeqPattern(0, 5, steps);
+        s.setSeqStep(2, 15, 0, 0.0f);
+        CHECK(s.seqPattern(0, 5)[3] == 0.25f && s.seqPattern(0, 4) == ModerProcessor::defaultSeqPattern(), "edit one pattern");
+
+        s.selectSeqPattern(1, 7);
+        CHECK(s.seqPatternIndex(1) == 7, "select by parameter: %d", s.seqPatternIndex(1));
+
+        // Seq 1 listens on CC 20 by default; value 40 -> pattern 6 (index 5); other CCs leave it alone
+        juce::AudioBuffer<float> buffer(2, kBlock);
+        juce::MidiBuffer midi;
+        midi.addEvent(juce::MidiMessage::controllerEvent(1, 20, 40), 0);
+        midi.addEvent(juce::MidiMessage::controllerEvent(1, 30, 127), 1);
+        s.processBlock(buffer, midi);
+        CHECK(s.seqPatternIndex(0) == 5 && s.seqPatternIndex(2) == 0, "CC select: seq1 %d seq3 %d", s.seqPatternIndex(0),
+              s.seqPatternIndex(2));
+        CHECK(params::seqPatternFromCc(0) == 0 && params::seqPatternFromCc(7) == 0 && params::seqPatternFromCc(8) == 1
+                  && params::seqPatternFromCc(127) == 15,
+              "CC value mapping");
+        setParam(s, params::seqId(3, "cc"), 0.0f); // off
+        juce::MidiBuffer cc;
+        cc.addEvent(juce::MidiMessage::controllerEvent(1, 22, 127), 0);
+        s.processBlock(buffer, cc);
+        CHECK(s.seqPatternIndex(2) == 0, "CC off is ignored");
+
+        juce::MemoryBlock saved;
+        s.getStateInformation(saved);
+        ModerProcessor r;
+        r.setStateInformation(saved.getData(), static_cast<int>(saved.getSize()));
+        CHECK(r.seqPattern(0, 5) == s.seqPattern(0, 5) && r.seqPattern(2, 15)[0] == 0.0f
+                  && r.seqPattern(1, 3) == ModerProcessor::defaultSeqPattern() && r.seqPatternIndex(0) == 5,
+              "patterns not restored");
     }
 
     if (failures == 0)

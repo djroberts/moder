@@ -1,5 +1,6 @@
 #include "PluginProcessor.h"
 
+#include "ModDestinations.h"
 #include "Parameters.h"
 #include "PluginEditor.h"
 
@@ -7,11 +8,30 @@
 #include <cctype>
 #include <cstring>
 #include <filesystem>
+#include <cmath>
 
 namespace {
 
-constexpr int kOsc = 1;
 constexpr const char* kPresetPrefix = "@presets/";
+
+// Log-frequency range lo..hi Hz (knob travel is even per octave).
+juce::NormalisableRange<float> hzRange(float lo, float hi) {
+    const float ratio = std::log(hi / lo);
+    return {lo, hi, [lo, ratio](float, float, float v) { return lo * std::exp(ratio * v); },
+            [lo, ratio](float, float, float hz) { return std::log(std::max(hz, lo) / lo) / ratio; }};
+}
+
+// Log range lo..hi (even travel per ratio), for non-Hz values (ratios, LFO rates).
+juce::NormalisableRange<float> logRange(float lo, float hi) { return hzRange(lo, hi); }
+
+juce::String hzText(float hz) {
+    return hz >= 1000.0f ? juce::String(hz / 1000.0f, hz >= 10000.0f ? 1 : 2) + " kHz" : juce::String(juce::roundToInt(hz)) + " Hz";
+}
+
+float hzFromText(const juce::String& t) {
+    const float v = t.getFloatValue();
+    return t.containsIgnoreCase("k") ? v * 1000.0f : v;
+}
 
 using Attr = juce::AudioParameterFloatAttributes;
 
@@ -76,60 +96,293 @@ BasicSource basicSource(int shape, float width, int model) {
 
 } // namespace
 
+// An automation slot: 0..1 for the host, named after the insert setting it drives ("A1 Osc 1 LP 24 (1)
+// Cutoff", or "A1 (unassigned)"). The name changes with the assignment; the host is told to re-read it.
+class ModerProcessor::AutomationParameter final : public juce::AudioParameterFloat {
+public:
+    explicit AutomationParameter(int index)
+        : juce::AudioParameterFloat(juce::ParameterID{params::autoId(index), 3}, "A" + juce::String(index + 1),
+                                    juce::NormalisableRange<float>{0.0f, 1.0f}, 0.0f),
+          index_(index) {}
+
+    juce::String getName(int maximumLength) const override {
+        const juce::ScopedLock lock(nameLock_);
+        return label_.substring(0, maximumLength);
+    }
+    void setLabel(const juce::String& what) {
+        const juce::ScopedLock lock(nameLock_);
+        label_ = "A" + juce::String(index_ + 1) + " " + (what.isEmpty() ? juce::String("(unassigned)") : what);
+    }
+
+private:
+    const int index_;
+    juce::CriticalSection nameLock_;
+    juce::String label_ = "A" + juce::String(index_ + 1) + " (unassigned)";
+};
+
 ModerProcessor::ModerProcessor()
     : AudioProcessor(BusesProperties().withOutput("Output", juce::AudioChannelSet::stereo(), true)),
       apvts_(*this, nullptr, "MODER", createLayout()) {
-    auto raw = [this](const juce::String& id) { return apvts_.getRawParameterValue(id); };
+    auto raw = [this](const juce::String& id) {
+        auto* v = apvts_.getRawParameterValue(id);
+        jassert(v != nullptr);
+        return v;
+    };
 
-    octave_ = raw(params::oscId(kOsc, "octave"));
-    semitones_ = raw(params::oscId(kOsc, "semi"));
-    fine_ = raw(params::oscId(kOsc, "fine"));
-    for (int s = 0; s < moder::kNumGeneratorSlots; ++s) {
-        auto& p = slots_[static_cast<size_t>(s)];
-        p.type = raw(params::slotId(kOsc, s, "type"));
-        p.shape = raw(params::slotId(kOsc, s, "shape"));
-        p.index = raw(params::slotId(kOsc, s, "index"));
-        p.level = raw(params::slotId(kOsc, s, "level"));
-        p.model = raw(params::slotId(kOsc, s, "model"));
-        p.pan = raw(params::slotId(kOsc, s, "pan"));
-        p.octave = raw(params::slotId(kOsc, s, "octave"));
-        p.semitones = raw(params::slotId(kOsc, s, "semitones"));
-        p.phase = raw(params::slotId(kOsc, s, "phase"));
-        p.width = raw(params::slotId(kOsc, s, "width"));
-        p.unison = raw(params::slotId(kOsc, s, "unison"));
-        p.detune = raw(params::slotId(kOsc, s, "detune"));
-        p.blend = raw(params::slotId(kOsc, s, "blend"));
-        p.spread = raw(params::slotId(kOsc, s, "spread"));
-        p.stackOn = raw(params::slotId(kOsc, s, "stack_on"));
-        p.stack = raw(params::slotId(kOsc, s, "stack"));
-        p.stackInterval = raw(params::slotId(kOsc, s, "stack_interval"));
-        p.stackDirection = raw(params::slotId(kOsc, s, "stack_direction"));
-        p.stackAssign = raw(params::slotId(kOsc, s, "stack_assign"));
-        p.detuneCurve = raw(params::slotId(kOsc, s, "detune_curve"));
-        p.phaseRand = raw(params::slotId(kOsc, s, "unison_phase"));
+    for (int o = 1; o <= params::kNumOscs; ++o) {
+        auto& op = osc_[static_cast<size_t>(o - 1)];
+        op.octave = raw(params::oscId(o, "octave"));
+        op.semitones = raw(params::oscId(o, "semi"));
+        op.fine = raw(params::oscId(o, "fine"));
+        op.level = raw(params::oscId(o, "level"));
+        op.lanes = raw(params::oscLanesId(o));
+        op.ampEnv = raw(params::oscAmpEnvId(o));
+        for (int l = 0; l < params::kNumLanes; ++l)
+            op.sends[static_cast<size_t>(l)] = raw(params::oscSendId(o, l));
+    }
+    for (int key = 0; key < params::kNumSlotKeys; ++key) {
+        auto& p = slots_[static_cast<size_t>(key)];
+        p.type = raw(params::keyId(key, "type"));
+        p.lanes = raw(params::keyId(key, "lanes"));
+        for (int l = 0; l < params::kNumLanes; ++l)
+            p.sends[static_cast<size_t>(l)] = raw(params::slotSendId(params::keyOsc(key), params::keySlot(key), l));
+        p.shape = raw(params::keyId(key, "shape"));
+        p.index = raw(params::keyId(key, "index"));
+        p.level = raw(params::keyId(key, "level"));
+        p.model = raw(params::keyId(key, "model"));
+        p.pan = raw(params::keyId(key, "pan"));
+        p.octave = raw(params::keyId(key, "octave"));
+        p.semitones = raw(params::keyId(key, "semitones"));
+        p.phase = raw(params::keyId(key, "phase"));
+        p.width = raw(params::keyId(key, "width"));
+        p.unison = raw(params::keyId(key, "unison"));
+        p.detune = raw(params::keyId(key, "detune"));
+        p.blend = raw(params::keyId(key, "blend"));
+        p.spread = raw(params::keyId(key, "spread"));
+        p.stackOn = raw(params::keyId(key, "stack_on"));
+        p.stack = raw(params::keyId(key, "stack"));
+        p.stackInterval = raw(params::keyId(key, "stack_interval"));
+        p.stackDirection = raw(params::keyId(key, "stack_direction"));
+        p.stackAssign = raw(params::keyId(key, "stack_assign"));
+        p.detuneCurve = raw(params::keyId(key, "detune_curve"));
+        p.phaseRand = raw(params::keyId(key, "unison_phase"));
         for (int w = 0; w < moder::kNumWarpStages; ++w) {
-            p.warpMode[static_cast<size_t>(w)] = raw(params::warpModeId(kOsc, s, w));
-            p.warpAmount[static_cast<size_t>(w)] = raw(params::warpAmountId(kOsc, s, w));
-            p.warpSecond[static_cast<size_t>(w)] = raw(params::warpSecondId(kOsc, s, w));
-            p.warpSource[static_cast<size_t>(w)] = raw(params::warpSourceId(kOsc, s, w));
+            p.warpMode[static_cast<size_t>(w)] = raw(params::warpModeId(key, w));
+            p.warpAmount[static_cast<size_t>(w)] = raw(params::warpAmountId(key, w));
+            p.warpSecond[static_cast<size_t>(w)] = raw(params::warpSecondId(key, w));
+            p.warpSource[static_cast<size_t>(w)] = raw(params::warpSourceId(key, w));
         }
-        p.oversample = raw(params::slotId(kOsc, s, "oversample"));
-        p.noiseType = raw(params::slotId(kOsc, s, "noise_type"));
-        p.noiseTone = raw(params::slotId(kOsc, s, "noise_tone"));
-        p.noiseKeyTrack = raw(params::slotId(kOsc, s, "noise_keytrack"));
+        p.oversample = raw(params::keyId(key, "oversample"));
+        p.noiseType = raw(params::keyId(key, "noise_type"));
+        p.noiseTone = raw(params::keyId(key, "noise_tone"));
+        p.noiseKeyTrack = raw(params::keyId(key, "noise_keytrack"));
+        p.fmAmount = raw(params::keyId(key, "fm_amount"));
+        p.fmFeedback = raw(params::keyId(key, "fm_feedback"));
+    }
+    for (int path = 0; path < params::kNumPaths; ++path) {
+        auto& pp = paths_[static_cast<size_t>(path)];
+        for (int lane = 0; lane < params::kNumLanes; ++lane) {
+            auto& lp = pp.lanes[static_cast<size_t>(lane)];
+            lp.volume = raw(params::laneId(path, lane, "volume"));
+            lp.pan = raw(params::laneId(path, lane, "pan"));
+            lp.output = raw(params::laneId(path, lane, "out"));
+        }
+    }
+    for (int bus = 0; bus < params::kNumFxBuses; ++bus) {
+        auto& bp = buses_[static_cast<size_t>(bus)];
+        bp.volume = raw(params::busId(bus, "volume"));
+        bp.pan = raw(params::busId(bus, "pan"));
+    }
+    for (int path = 0; path < params::kNumPaths; ++path) {
+        auto& pp = paths_[static_cast<size_t>(path)];
+        for (int k = 0; k < moder::kInsertsPerPath; ++k) {
+            auto& ip = pp.inserts[static_cast<size_t>(k)];
+            auto& v = fx_[static_cast<size_t>(path)][static_cast<size_t>(k)].v;
+            auto f = [&v](int field) { return &v[static_cast<size_t>(field)]; };
+            ip.kind = f(params::FieldKind);
+            ip.filterType = f(params::FieldFilter);
+            ip.cutoff = f(params::FieldCutoff);
+            ip.res = f(params::FieldRes);
+            ip.drive = f(params::FieldDrive);
+            ip.keyTrack = f(params::FieldKeyTrack);
+            ip.shaperMode = f(params::FieldShaperMode);
+            ip.smooth = f(params::FieldSmooth);
+            ip.floor = f(params::FieldFloor);
+            ip.pre = f(params::FieldPre);
+            ip.post = f(params::FieldPost);
+            ip.mix = f(params::FieldMix);
+            ip.distMode = f(params::FieldDistMode);
+            ip.distDrive = f(params::FieldDistDrive);
+            ip.distShape = f(params::FieldDistShape);
+            ip.distOut = f(params::FieldDistOut);
+            ip.ringMode = f(params::FieldRingMode);
+            ip.ringTrack = f(params::FieldRingTrack);
+            ip.ringRatio = f(params::FieldRingRatio);
+            ip.ringHz = f(params::FieldRingHz);
+            ip.resMode = f(params::FieldResMode);
+            ip.resTune = f(params::FieldResTune);
+            ip.resDecay = f(params::FieldResDecay);
+            ip.resBright = f(params::FieldResBright);
+            ip.flRate = f(params::FieldFlRate);
+            ip.flDepth = f(params::FieldFlDepth);
+            ip.flDelay = f(params::FieldFlDelay);
+            ip.flFeedback = f(params::FieldFlFeedback);
+            ip.fmVowel = f(params::FieldFmVowel);
+            ip.fmShift = f(params::FieldFmShift);
+            ip.fmSharp = f(params::FieldFmSharp);
+        }
+    }
+
+    fieldTemplates_ = makeInsertFieldTemplates();
+    fmTemplates_ = makeFmFieldTemplates();
+    clearFm();
+    clearInserts();
+    clearBusFx();
+    for (int i = 0; i < params::kNumAutomationSlots; ++i) {
+        autoParams_[static_cast<size_t>(i)] = dynamic_cast<AutomationParameter*>(apvts_.getParameter(params::autoId(i)));
+        autoTarget_[static_cast<size_t>(i)].store(-1);
     }
 
     warpPoller_.startTimerHz(30);
 
-    attack_ = raw(params::envId(1, "attack"));
-    hold_ = raw(params::envId(1, "hold"));
-    decay_ = raw(params::envId(1, "decay"));
-    sustain_ = raw(params::envId(1, "sustain"));
-    release_ = raw(params::envId(1, "release"));
-    attackCurve_ = raw(params::envId(1, "attack_curve"));
-    decayCurve_ = raw(params::envId(1, "decay_curve"));
-    releaseCurve_ = raw(params::envId(1, "release_curve"));
+    for (int e = 1; e <= params::kNumEnvs; ++e) {
+        auto& ep = envs_[static_cast<size_t>(e - 1)];
+        ep.attack = raw(params::envId(e, "attack"));
+        ep.hold = raw(params::envId(e, "hold"));
+        ep.decay = raw(params::envId(e, "decay"));
+        ep.sustain = raw(params::envId(e, "sustain"));
+        ep.release = raw(params::envId(e, "release"));
+        ep.amount = raw(params::envId(e, "amount"));
+        ep.attackCurve = raw(params::envId(e, "attack_curve"));
+        ep.decayCurve = raw(params::envId(e, "decay_curve"));
+        ep.releaseCurve = raw(params::envId(e, "release_curve"));
+    }
+    for (int l = 1; l <= params::kNumLfos; ++l) {
+        auto& lp = lfos_[static_cast<size_t>(l - 1)];
+        lp.shape = raw(params::lfoId(l, "shape"));
+        lp.rate = raw(params::lfoId(l, "rate"));
+        lp.sync = raw(params::lfoId(l, "sync"));
+        lp.division = raw(params::lfoId(l, "division"));
+        lp.trigger = raw(params::lfoId(l, "trigger"));
+        lp.phase = raw(params::lfoId(l, "phase"));
+        lp.delay = raw(params::lfoId(l, "delay"));
+        lp.fade = raw(params::lfoId(l, "fade"));
+        lp.smooth = raw(params::lfoId(l, "smooth"));
+        lp.amount = raw(params::lfoId(l, "amount"));
+    }
+    for (int q = 1; q <= params::kNumSeqs; ++q) {
+        auto& sp = seqs_[static_cast<size_t>(q - 1)];
+        sp.pattern = raw(params::seqId(q, "pattern"));
+        seqPatternParams_[static_cast<size_t>(q - 1)] = apvts_.getParameter(params::seqId(q, "pattern"));
+        sp.cc = raw(params::seqId(q, "cc"));
+        sp.length = raw(params::seqId(q, "length"));
+        sp.rate = raw(params::seqId(q, "rate"));
+        sp.sync = raw(params::seqId(q, "sync"));
+        sp.division = raw(params::seqId(q, "division"));
+        sp.trigger = raw(params::seqId(q, "trigger"));
+        sp.swing = raw(params::seqId(q, "swing"));
+        sp.glide = raw(params::seqId(q, "glide"));
+        sp.amount = raw(params::seqId(q, "amount"));
+    }
+    for (int m = 0; m < params::kNumModSlots; ++m) {
+        auto& mp = modSlots_[static_cast<size_t>(m)];
+        mp.source = raw(params::modId(m, "src"));
+        mp.amount = raw(params::modId(m, "amt"));
+        mp.bipolar = raw(params::modId(m, "bipolar"));
+        mp.on = raw(params::modId(m, "on"));
+    }
     masterDb_ = raw(params::masterLevel);
+    voiceMode_ = raw(params::voiceMode);
+    glideTime_ = raw(params::glideTime);
+    glideAlways_ = raw(params::glideAlways);
+    loadSeqPatternsFromState(); // the defaults
+}
+
+moder::AhdsrEnvelope::Parameters ModerProcessor::EnvParams::read() const {
+    moder::AhdsrEnvelope::Parameters e;
+    e.attack = attack->load() * 0.001f; // ms -> s
+    e.hold = hold->load() * 0.001f;
+    e.decay = decay->load() * 0.001f;
+    e.sustain = sustain->load();
+    e.release = release->load() * 0.001f;
+    e.attackCurve = attackCurve->load();
+    e.decayCurve = decayCurve->load();
+    e.releaseCurve = releaseCurve->load();
+    return e;
+}
+
+// The settings of one insert, as unregistered parameters (ids = field names, in params::InsertField order):
+// they give the store its ranges, defaults, value texts and choices.
+std::vector<std::unique_ptr<juce::RangedAudioParameter>> ModerProcessor::makeInsertFieldTemplates() {
+    using namespace juce;
+    std::vector<std::unique_ptr<RangedAudioParameter>> out;
+    const auto percent = percentAttr();
+    const auto hzAttr = Attr().withStringFromValueFunction([](float v, int) { return hzText(v); })
+                            .withValueFromStringFunction([](const String& t) { return hzFromText(t); });
+    const auto dbAttr = Attr().withStringFromValueFunction([](float v, int) { return (v > 0.04f ? "+" : "") + String(v, 1) + " dB"; });
+    const auto signedPct = Attr().withStringFromValueFunction([](float v, int) {
+                                     const int pct = roundToInt(v * 100.0f);
+                                     return (pct > 0 ? "+" : "") + String(pct) + " %";
+                                 }).withValueFromStringFunction([](const String& t) { return t.getFloatValue() / 100.0f; });
+        out.push_back(std::make_unique<AudioParameterChoice>(ParameterID{"kind", 1}, "Type", params::insertKinds, params::KindOff));
+        out.push_back(std::make_unique<AudioParameterFloat>(ParameterID{"mix", 1}, "Mix", NormalisableRange<float>{0.0f, 1.0f}, 1.0f, percent));
+        // filter
+        out.push_back(std::make_unique<AudioParameterChoice>(ParameterID{"filter", 1}, "Filter Type", params::filterTypes,
+                                                          params::kDefaultFilterType));
+        out.push_back(std::make_unique<AudioParameterFloat>(ParameterID{"cutoff", 1}, "Cutoff", hzRange(20.0f, 20000.0f), 2000.0f, hzAttr));
+        out.push_back(std::make_unique<AudioParameterFloat>(ParameterID{"res", 1}, "Resonance", NormalisableRange<float>{0.0f, 1.0f}, 0.0f, percent));
+        out.push_back(std::make_unique<AudioParameterFloat>(ParameterID{"drive", 1}, "Drive", NormalisableRange<float>{0.0f, 1.0f}, 0.0f, percent));
+        out.push_back(std::make_unique<AudioParameterFloat>(ParameterID{"keytrack", 1}, "Key Track", NormalisableRange<float>{0.0f, 1.0f}, 0.0f, percent));
+        // shaper
+        out.push_back(std::make_unique<AudioParameterChoice>(ParameterID{"shaper_mode", 1}, "Shaper Mode", params::shaperModes, 0));
+        out.push_back(std::make_unique<AudioParameterFloat>(ParameterID{"smooth", 1}, "Shaper Smooth", NormalisableRange<float>{0.0f, 1.0f}, 0.0f, percent));
+        out.push_back(std::make_unique<AudioParameterFloat>(ParameterID{"floor", 1}, "Shaper Floor", NormalisableRange<float>{-96.0f, -12.0f, 0.1f}, -54.0f,
+                                                         Attr().withStringFromValueFunction([](float v, int) { return String(roundToInt(v)) + " dB"; })));
+        out.push_back(std::make_unique<AudioParameterFloat>(ParameterID{"pre", 1}, "Shaper Pre Gain", NormalisableRange<float>{-24.0f, 24.0f, 0.1f}, 0.0f, dbAttr));
+        out.push_back(std::make_unique<AudioParameterFloat>(ParameterID{"post", 1}, "Shaper Post Gain", NormalisableRange<float>{-24.0f, 24.0f, 0.1f}, 0.0f, dbAttr));
+        // distortion
+        out.push_back(std::make_unique<AudioParameterChoice>(ParameterID{"dist_mode", 1}, "Distortion Mode", params::distortionModes, 0));
+        out.push_back(std::make_unique<AudioParameterFloat>(ParameterID{"dist_drive", 1}, "Distortion Drive", NormalisableRange<float>{0.0f, 48.0f, 0.1f}, 12.0f, dbAttr));
+        out.push_back(std::make_unique<AudioParameterFloat>(ParameterID{"dist_shape", 1}, "Distortion Shape", NormalisableRange<float>{-1.0f, 1.0f}, 0.0f, signedPct));
+        out.push_back(std::make_unique<AudioParameterFloat>(ParameterID{"dist_out", 1}, "Distortion Output", NormalisableRange<float>{-24.0f, 12.0f, 0.1f}, 0.0f, dbAttr));
+        // ring modulator / frequency shifter
+        out.push_back(std::make_unique<AudioParameterChoice>(ParameterID{"ring_mode", 1}, "Ring Mode", params::ringModes, 0));
+        out.push_back(std::make_unique<AudioParameterChoice>(ParameterID{"ring_track", 1}, "Ring Carrier", params::ringTracks, 0));
+        out.push_back(std::make_unique<AudioParameterFloat>(ParameterID{"ring_ratio", 1}, "Ring Ratio", logRange(0.125f, 16.0f), 1.0f,
+                                                         Attr().withStringFromValueFunction([](float v, int) {
+                                                             return String(v, v < 1.0f ? 3 : 2) + String::fromUTF8(" \xc3\x97");
+                                                         })));
+        out.push_back(std::make_unique<AudioParameterFloat>(ParameterID{"ring_hz", 1}, "Ring Frequency", hzRange(1.0f, 5000.0f), 100.0f,
+                                                         Attr().withStringFromValueFunction([](float v, int) {
+                                                             return v < 10.0f ? String(v, 2) + " Hz" : hzText(v);
+                                                         }).withValueFromStringFunction([](const String& t) { return hzFromText(t); })));
+        // resonator
+        const auto semis = Attr().withStringFromValueFunction([](float v, int) {
+                                     return (v > 0.04f ? "+" : "") + String(v, 1) + " st";
+                                 }).withValueFromStringFunction([](const String& t) { return t.getFloatValue(); });
+        const auto msAttr = Attr().withStringFromValueFunction([](float v, int) {
+                                      return v >= 1000.0f ? String(v / 1000.0f, 2) + " s" : String(v, v < 10.0f ? 2 : v < 100.0f ? 1 : 0) + " ms";
+                                  }).withValueFromStringFunction([](const String& t) {
+                                      return t.containsIgnoreCase("ms") || !t.containsIgnoreCase("s") ? t.getFloatValue() : t.getFloatValue() * 1000.0f;
+                                  });
+        out.push_back(std::make_unique<AudioParameterChoice>(ParameterID{"rs_mode", 1}, "Resonator Mode", params::resonatorModes, 0));
+        out.push_back(std::make_unique<AudioParameterFloat>(ParameterID{"rs_tune", 1}, "Resonator Tune", NormalisableRange<float>{-24.0f, 24.0f}, 0.0f, semis));
+        out.push_back(std::make_unique<AudioParameterFloat>(ParameterID{"rs_decay", 1}, "Resonator Decay", logRange(10.0f, 5000.0f), 400.0f, msAttr));
+        out.push_back(std::make_unique<AudioParameterFloat>(ParameterID{"rs_bright", 1}, "Resonator Bright", NormalisableRange<float>{0.0f, 1.0f}, 0.5f, percent));
+        // flanger
+        out.push_back(std::make_unique<AudioParameterFloat>(ParameterID{"fl_rate", 1}, "Flanger Rate", logRange(0.02f, 10.0f), 0.3f,
+                                                         Attr().withStringFromValueFunction([](float v, int) { return String(v, v < 1.0f ? 2 : 1) + " Hz"; })
+                                                             .withValueFromStringFunction([](const String& t) { return t.getFloatValue(); })));
+        out.push_back(std::make_unique<AudioParameterFloat>(ParameterID{"fl_depth", 1}, "Flanger Depth", NormalisableRange<float>{0.0f, 1.0f}, 0.6f, percent));
+        out.push_back(std::make_unique<AudioParameterFloat>(ParameterID{"fl_delay", 1}, "Flanger Delay", logRange(0.1f, 15.0f), 2.0f, msAttr));
+        out.push_back(std::make_unique<AudioParameterFloat>(ParameterID{"fl_feedback", 1}, "Flanger Feedback", NormalisableRange<float>{-1.0f, 1.0f}, 0.5f, signedPct));
+        // formant
+        out.push_back(std::make_unique<AudioParameterFloat>(ParameterID{"fm_vowel", 1}, "Formant Vowel", NormalisableRange<float>{0.0f, 4.0f}, 0.0f,
+                                                         Attr().withStringFromValueFunction([](float v, int) { return params::vowelText(v); })));
+        out.push_back(std::make_unique<AudioParameterFloat>(ParameterID{"fm_shift", 1}, "Formant Shift", NormalisableRange<float>{-12.0f, 12.0f}, 0.0f, semis));
+        out.push_back(std::make_unique<AudioParameterFloat>(ParameterID{"fm_sharp", 1}, "Formant Sharpness", NormalisableRange<float>{0.0f, 1.0f}, 0.35f, percent));
+    jassert(out.size() == static_cast<size_t>(params::kNumInsertFields));
+    return out;
 }
 
 juce::AudioProcessorValueTreeState::ParameterLayout ModerProcessor::createLayout() {
@@ -142,31 +395,49 @@ juce::AudioProcessorValueTreeState::ParameterLayout ModerProcessor::createLayout
         return pct == 0 ? String("Linear") : (pct > 0 ? "+" : "") + String(pct) + " %";
     });
     const auto signedInts = AudioParameterIntAttributes().withStringFromValueFunction([](int v, int) { return signedInt(v); });
+    const auto laneMask = AudioParameterIntAttributes().withStringFromValueFunction([](int v, int) { return params::laneMaskText(v); });
 
-    // Oscillator 1
+    // Oscillators. Osc 1 keeps parameter version 1; the oscillators added later are version 2.
+    for (int kOsc = 1; kOsc <= params::kNumOscs; ++kOsc) {
+    const int version = kOsc == 1 ? 1 : 2;
+    auto pid = [version](const String& id) { return ParameterID{id, version}; };
     const String osc = "Osc " + String(kOsc) + " ";
-    layout.add(std::make_unique<AudioParameterInt>(ParameterID{params::oscId(kOsc, "octave"), 1}, osc + "Octave", -4, 4, 0, signedInts));
-    layout.add(std::make_unique<AudioParameterInt>(ParameterID{params::oscId(kOsc, "semi"), 1}, osc + "Step", -12, 12, 0, signedInts));
-    layout.add(std::make_unique<AudioParameterFloat>(ParameterID{params::oscId(kOsc, "fine"), 1}, osc + "Fine",
+    layout.add(std::make_unique<AudioParameterInt>(pid(params::oscId(kOsc, "octave")), osc + "Octave", -4, 4, 0, signedInts));
+    layout.add(std::make_unique<AudioParameterInt>(pid(params::oscId(kOsc, "semi")), osc + "Step", -12, 12, 0, signedInts));
+    layout.add(std::make_unique<AudioParameterFloat>(pid(params::oscId(kOsc, "fine")), osc + "Fine",
                                                      NormalisableRange<float>{-100.0f, 100.0f, 0.1f}, 0.0f,
                                                      Attr().withStringFromValueFunction([](float v, int) {
                                                          return (v > 0.04f ? "+" : "") + String(v, 1) + " ct";
                                                      })));
+    layout.add(std::make_unique<AudioParameterFloat>(ParameterID{params::oscId(kOsc, "level"), 2}, osc + "Level",
+                                                     NormalisableRange<float>{0.0f, 1.0f}, 1.0f, percent));
+    layout.add(std::make_unique<AudioParameterInt>(ParameterID{params::oscLanesId(kOsc), 2}, osc + "Voice Lanes", 0, params::kAllLanes, 1,
+                                                   laneMask));
+    layout.add(std::make_unique<AudioParameterChoice>(ParameterID{params::oscAmpEnvId(kOsc), 4}, osc + "Amp Envelope",
+                                                      params::ampEnvChoices, 0));
+    for (int l = 0; l < params::kNumLanes; ++l)
+        layout.add(std::make_unique<AudioParameterFloat>(ParameterID{params::oscSendId(kOsc, l), 3}, osc + "Voice Lane " + String(l + 1) + " Send",
+                                                         NormalisableRange<float>{0.0f, 1.0f}, 1.0f, percent));
 
     for (int s = 0; s < moder::kNumGeneratorSlots; ++s) {
         const String slot = osc + "Slot " + String(s + 1) + " ";
-        layout.add(std::make_unique<AudioParameterChoice>(ParameterID{params::slotId(kOsc, s, "type"), 1}, slot + "Type",
+        layout.add(std::make_unique<AudioParameterChoice>(pid(params::slotId(kOsc, s, "type")), slot + "Type",
                                                           params::generatorTypes,
-                                                          s == 0 ? params::TypeBasic : params::TypeOff));
-        layout.add(std::make_unique<AudioParameterChoice>(ParameterID{params::slotId(kOsc, s, "shape"), 1}, slot + "Shape",
+                                                          s == 0 && kOsc == 1 ? params::TypeBasic : params::TypeOff));
+        layout.add(std::make_unique<AudioParameterInt>(ParameterID{params::slotLanesId(kOsc, s), 2}, slot + "Lanes", 0, params::kAllLanes, 1,
+                                                       laneMask));
+        for (int l = 0; l < params::kNumLanes; ++l)
+            layout.add(std::make_unique<AudioParameterFloat>(ParameterID{params::slotSendId(kOsc, s, l), 3},
+                                                             slot + "Lane " + String(l + 1) + " Send", NormalisableRange<float>{0.0f, 1.0f}, 1.0f, percent));
+        layout.add(std::make_unique<AudioParameterChoice>(pid(params::slotId(kOsc, s, "shape")), slot + "Shape",
                                                           params::basicShapes, 1));
-        layout.add(std::make_unique<AudioParameterFloat>(ParameterID{params::slotId(kOsc, s, "index"), 1}, slot + "Index",
+        layout.add(std::make_unique<AudioParameterFloat>(pid(params::slotId(kOsc, s, "index")), slot + "Index",
                                                          NormalisableRange<float>{0.0f, 1.0f}, 0.0f, percent));
-        layout.add(std::make_unique<AudioParameterFloat>(ParameterID{params::slotId(kOsc, s, "level"), 1}, slot + "Level",
+        layout.add(std::make_unique<AudioParameterFloat>(pid(params::slotId(kOsc, s, "level")), slot + "Level",
                                                          NormalisableRange<float>{0.0f, 1.0f}, 1.0f, percent));
-        layout.add(std::make_unique<AudioParameterChoice>(ParameterID{params::slotId(kOsc, s, "model"), 1}, slot + "Model",
+        layout.add(std::make_unique<AudioParameterChoice>(pid(params::slotId(kOsc, s, "model")), slot + "Model",
                                                           params::analogModels, 0));
-        layout.add(std::make_unique<AudioParameterFloat>(ParameterID{params::slotId(kOsc, s, "pan"), 1}, slot + "Pan",
+        layout.add(std::make_unique<AudioParameterFloat>(pid(params::slotId(kOsc, s, "pan")), slot + "Pan",
                                                          NormalisableRange<float>{-1.0f, 1.0f}, 0.0f,
                                                          Attr().withStringFromValueFunction([](float v, int) { return panText(v); })
                                                              .withValueFromStringFunction([](const String& t) {
@@ -174,96 +445,206 @@ juce::AudioProcessorValueTreeState::ParameterLayout ModerProcessor::createLayout
                                                                  const float amount = u.retainCharacters("0123456789.").getFloatValue() / 100.0f;
                                                                  return u.startsWith("L") ? -amount : u.startsWith("R") ? amount : t.getFloatValue() / 100.0f;
                                                              })));
-        layout.add(std::make_unique<AudioParameterInt>(ParameterID{params::slotId(kOsc, s, "octave"), 1}, slot + "Octave",
+        layout.add(std::make_unique<AudioParameterInt>(pid(params::slotId(kOsc, s, "octave")), slot + "Octave",
                                                        moder::kMinSlotOctave, moder::kMaxSlotOctave, 0, signedInts));
-        layout.add(std::make_unique<AudioParameterInt>(ParameterID{params::slotId(kOsc, s, "semitones"), 1}, slot + "Semitones",
+        layout.add(std::make_unique<AudioParameterInt>(pid(params::slotId(kOsc, s, "semitones")), slot + "Semitones",
                                                        0, moder::kNumSlotSemitones - 1, 0, signedInts));
-        layout.add(std::make_unique<AudioParameterFloat>(ParameterID{params::slotId(kOsc, s, "phase"), 1}, slot + "Phase",
+        layout.add(std::make_unique<AudioParameterFloat>(pid(params::slotId(kOsc, s, "phase")), slot + "Phase",
                                                          NormalisableRange<float>{0.0f, 1.0f}, 0.0f,
                                                          Attr().withStringFromValueFunction([](float v, int) {
                                                              return String(roundToInt(v * 360.0f)) + String::fromUTF8("\xc2\xb0");
                                                          }).withValueFromStringFunction([](const String& t) {
                                                              return t.getFloatValue() / 360.0f;
                                                          })));
-        layout.add(std::make_unique<AudioParameterFloat>(ParameterID{params::slotId(kOsc, s, "width"), 1}, slot + "Pulse Width",
+        layout.add(std::make_unique<AudioParameterFloat>(pid(params::slotId(kOsc, s, "width")), slot + "Pulse Width",
                                                          NormalisableRange<float>{0.01f, 0.99f}, 0.5f, percent));
-        layout.add(std::make_unique<AudioParameterInt>(ParameterID{params::slotId(kOsc, s, "unison"), 1}, slot + "Unison",
+        layout.add(std::make_unique<AudioParameterInt>(pid(params::slotId(kOsc, s, "unison")), slot + "Unison",
                                                        1, moder::kMaxUnison, 1,
                                                        AudioParameterIntAttributes().withStringFromValueFunction([](int v, int) {
                                                            return v == 1 ? String("Off") : String(v) + " voices";
                                                        })));
-        layout.add(std::make_unique<AudioParameterFloat>(ParameterID{params::slotId(kOsc, s, "detune"), 1}, slot + "Unison Detune",
+        layout.add(std::make_unique<AudioParameterFloat>(pid(params::slotId(kOsc, s, "detune")), slot + "Unison Detune",
                                                          NormalisableRange<float>{0.0f, 100.0f, 0.0f, 0.5f}, 20.0f,
                                                          Attr().withStringFromValueFunction([](float v, int) {
                                                              return String(v, 1) + " ct";
                                                          })));
-        layout.add(std::make_unique<AudioParameterFloat>(ParameterID{params::slotId(kOsc, s, "blend"), 1}, slot + "Unison Blend",
+        layout.add(std::make_unique<AudioParameterFloat>(pid(params::slotId(kOsc, s, "blend")), slot + "Unison Blend",
                                                          NormalisableRange<float>{0.0f, 1.0f}, 0.8f, percent));
-        layout.add(std::make_unique<AudioParameterFloat>(ParameterID{params::slotId(kOsc, s, "spread"), 1}, slot + "Unison Spread",
+        layout.add(std::make_unique<AudioParameterFloat>(pid(params::slotId(kOsc, s, "spread")), slot + "Unison Spread",
                                                          NormalisableRange<float>{0.0f, 1.0f}, 1.0f, percent));
-        layout.add(std::make_unique<AudioParameterBool>(ParameterID{params::slotId(kOsc, s, "stack_on"), 1}, slot + "Stack On", false));
-        layout.add(std::make_unique<AudioParameterInt>(ParameterID{params::slotId(kOsc, s, "stack"), 1}, slot + "Stack Pitches",
+        layout.add(std::make_unique<AudioParameterBool>(pid(params::slotId(kOsc, s, "stack_on")), slot + "Stack On", false));
+        layout.add(std::make_unique<AudioParameterInt>(pid(params::slotId(kOsc, s, "stack")), slot + "Stack Pitches",
                                                        1, moder::kMaxStack, 1,
                                                        AudioParameterIntAttributes().withStringFromValueFunction([](int v, int) {
                                                            return "+" + String(v);
                                                        })));
-        layout.add(std::make_unique<AudioParameterChoice>(ParameterID{params::slotId(kOsc, s, "stack_interval"), 1},
+        layout.add(std::make_unique<AudioParameterChoice>(pid(params::slotId(kOsc, s, "stack_interval")),
                                                           slot + "Unison Stack Interval", params::stackIntervals, 0));
-        layout.add(std::make_unique<AudioParameterChoice>(ParameterID{params::slotId(kOsc, s, "stack_direction"), 1},
+        layout.add(std::make_unique<AudioParameterChoice>(pid(params::slotId(kOsc, s, "stack_direction")),
                                                           slot + "Unison Stack Direction", params::stackDirections, 0));
-        layout.add(std::make_unique<AudioParameterChoice>(ParameterID{params::slotId(kOsc, s, "stack_assign"), 1},
+        layout.add(std::make_unique<AudioParameterChoice>(pid(params::slotId(kOsc, s, "stack_assign")),
                                                           slot + "Unison Stack Assign", params::stackAssigns, 0));
-        layout.add(std::make_unique<AudioParameterChoice>(ParameterID{params::slotId(kOsc, s, "detune_curve"), 1},
+        layout.add(std::make_unique<AudioParameterChoice>(pid(params::slotId(kOsc, s, "detune_curve")),
                                                           slot + "Unison Detune Curve", params::detuneCurves, 0));
-        layout.add(std::make_unique<AudioParameterFloat>(ParameterID{params::slotId(kOsc, s, "unison_phase"), 1},
+        layout.add(std::make_unique<AudioParameterFloat>(pid(params::slotId(kOsc, s, "unison_phase")),
                                                          slot + "Unison Phase Random", NormalisableRange<float>{0.0f, 1.0f}, 1.0f, percent));
         for (int w = 0; w < moder::kNumWarpStages; ++w) {
-            layout.add(std::make_unique<AudioParameterChoice>(ParameterID{params::warpModeId(kOsc, s, w), 1},
+            layout.add(std::make_unique<AudioParameterChoice>(pid(params::warpModeId(kOsc, s, w)),
                                                               slot + "Warp " + String(w + 1) + " Mode", params::warpModes, 0));
-            layout.add(std::make_unique<AudioParameterFloat>(ParameterID{params::warpAmountId(kOsc, s, w), 1},
+            layout.add(std::make_unique<AudioParameterFloat>(pid(params::warpAmountId(kOsc, s, w)),
                                                              slot + "Warp " + String(w + 1) + " Amount",
                                                              NormalisableRange<float>{0.0f, 1.0f}, 0.5f, percent));
-            layout.add(std::make_unique<AudioParameterFloat>(ParameterID{params::warpSecondId(kOsc, s, w), 1},
+            layout.add(std::make_unique<AudioParameterFloat>(pid(params::warpSecondId(kOsc, s, w)),
                                                              slot + "Warp " + String(w + 1) + " Second",
                                                              NormalisableRange<float>{0.0f, 1.0f}, 0.5f, percent));
-            layout.add(std::make_unique<AudioParameterChoice>(ParameterID{params::warpSourceId(kOsc, s, w), 1},
+            layout.add(std::make_unique<AudioParameterChoice>(pid(params::warpSourceId(kOsc, s, w)),
                                                               slot + "Warp " + String(w + 1) + " Source", params::warpSources,
                                                               juce::jmax(0, s - 1)));
         }
         for (int m = 0; m < moder::kNumMoods; ++m)
-            layout.add(std::make_unique<AudioParameterFloat>(ParameterID{params::moodId(kOsc, s, m), 1},
+            layout.add(std::make_unique<AudioParameterFloat>(pid(params::moodId(kOsc, s, m)),
                                                              slot + "Mood " + params::moodNames[m],
                                                              NormalisableRange<float>{-1.0f, 1.0f}, 0.0f,
                                                              Attr().withStringFromValueFunction([](float v, int) {
                                                                  return (v > 0.004f ? "+" : "") + String(roundToInt(v * 100.0f)) + " %";
                                                              })));
-        layout.add(std::make_unique<AudioParameterChoice>(ParameterID{params::slotId(kOsc, s, "oversample"), 1},
+        layout.add(std::make_unique<AudioParameterChoice>(pid(params::slotId(kOsc, s, "oversample")),
                                                           slot + "Warp Oversampling", params::oversampleModes,
                                                           params::kDefaultOversample));
         // Noise generator (octave / semitones of the slot are its rate offset, in plain semitone steps)
-        layout.add(std::make_unique<AudioParameterChoice>(ParameterID{params::slotId(kOsc, s, "noise_type"), 1}, slot + "Noise Type",
+        layout.add(std::make_unique<AudioParameterChoice>(pid(params::slotId(kOsc, s, "noise_type")), slot + "Noise Type",
                                                           params::noiseTypes, 0));
-        layout.add(std::make_unique<AudioParameterFloat>(ParameterID{params::slotId(kOsc, s, "noise_tone"), 1}, slot + "Noise Tone",
+        layout.add(std::make_unique<AudioParameterFloat>(pid(params::slotId(kOsc, s, "noise_tone")), slot + "Noise Tone",
                                                          NormalisableRange<float>{-1.0f, 1.0f}, 0.0f,
                                                          Attr().withStringFromValueFunction([](float v, int) {
                                                              const int pct = roundToInt(v * 100.0f);
                                                              return pct == 0 ? String("Flat") : (pct < 0 ? "Dark " : "Bright ") + String(std::abs(pct)) + " %";
                                                          })));
-        layout.add(std::make_unique<AudioParameterFloat>(ParameterID{params::slotId(kOsc, s, "noise_keytrack"), 1}, slot + "Noise Key Track",
+        layout.add(std::make_unique<AudioParameterFloat>(pid(params::slotId(kOsc, s, "noise_keytrack")), slot + "Noise Key Track",
                                                          NormalisableRange<float>{0.0f, 1.0f}, 0.0f, percent));
+        // FM generator: the two macros (the operators live in the FM store, see fmValue)
+        layout.add(std::make_unique<AudioParameterFloat>(ParameterID{params::slotId(kOsc, s, "fm_amount"), 6}, slot + "FM Amount",
+                                                         NormalisableRange<float>{0.0f, 1.0f}, 1.0f, percent));
+        layout.add(std::make_unique<AudioParameterFloat>(ParameterID{params::slotId(kOsc, s, "fm_feedback"), 6}, slot + "FM Feedback",
+                                                         NormalisableRange<float>{0.0f, 1.0f}, 1.0f, percent));
+    }
+    } // oscillators
+
+    // Host automation slots: each drives one insert setting (assigned from the UI) and takes its name
+    for (int i = 0; i < params::kNumAutomationSlots; ++i)
+        layout.add(std::make_unique<AutomationParameter>(i));
+
+    // Paths: four lanes per oscillator and for the voice (version 2); their inserts are not parameters
+    const auto signedPct = Attr().withStringFromValueFunction([](float v, int) {
+                                     const int pct = roundToInt(v * 100.0f);
+                                     return (pct > 0 ? "+" : "") + String(pct) + " %";
+                                 }).withValueFromStringFunction([](const String& t) { return t.getFloatValue() / 100.0f; });
+    for (int path = 0; path < params::kNumPaths; ++path) {
+        const String name = params::pathName(path) + " ";
+        auto pid = [](const String& id) { return ParameterID{id, 2}; };
+        for (int lane = 0; lane < params::kNumLanes; ++lane) {
+            const String ln = name + "Lane " + String(lane + 1) + " ";
+            layout.add(std::make_unique<AudioParameterFloat>(pid(params::laneId(path, lane, "volume")), ln + "Volume",
+                                                             NormalisableRange<float>{0.0f, 1.0f}, 1.0f, percent));
+            layout.add(std::make_unique<AudioParameterFloat>(pid(params::laneId(path, lane, "pan")), ln + "Pan",
+                                                             NormalisableRange<float>{-1.0f, 1.0f}, 0.0f,
+                                                             Attr().withStringFromValueFunction([](float v, int) { return panText(v); })));
+            layout.add(std::make_unique<AudioParameterChoice>(pid(params::laneId(path, lane, "out")), ln + "Output",
+                                                              params::laneOutputs, 0));
+        }
     }
 
-    // Envelope 1 (amp): times in ms, as in aptum
-    layout.add(std::make_unique<AudioParameterFloat>(ParameterID{params::envId(1, "attack"), 1}, "Env 1 Attack", timeRange(), 4.0f, timeAttr()));
-    layout.add(std::make_unique<AudioParameterFloat>(ParameterID{params::envId(1, "hold"), 1}, "Env 1 Hold", timeRange(), 0.0f, timeAttr()));
-    layout.add(std::make_unique<AudioParameterFloat>(ParameterID{params::envId(1, "decay"), 1}, "Env 1 Decay", timeRange(), 350.0f, timeAttr()));
-    layout.add(std::make_unique<AudioParameterFloat>(ParameterID{params::envId(1, "sustain"), 1}, "Env 1 Sustain",
-                                                     NormalisableRange<float>{0.0f, 1.0f}, 0.75f, percent));
-    layout.add(std::make_unique<AudioParameterFloat>(ParameterID{params::envId(1, "release"), 1}, "Env 1 Release", timeRange(), 280.0f, timeAttr()));
-    for (const char* stage : {"attack_curve", "decay_curve", "release_curve"}) {
-        const String name = String("Env 1 ") + (stage[0] == 'a' ? "Attack" : stage[0] == 'd' ? "Decay" : "Release") + " Curve";
-        layout.add(std::make_unique<AudioParameterFloat>(ParameterID{params::envId(1, stage), 1}, name,
-                                                         NormalisableRange<float>{-1.0f, 1.0f}, 0.0f, curve));
+    // Buses (version 4): volume / pan (main's: version 5). Their effects are not parameters (see busFx_).
+    for (int bus = 0; bus < params::kNumFxBuses; ++bus) {
+        auto pid = [bus](const String& id) { return ParameterID{id, bus == params::kMainBus ? 5 : 4}; };
+        const String bn = params::busName(bus) + " ";
+        layout.add(std::make_unique<AudioParameterFloat>(pid(params::busId(bus, "volume")), bn + "Volume",
+                                                         NormalisableRange<float>{0.0f, 1.0f}, 1.0f, percent));
+        layout.add(std::make_unique<AudioParameterFloat>(pid(params::busId(bus, "pan")), bn + "Pan",
+                                                         NormalisableRange<float>{-1.0f, 1.0f}, 0.0f,
+                                                         Attr().withStringFromValueFunction([](float v, int) { return panText(v); })));
+    }
+
+    // Envelopes: 1 = amp (version 1), 2..8 modulate (version 2; 4..8 and the amounts version 3). Times in ms, as in aptum.
+    for (int e = 1; e <= params::kNumEnvs; ++e) {
+        const int version = e == 1 ? 1 : e <= 3 ? 2 : 3;
+        const String env = "Env " + String(e) + " ";
+        auto eid = [e, version](const char* n) { return ParameterID{params::envId(e, n), version}; };
+        layout.add(std::make_unique<AudioParameterFloat>(eid("attack"), env + "Attack", timeRange(), e == 1 ? 4.0f : 2.0f, timeAttr()));
+        layout.add(std::make_unique<AudioParameterFloat>(eid("hold"), env + "Hold", timeRange(), 0.0f, timeAttr()));
+        layout.add(std::make_unique<AudioParameterFloat>(eid("decay"), env + "Decay", timeRange(), e == 1 ? 350.0f : 600.0f, timeAttr()));
+        layout.add(std::make_unique<AudioParameterFloat>(eid("sustain"), env + "Sustain", NormalisableRange<float>{0.0f, 1.0f},
+                                                         e == 1 ? 0.75f : 0.0f, percent));
+        layout.add(std::make_unique<AudioParameterFloat>(eid("release"), env + "Release", timeRange(), e == 1 ? 280.0f : 400.0f, timeAttr()));
+        for (const char* stage : {"attack_curve", "decay_curve", "release_curve"}) {
+            const String name = env + (stage[0] == 'a' ? "Attack" : stage[0] == 'd' ? "Decay" : "Release") + " Curve";
+            layout.add(std::make_unique<AudioParameterFloat>(eid(stage), name, NormalisableRange<float>{-1.0f, 1.0f}, 0.0f, curve));
+        }
+        layout.add(std::make_unique<AudioParameterFloat>(ParameterID{params::envId(e, "amount"), 3}, env + "Amount",
+                                                         NormalisableRange<float>{0.0f, 1.0f}, 1.0f, percent));
+    }
+
+    // LFOs (aptum's): rate free or synced, trigger, phase, delay / fade, smoothing, amount
+    {
+        StringArray divisions;
+        for (const auto& d : moder::kLfoDivisions)
+            divisions.add(d.name);
+        const auto rateAttr = Attr().withStringFromValueFunction([](float v, int) {
+            return String(v, v < 10.0f ? 2 : 1) + " Hz";
+        });
+        const auto degAttr = Attr().withStringFromValueFunction([](float v, int) {
+                                        return String(roundToInt(v * 360.0f)) + String::fromUTF8("\xc2\xb0");
+                                    }).withValueFromStringFunction([](const String& t) { return t.getFloatValue() / 360.0f; });
+        for (int l = 1; l <= params::kNumLfos; ++l) {
+            const String lfo = "LFO " + String(l) + " ";
+            auto lid = [l](const char* n) { return ParameterID{params::lfoId(l, n), 2}; };
+            layout.add(std::make_unique<AudioParameterChoice>(lid("shape"), lfo + "Shape", params::lfoShapes, 0));
+            layout.add(std::make_unique<AudioParameterFloat>(lid("rate"), lfo + "Rate", logRange(0.01f, 50.0f), 2.0f, rateAttr));
+            layout.add(std::make_unique<AudioParameterBool>(lid("sync"), lfo + "Sync", false));
+            layout.add(std::make_unique<AudioParameterChoice>(lid("division"), lfo + "Division", divisions, moder::kLfoDefaultDivision));
+            layout.add(std::make_unique<AudioParameterChoice>(lid("trigger"), lfo + "Trigger", params::lfoTriggers, 1));
+            layout.add(std::make_unique<AudioParameterFloat>(lid("phase"), lfo + "Phase", NormalisableRange<float>{0.0f, 1.0f}, 0.0f, degAttr));
+            layout.add(std::make_unique<AudioParameterFloat>(lid("delay"), lfo + "Delay", timeRange(), 0.0f, timeAttr()));
+            layout.add(std::make_unique<AudioParameterFloat>(lid("fade"), lfo + "Fade", timeRange(), 0.0f, timeAttr()));
+            layout.add(std::make_unique<AudioParameterFloat>(lid("smooth"), lfo + "Smooth", NormalisableRange<float>{0.0f, 1.0f}, 0.0f, percent));
+            layout.add(std::make_unique<AudioParameterFloat>(lid("amount"), lfo + "Amount", NormalisableRange<float>{0.0f, 1.0f}, 1.0f, percent));
+        }
+
+        // Step sequencers: 16 patterns of 32 steps (state properties, see seqPattern), the playing pattern
+        // and the MIDI CC that picks it, length, free rate (steps per second) or a division per step,
+        // trigger, swing, glide, amount.
+        const auto stepsAttr = Attr().withStringFromValueFunction([](float v, int) {
+            return String(v, v < 10.0f ? 2 : 1) + " st/s";
+        });
+        StringArray ccChoices{"Off"};
+        for (int cc = 1; cc <= params::kSeqMaxCc; ++cc)
+            ccChoices.add("CC " + String(cc));
+        for (int q = 1; q <= params::kNumSeqs; ++q) {
+            const String seq = "Seq " + String(q) + " ";
+            auto sid = [q](const char* n) { return ParameterID{params::seqId(q, n), 1}; };
+            layout.add(std::make_unique<AudioParameterInt>(sid("pattern"), seq + "Pattern", 1, params::kSeqPatterns, 1));
+            layout.add(std::make_unique<AudioParameterChoice>(sid("cc"), seq + "Pattern CC", ccChoices, 19 + q, // CC 20..22
+                                                              AudioParameterChoiceAttributes().withAutomatable(false)));
+            layout.add(std::make_unique<AudioParameterInt>(sid("length"), seq + "Length", 1, params::kSeqMaxSteps, 16));
+            layout.add(std::make_unique<AudioParameterFloat>(sid("rate"), seq + "Rate", logRange(0.1f, 50.0f), 8.0f, stepsAttr));
+            layout.add(std::make_unique<AudioParameterBool>(sid("sync"), seq + "Sync", true));
+            layout.add(std::make_unique<AudioParameterChoice>(sid("division"), seq + "Division", divisions, moder::kSeqDefaultDivision));
+            layout.add(std::make_unique<AudioParameterChoice>(sid("trigger"), seq + "Trigger", params::seqTriggers, 1));
+            layout.add(std::make_unique<AudioParameterFloat>(sid("swing"), seq + "Swing", NormalisableRange<float>{0.0f, 1.0f}, 0.0f, percent));
+            layout.add(std::make_unique<AudioParameterFloat>(sid("glide"), seq + "Glide", NormalisableRange<float>{0.0f, 1.0f}, 0.0f, percent));
+            layout.add(std::make_unique<AudioParameterFloat>(sid("amount"), seq + "Amount", NormalisableRange<float>{0.0f, 1.0f}, 1.0f, percent));
+        }
+    }
+
+    // Modulation matrix: source, amount (+-100 % of the destination's travel), polarity, on. The
+    // destination is a ValueTree property (a parameter id), see ModerProcessor::setModDest.
+    for (int m = 0; m < params::kNumModSlots; ++m) {
+        const String name = "Mod " + String(m + 1) + " ";
+        auto mid = [m](const char* n) { return ParameterID{params::modId(m, n), 2}; };
+        layout.add(std::make_unique<AudioParameterChoice>(mid("src"), name + "Source", params::modSources, 0));
+        layout.add(std::make_unique<AudioParameterFloat>(mid("amt"), name + "Amount", NormalisableRange<float>{-1.0f, 1.0f}, 0.0f, signedPct));
+        layout.add(std::make_unique<AudioParameterBool>(mid("bipolar"), name + "Bipolar", false));
+        layout.add(std::make_unique<AudioParameterBool>(mid("on"), name + "On", true));
     }
 
     layout.add(std::make_unique<AudioParameterFloat>(ParameterID{params::masterLevel, 1}, "Master Level",
@@ -271,12 +652,66 @@ juce::AudioProcessorValueTreeState::ParameterLayout ModerProcessor::createLayout
                                                      Attr().withStringFromValueFunction([](float v, int) {
                                                          return v <= -59.99f ? String("-inf dB") : String(v, 1) + " dB";
                                                      })));
+    {
+        NormalisableRange<float> glideRange{0.0f, 2000.0f};
+        glideRange.setSkewForCentre(200.0f);
+        layout.add(std::make_unique<AudioParameterChoice>(ParameterID{params::voiceMode, 1}, "Voice Mode",
+                                                          StringArray{"Poly", "Mono", "Legato"}, 0));
+        layout.add(std::make_unique<AudioParameterFloat>(
+            ParameterID{params::glideTime, 1}, "Glide", glideRange, 80.0f,
+            Attr().withStringFromValueFunction([](float ms, int) {
+                return ms < 1.0f ? String("Off")
+                                 : (ms < 1000.0f ? String(roundToInt(ms)) + " ms" : String(ms / 1000.0f, 2) + " s");
+            })));
+        layout.add(std::make_unique<AudioParameterBool>(ParameterID{params::glideAlways, 1}, "Glide Always", false));
+    }
     return layout;
 }
 
 void ModerProcessor::prepareToPlay(double sampleRate, int samplesPerBlock) {
     pullParameters();
     synth_.prepare(sampleRate, samplesPerBlock);
+    busFxPool_.prepare(sampleRate);
+    busBuffer_.setSize(2 * params::kNumBuses, juce::jmax(1, samplesPerBlock));
+    mainBuffer_.setSize(2, juce::jmax(1, samplesPerBlock));
+    busGainPrimed_ = false;
+    mainGainPrimed_ = false;
+}
+
+double ModerProcessor::getTailLengthSeconds() const {
+    for (const auto& f : busFx_)
+        if (f.bus.load() >= 0 && f.v[params::BusFxOn].load() > 0.5f && juce::roundToInt(f.v[params::BusFxType].load()) != moderfx::FxNone)
+            return 12.0;
+    return 0.0;
+}
+
+// A bus's effects: its pool slots in order (a move in progress may misplace one for a block), in place.
+void ModerProcessor::processBusFx(int bus, juce::AudioBuffer<float>& audio) {
+    std::array<int, params::kBusFxPool> chain{}, order{};
+    int count = 0;
+    for (int k = 0; k < params::kBusFxPool; ++k) {
+        const auto& f = busFx_[static_cast<size_t>(k)];
+        if (f.bus.load(std::memory_order_relaxed) != bus)
+            continue;
+        const int o = f.order.load(std::memory_order_relaxed);
+        int at = count++;
+        while (at > 0 && order[static_cast<size_t>(at - 1)] > o) {
+            chain[static_cast<size_t>(at)] = chain[static_cast<size_t>(at - 1)];
+            order[static_cast<size_t>(at)] = order[static_cast<size_t>(at - 1)];
+            --at;
+        }
+        chain[static_cast<size_t>(at)] = k;
+        order[static_cast<size_t>(at)] = o;
+        auto& out = busFxSettings_[static_cast<size_t>(k)];
+        out.type = juce::jlimit(0, moderfx::NumFxTypes - 1, juce::roundToInt(f.v[params::BusFxType].load(std::memory_order_relaxed)));
+        out.on = f.v[params::BusFxOn].load(std::memory_order_relaxed) > 0.5f;
+        out.mode = juce::jlimit(0, juce::jmax(0, moderfx::fxInfo(out.type).modes.size() - 1),
+                                juce::roundToInt(f.v[params::BusFxMode].load(std::memory_order_relaxed)));
+        out.mix = f.v[params::BusFxMix].load(std::memory_order_relaxed);
+        for (size_t q = 0; q < out.p.size(); ++q)
+            out.p[q] = f.v[params::BusFxP1 + q].load(std::memory_order_relaxed);
+    }
+    busFxPool_.process(audio, chain.data(), count, busFxSettings_.data(), synthParams_.bpm);
 }
 
 bool ModerProcessor::isBusesLayoutSupported(const BusesLayout& layouts) const {
@@ -284,19 +719,119 @@ bool ModerProcessor::isBusesLayoutSupported(const BusesLayout& layouts) const {
     return out == juce::AudioChannelSet::mono() || out == juce::AudioChannelSet::stereo();
 }
 
+void ModerProcessor::readPath(int path, moder::PathParameters& out) const {
+    const auto& pp = paths_[static_cast<size_t>(path)];
+    for (size_t lane = 0; lane < pp.lanes.size(); ++lane) {
+        const auto& lp = pp.lanes[lane];
+        auto& lo = out.lanes[lane];
+        lo.volume = lp.volume->load();
+        lo.pan = lp.pan->load();
+        lo.output = params::laneOutputValue(static_cast<int>(lp.output->load())); // main, a lane or (voice) a bus
+    }
+    // Lanes: their pool slots in order (a move in progress may misplace an insert for one block)
+    const auto& store = fx_[static_cast<size_t>(path)];
+    std::array<int, moder::kInsertsPerPath> laneOf{}, orderOf{};
+    out.used = 0;
+    for (int k = 0; k < moder::kInsertsPerPath; ++k) {
+        laneOf[static_cast<size_t>(k)] = store[static_cast<size_t>(k)].lane.load(std::memory_order_relaxed);
+        orderOf[static_cast<size_t>(k)] = store[static_cast<size_t>(k)].order.load(std::memory_order_relaxed);
+    }
+    for (int lane = 0; lane < moder::kNumLanes; ++lane) {
+        auto& lo = out.lanes[static_cast<size_t>(lane)];
+        lo.count = 0;
+        for (int k = 0; k < moder::kInsertsPerPath; ++k) {
+            if (laneOf[static_cast<size_t>(k)] != lane)
+                continue;
+            int at = lo.count++;
+            while (at > 0 && orderOf[lo.order[static_cast<size_t>(at - 1)]] > orderOf[static_cast<size_t>(k)]) {
+                lo.order[static_cast<size_t>(at)] = lo.order[static_cast<size_t>(at - 1)];
+                --at;
+            }
+            lo.order[static_cast<size_t>(at)] = static_cast<std::uint8_t>(k);
+            out.used |= 1u << k;
+        }
+    }
+    for (int k = 0; k < moder::kInsertsPerPath; ++k) {
+            const auto idx = static_cast<size_t>(k);
+            const auto& ip = pp.inserts[idx];
+            auto& ins = out.inserts[idx];
+            if ((out.used >> k & 1u) == 0) {
+                ins.kind = moder::InsertKind::Off;
+                continue;
+            }
+            ins.kind = static_cast<moder::InsertKind>(juce::jlimit(0, static_cast<int>(moder::InsertKind::Count) - 1,
+                                                                   static_cast<int>(ip.kind->load())));
+            ins.mix = ip.mix->load();
+            ins.filter.type = juce::jlimit(0, moder::kNumFilterTypes - 1, static_cast<int>(ip.filterType->load()));
+            ins.filter.cutoff = ip.cutoff->load();
+            ins.filter.res = ip.res->load();
+            ins.filter.drive = ip.drive->load();
+            ins.filter.keyTrack = ip.keyTrack->load();
+            ins.shaper.dcBlock = static_cast<int>(ip.shaperMode->load()) == 1;
+            ins.shaper.floorDb = ip.floor->load();
+            ins.shaper.preDb = ip.pre->load();
+            ins.shaper.postDb = ip.post->load();
+            ins.dist.mode = static_cast<moder::DistortionMode>(juce::jlimit(0, static_cast<int>(moder::DistortionMode::Count) - 1,
+                                                                            static_cast<int>(ip.distMode->load())));
+            ins.dist.driveDb = ip.distDrive->load();
+            ins.dist.shape = ip.distShape->load();
+            ins.dist.outDb = ip.distOut->load();
+            ins.ring.mode = static_cast<moder::RingMode>(juce::jlimit(0, static_cast<int>(moder::RingMode::Count) - 1,
+                                                                      static_cast<int>(ip.ringMode->load())));
+            ins.ring.keyTrack = static_cast<int>(ip.ringTrack->load()) == 0;
+            ins.ring.ratio = ip.ringRatio->load();
+            ins.ring.hz = ip.ringHz->load();
+            ins.resonator.mode = static_cast<moder::ResonatorMode>(juce::jlimit(0, static_cast<int>(moder::ResonatorMode::Count) - 1,
+                                                                                static_cast<int>(ip.resMode->load())));
+            ins.resonator.tune = ip.resTune->load();
+            ins.resonator.decayMs = ip.resDecay->load();
+            ins.resonator.bright = ip.resBright->load();
+            ins.flanger.rateHz = ip.flRate->load();
+            ins.flanger.depth = ip.flDepth->load();
+            ins.flanger.delayMs = ip.flDelay->load();
+            ins.flanger.feedback = ip.flFeedback->load();
+            ins.formant.vowel = ip.fmVowel->load();
+            ins.formant.shift = ip.fmShift->load();
+            ins.formant.sharp = ip.fmSharp->load();
+            const auto& mirror = curves_[static_cast<size_t>(path * moder::kInsertsPerPath) + idx];
+            ins.curve.count = juce::jlimit(0, moder::kMaxCurvePoints, mirror.count.load(std::memory_order_acquire));
+            for (int i = 0; i < ins.curve.count; ++i)
+                ins.curve.points[static_cast<size_t>(i)] = {mirror.xy[static_cast<size_t>(2 * i)].load(std::memory_order_relaxed),
+                                                            mirror.xy[static_cast<size_t>(2 * i + 1)].load(std::memory_order_relaxed)};
+            ins.curve.smooth = ip.smooth->load();
+        }
+}
+
 void ModerProcessor::pullParameters() {
-    moder::SynthParameters p;
+    auto& p = synthParams_;
 
-    p.osc1.octave = static_cast<int>(octave_->load());
-    p.osc1.semitones = static_cast<int>(semitones_->load());
-    p.osc1.fineCents = fine_->load();
+    for (int o = 0; o < moder::kNumOscillators; ++o) {
+    auto& osc = p.osc[static_cast<size_t>(o)];
+    const auto& op = osc_[static_cast<size_t>(o)];
+    osc.octave = static_cast<int>(op.octave->load());
+    osc.semitones = static_cast<int>(op.semitones->load());
+    osc.fineCents = op.fine->load();
+    osc.level = op.level->load();
+    osc.lanes = static_cast<std::uint8_t>(juce::jlimit(0, params::kAllLanes, static_cast<int>(op.lanes->load())));
+    {
+        const int e = juce::jlimit(0, params::kAmpEnvNone, static_cast<int>(op.ampEnv->load()));
+        osc.ampEnv = e == params::kAmpEnvNone ? -1 : e;
+    }
+    for (size_t l = 0; l < osc.laneGain.size(); ++l)
+        osc.laneGain[l] = op.sends[l]->load();
+    readPath(o, osc.path);
 
-    for (int s = 0; s < moder::kNumGeneratorSlots; ++s) {
+    for (int si = 0; si < moder::kNumGeneratorSlots; ++si) {
+        const int s = params::slotKey(o + 1, si); // slot key: sources are kept per key
         const auto& sp = slots_[static_cast<size_t>(s)];
-        auto& slot = p.osc1.slots[static_cast<size_t>(s)];
+        auto& slot = osc.slots[static_cast<size_t>(si)];
+        slot = moder::GeneratorSlot{};
         slot.index = sp.index->load();
         slot.level = sp.level->load();
         slot.pan = sp.pan->load();
+        slot.lanes = static_cast<std::uint8_t>(juce::jlimit(0, params::kAllLanes, static_cast<int>(sp.lanes->load())));
+        for (size_t l = 0; l < slot.laneGain.size(); ++l)
+            slot.laneGain[l] = sp.sends[l]->load();
         slot.octave = static_cast<int>(sp.octave->load());
         slot.semitones = static_cast<int>(sp.semitones->load());
         slot.phase = sp.phase->load();
@@ -335,6 +870,14 @@ void ModerProcessor::pullParameters() {
             slot.noiseTone = sp.noiseTone->load();
             slot.noiseKeyTrack = sp.noiseKeyTrack->load();
             break;
+        case params::TypeFm:
+            // As noise: the engine plays the operators; the table only marks the slot as active.
+            slot.table = &moder::builtinWavetable(moder::Waveform::Sine);
+            slot.fm = true;
+            readFm(s, slot.fmSettings);
+            slot.fmSettings.amount = sp.fmAmount->load();
+            slot.fmSettings.feedback = sp.fmFeedback->load();
+            break;
         default:
             slot.table = nullptr;
             break;
@@ -342,6 +885,8 @@ void ModerProcessor::pullParameters() {
         if (slot.noise) {
             slot.unison = 1;
             slot.stack = 0;
+        }
+        if (slot.noise || slot.fm) {
             slot.phase = 0.0f;
             slot.pulseWidth = 0.0f;
             slot.analog = nullptr;
@@ -364,17 +909,61 @@ void ModerProcessor::pullParameters() {
             slot.oversample = os == params::kOversampleAuto || !params::kOversampleUserSelectable ? 0 : 1 << os; // 0 = auto
         }
     }
+    } // oscillators
+    readPath(params::kVoicePath, p.voicePath);
 
-    p.env1.attack = attack_->load() * 0.001f; // ms -> s
-    p.env1.hold = hold_->load() * 0.001f;
-    p.env1.decay = decay_->load() * 0.001f;
-    p.env1.sustain = sustain_->load();
-    p.env1.release = release_->load() * 0.001f;
-    p.env1.attackCurve = attackCurve_->load();
-    p.env1.decayCurve = decayCurve_->load();
-    p.env1.releaseCurve = releaseCurve_->load();
+    p.env1 = envs_[0].read();
+    for (size_t e = 0; e < p.modEnv.size(); ++e)
+        p.modEnv[e] = envs_[e + 1].read();
+    for (size_t e = 0; e < p.envAmount.size(); ++e)
+        p.envAmount[e] = envs_[e].amount->load();
+    for (size_t l = 0; l < p.lfo.size(); ++l) {
+        const auto& lp = lfos_[l];
+        auto& ls = p.lfo[l];
+        ls.shape = static_cast<moder::LfoShape>(juce::jlimit(0, static_cast<int>(moder::LfoShape::Count) - 1, static_cast<int>(lp.shape->load())));
+        ls.rateHz = lp.rate->load();
+        ls.sync = lp.sync->load() > 0.5f;
+        ls.division = static_cast<int>(lp.division->load());
+        ls.trigger = static_cast<moder::LfoTrigger>(juce::jlimit(0, static_cast<int>(moder::LfoTrigger::Count) - 1, static_cast<int>(lp.trigger->load())));
+        ls.phase = lp.phase->load();
+        ls.delay = lp.delay->load() * 0.001f;
+        ls.fade = lp.fade->load() * 0.001f;
+        ls.smooth = lp.smooth->load();
+        ls.amount = lp.amount->load();
+        for (size_t k = 0; k < ls.pull.size(); ++k)
+            ls.pull[k] = lfoPull_[l][k].load(std::memory_order_relaxed);
+    }
+    for (size_t q = 0; q < p.seq.size(); ++q) {
+        const auto& sp = seqs_[q];
+        auto& ss = p.seq[q];
+        ss.steps = playingSeqSteps(static_cast<int>(q));
+        ss.length = juce::jlimit(1, moder::kSeqMaxSteps, juce::roundToInt(sp.length->load()));
+        ss.rateHz = sp.rate->load();
+        ss.sync = sp.sync->load() > 0.5f;
+        ss.division = juce::jlimit(0, static_cast<int>(moder::kLfoDivisions.size()) - 1, juce::roundToInt(sp.division->load()));
+        ss.trigger = sp.trigger->load() > 0.5f ? moder::SeqTrigger::Retrigger : moder::SeqTrigger::Free;
+        ss.swing = sp.swing->load();
+        ss.glide = sp.glide->load();
+        ss.amount = sp.amount->load();
+    }
+    // Matrix: route m = slot m (so the engine's per-route display offsets map back to slots)
+    p.mod.count = params::kNumModSlots;
+    for (size_t m = 0; m < modSlots_.size(); ++m) {
+        const auto& mp = modSlots_[m];
+        auto& r = p.mod.routes[m];
+        const bool on = mp.on->load() > 0.5f;
+        r.source = on ? static_cast<moder::ModSource>(juce::jlimit(0, static_cast<int>(moder::ModSource::Count) - 1,
+                                                                   static_cast<int>(mp.source->load())))
+                      : moder::ModSource::None;
+        r.target = moder::ModTarget::unpack(modTargets_[m].load(std::memory_order_relaxed));
+        r.amount = mp.amount->load();
+        r.bipolar = mp.bipolar->load() > 0.5f;
+    }
 
     p.gain = juce::Decibels::decibelsToGain(masterDb_->load(), -60.0f);
+    p.voiceMode = static_cast<moder::VoiceMode>(juce::jlimit(0, 2, static_cast<int>(voiceMode_->load())));
+    p.glideSeconds = glideTime_->load() * 0.001f;
+    p.glideAlways = glideAlways_->load() > 0.5f;
     synth_.setParameters(p);
 }
 
@@ -385,43 +974,157 @@ void ModerProcessor::handleMidi(const juce::MidiMessage& msg) {
         synth_.noteOff(msg.getNoteNumber());
     else if (msg.isAllNotesOff() || msg.isAllSoundOff())
         synth_.allNotesOff();
+    else if (msg.isController()) {
+        const int cc = msg.getControllerNumber(), value = msg.getControllerValue();
+        if (cc == 1)
+            synth_.setModWheel(static_cast<float>(value) / 127.0f);
+        for (int q = 0; q < moder::kNumSeqs; ++q)
+            if (cc > 0 && juce::roundToInt(seqs_[static_cast<size_t>(q)].cc->load()) == cc)
+                selectSeqPatternFromMidi(q, params::seqPatternFromCc(value));
+    } else if (msg.isChannelPressure())
+        synth_.setAftertouch(static_cast<float>(msg.getChannelPressureValue()) / 127.0f);
 }
 
 void ModerProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi) {
     juce::ScopedNoDenormals noDenormals;
+    applyAutomation();
+    bool playing = false;
+    double ppq = 0.0;
+    if (auto* head = getPlayHead())
+        if (const auto pos = head->getPosition()) {
+            if (const auto bpm = pos->getBpm())
+                synthParams_.bpm = *bpm;
+            playing = pos->getIsPlaying();
+            ppq = pos->getPpqPosition().orFallback(0.0);
+        }
+    synth_.setTransport(playing, ppq);
     pullParameters(); // grabs the current source pointers; they stay valid until audioBlockFinished() x2
 
     const int numSamples = buffer.getNumSamples();
     const int numChannels = buffer.getNumChannels();
-    auto* const* channels = buffer.getArrayOfWritePointers();
+    if (busBuffer_.getNumSamples() < numSamples) { // a host that breaks its promised block size
+        busBuffer_.setSize(2 * params::kNumBuses, numSamples, false, false, true);
+        mainBuffer_.setSize(2, numSamples, false, false, true);
+    }
+    // The synth renders main (stereo) and the three buses; they get their effects, the buses join main,
+    // main gets its effects, then the result goes to the host's channels.
+    auto* const* channels = mainBuffer_.getArrayOfWritePointers();
+    auto* const* buses = busBuffer_.getArrayOfWritePointers();
 
     // Render up to each MIDI event so note timing is sample accurate.
     int pos = 0;
     for (const auto meta : midi) {
         const int eventPos = juce::jlimit(0, numSamples, meta.samplePosition);
         if (eventPos > pos) {
-            synth_.render(channels, numChannels, pos, eventPos - pos);
+            synth_.render(channels, 2, pos, eventPos - pos, buses);
             pos = eventPos;
         }
         handleMidi(meta.getMessage());
     }
     if (pos < numSamples)
-        synth_.render(channels, numChannels, pos, numSamples - pos);
+        synth_.render(channels, 2, pos, numSamples - pos, buses);
 
+    {
+        juce::AudioBuffer<float> mainView(mainBuffer_.getArrayOfWritePointers(), 2, numSamples);
+        for (int bus = 0; bus < params::kNumBuses; ++bus) {
+            juce::AudioBuffer<float> view(busBuffer_.getArrayOfWritePointers() + 2 * bus, 2, numSamples);
+            processBusFx(bus, view);
+            const auto& bp = buses_[static_cast<size_t>(bus)];
+            const float vol = juce::jlimit(0.0f, 1.0f, bp.volume->load());
+            const float pan = juce::jlimit(-1.0f, 1.0f, bp.pan->load());
+            const float gl = vol * std::sqrt(1.0f - pan), gr = vol * std::sqrt(1.0f + pan); // as the lanes
+            auto& g0l = busGain_[static_cast<size_t>(2 * bus)];
+            auto& g0r = busGain_[static_cast<size_t>(2 * bus + 1)];
+            if (!busGainPrimed_) {
+                g0l = gl;
+                g0r = gr;
+            }
+            mainView.addFromWithRamp(0, 0, view.getReadPointer(0), numSamples, g0l, gl);
+            mainView.addFromWithRamp(1, 0, view.getReadPointer(1), numSamples, g0r, gr);
+            g0l = gl;
+            g0r = gr;
+        }
+        busGainPrimed_ = true;
+        processBusFx(params::kMainBus, mainView);
+        // Main's own volume / pan, after its effects
+        const auto& mp = buses_[static_cast<size_t>(params::kMainBus)];
+        const float vol = juce::jlimit(0.0f, 1.0f, mp.volume->load());
+        const float pan = juce::jlimit(-1.0f, 1.0f, mp.pan->load());
+        const float gl = vol * std::sqrt(1.0f - pan), gr = vol * std::sqrt(1.0f + pan);
+        if (!mainGainPrimed_) {
+            mainGain_ = {gl, gr};
+            mainGainPrimed_ = true;
+        }
+        mainView.applyGainRamp(0, 0, numSamples, mainGain_[0], gl);
+        mainView.applyGainRamp(1, 0, numSamples, mainGain_[1], gr);
+        mainGain_ = {gl, gr};
+    }
+    for (int c = 0; c < numChannels; ++c) {
+        if (numChannels == 1) {
+            buffer.copyFrom(0, 0, mainBuffer_, 0, 0, numSamples);
+            buffer.addFrom(0, 0, mainBuffer_, 1, 0, numSamples);
+            buffer.applyGain(0, 0, numSamples, 0.5f);
+            break;
+        }
+        buffer.copyFrom(c, 0, mainBuffer_, c % 2, 0, numSamples);
+    }
+
+    int newest = -1;
     for (int v = 0; v < UiVoices::kVoices; ++v) {
         const auto& voice = synth_.voice(v);
-        uiVoices_.envPos[static_cast<size_t>(v)].store(voice.envelopePosition(), std::memory_order_relaxed);
-        uiVoices_.age[static_cast<size_t>(v)].store(voice.age(), std::memory_order_relaxed);
+        const auto vs = static_cast<size_t>(v);
+        for (int e = 0; e < moder::kNumEnvelopes; ++e)
+            uiVoices_.envPos[static_cast<size_t>(e)][vs].store(voice.envelopePosition(e), std::memory_order_relaxed);
+        for (int l = 0; l < moder::kNumLfos; ++l)
+            uiVoices_.lfoPhase[static_cast<size_t>(l)][vs].store(
+                voice.isActive() ? static_cast<float>(voice.lfoPhase(l)) : -1.0f, std::memory_order_relaxed);
+        uiVoices_.age[vs].store(voice.age(), std::memory_order_relaxed);
+        if (voice.isActive() && (newest < 0 || voice.age() > synth_.voice(newest).age()))
+            newest = v;
     }
+    for (int l = 0; l < moder::kNumLfos; ++l) {
+        const auto ls = static_cast<size_t>(l);
+        const bool free = synthParams_.lfo[ls].trigger == moder::LfoTrigger::Free;
+        uiVoices_.newestLfoPhase[ls].store(newest < 0 ? -1.0f : static_cast<float>(free ? synth_.freeLfoPhase(l) : synth_.voice(newest).lfoPhase(l)),
+                                           std::memory_order_relaxed);
+        uiVoices_.lfoValue[ls].store(newest < 0 ? 0.0f : synth_.voice(newest).lfoValue(l), std::memory_order_relaxed);
+    }
+    for (int q = 0; q < moder::kNumSeqs; ++q) {
+        const bool free = synthParams_.seq[static_cast<size_t>(q)].trigger == moder::SeqTrigger::Free;
+        uiVoices_.seqPhase[static_cast<size_t>(q)].store(
+            free ? static_cast<float>(synth_.freeSeqPhase(q)) : newest < 0 ? -1.0f : static_cast<float>(synth_.voice(newest).seqPhase(q)),
+            std::memory_order_relaxed);
+    }
+    for (int m = 0; m < moder::kMaxModRoutes; ++m)
+        uiVoices_.modOffset[static_cast<size_t>(m)].store(newest < 0 ? 0.0f : synth_.voice(newest).modOffset(m), std::memory_order_relaxed);
 
     sources_.audioBlockFinished();
 }
 
-void ModerProcessor::UiVoices::newest(std::array<float, kVoices>& pos, int count) const {
+void ModerProcessor::UiVoices::newestLfo(std::array<float, kVoices>& phases, int count, int lfo) const {
     std::array<float, kVoices> all{};
     std::array<std::uint64_t, kVoices> ages{};
     for (size_t v = 0; v < all.size(); ++v) {
-        all[v] = envPos[v].load(std::memory_order_relaxed);
+        all[v] = lfoPhase[static_cast<size_t>(lfo)][v].load(std::memory_order_relaxed);
+        ages[v] = age[v].load(std::memory_order_relaxed);
+    }
+    phases.fill(-1.0f);
+    for (int n = 0; n < count; ++n) {
+        int best = -1;
+        for (size_t v = 0; v < all.size(); ++v)
+            if (all[v] >= 0.0f && phases[v] < 0.0f && (best < 0 || ages[v] > ages[static_cast<size_t>(best)]))
+                best = static_cast<int>(v);
+        if (best < 0)
+            break;
+        phases[static_cast<size_t>(best)] = all[static_cast<size_t>(best)];
+    }
+}
+
+void ModerProcessor::UiVoices::newest(std::array<float, kVoices>& pos, int count, int env) const {
+    std::array<float, kVoices> all{};
+    std::array<std::uint64_t, kVoices> ages{};
+    for (size_t v = 0; v < all.size(); ++v) {
+        all[v] = envPos[static_cast<size_t>(env)][v].load(std::memory_order_relaxed);
         ages[v] = age[v].load(std::memory_order_relaxed);
     }
     pos.fill(-1.0f);
@@ -452,7 +1155,7 @@ moder::WarpStack ModerProcessor::readWarpStack(int slot) const {
 
 void ModerProcessor::updateWarpBakes() {
     updateCustomBakes();
-    for (int s = 0; s < moder::kNumGeneratorSlots; ++s) {
+    for (int s = 0; s < params::kNumSlotKeys; ++s) {
         const auto& sp = slots_[static_cast<size_t>(s)];
         const int type = static_cast<int>(sp.type->load());
         auto stack = readWarpStack(s);
@@ -485,7 +1188,7 @@ std::vector<std::vector<float>> ModerProcessor::customFrames(int slot) const {
     constexpr size_t kN = moder::kCustomCycleSize;
     std::vector<std::vector<float>> frames;
     juce::MemoryBlock block;
-    const auto text = apvts_.state.getProperty(params::slotFramesProperty(kOsc, slot)).toString();
+    const auto text = apvts_.state.getProperty(params::slotFramesProperty(slot)).toString();
     if (text.isNotEmpty() && block.fromBase64Encoding(text) && block.getSize() >= 4) {
         std::uint32_t count = 0;
         std::memcpy(&count, block.getData(), 4);
@@ -501,7 +1204,7 @@ std::vector<std::vector<float>> ModerProcessor::customFrames(int slot) const {
         }
     }
     // v1 state: a single float cycle
-    const auto legacy = apvts_.state.getProperty(params::slotCycleProperty(kOsc, slot)).toString();
+    const auto legacy = apvts_.state.getProperty(params::slotCycleProperty(slot)).toString();
     if (legacy.isNotEmpty() && block.fromBase64Encoding(legacy) && block.getSize() == sizeof(float) * kN) {
         std::vector<float> cycle(kN);
         std::memcpy(cycle.data(), block.getData(), block.getSize());
@@ -519,21 +1222,21 @@ void ModerProcessor::setCustomFrames(int slot, const std::vector<std::vector<flo
     for (std::uint32_t f = 0; f < count; ++f)
         for (size_t i = 0; i < kN && i < frames[f].size(); ++i)
             q[f * kN + i] = static_cast<std::int16_t>(std::lround(std::clamp(frames[f][i], -1.0f, 1.0f) * 32767.0f));
-    apvts_.state.setProperty(params::slotFramesProperty(kOsc, slot), block.toBase64Encoding(), nullptr);
-    apvts_.state.removeProperty(params::slotCycleProperty(kOsc, slot), nullptr);
+    apvts_.state.setProperty(params::slotFramesProperty(slot), block.toBase64Encoding(), nullptr);
+    apvts_.state.removeProperty(params::slotCycleProperty(slot), nullptr);
 }
 
 moder::Moods ModerProcessor::customMoods(int slot) const {
     moder::Moods m{};
     for (int i = 0; i < moder::kNumMoods; ++i)
-        if (auto* v = apvts_.getRawParameterValue(params::moodId(kOsc, slot, i)))
+        if (auto* v = apvts_.getRawParameterValue(params::moodId(slot, i)))
             m[static_cast<size_t>(i)] = v->load();
     return m;
 }
 
 void ModerProcessor::resetCustomMoods(int slot) {
     for (int i = 0; i < moder::kNumMoods; ++i)
-        if (auto* p = apvts_.getParameter(params::moodId(kOsc, slot, i)))
+        if (auto* p = apvts_.getParameter(params::moodId(slot, i)))
             p->setValueNotifyingHost(p->convertTo0to1(0.0f));
 }
 
@@ -574,24 +1277,24 @@ void ModerProcessor::sculptFromSource(int slot) {
     }
     setCustomFrames(slot, frames);
     resetCustomMoods(slot);
-    if (auto* p = apvts_.getParameter(params::slotId(kOsc, slot, "type")))
+    if (auto* p = apvts_.getParameter(params::keyId(slot, "type")))
         p->setValueNotifyingHost(p->convertTo0to1(static_cast<float>(params::TypeCustom)));
 }
 
 void ModerProcessor::updateCustomBakes() {
-    for (int s = 0; s < moder::kNumGeneratorSlots; ++s) {
+    for (int s = 0; s < params::kNumSlotKeys; ++s) {
         auto& c = custom_[static_cast<size_t>(s)];
         if (static_cast<int>(slots_[static_cast<size_t>(s)].type->load()) != params::TypeCustom) {
             c.sentValid = false;
             continue;
         }
-        auto text = apvts_.state.getProperty(params::slotFramesProperty(kOsc, s)).toString();
+        auto text = apvts_.state.getProperty(params::slotFramesProperty(s)).toString();
         if (text.isEmpty())
-            text = apvts_.state.getProperty(params::slotCycleProperty(kOsc, s)).toString();
+            text = apvts_.state.getProperty(params::slotCycleProperty(s)).toString();
         if (text.isEmpty()) { // switched to Custom from the type menu: start from a sine
             setCustomFrames(s, {moder::harmonicsToCycle(moder::cycleToHarmonics(
                                    moder::sampleCycle(moder::builtinWavetable(moder::Waveform::Sine), 0.0f, 0.0f, moder::kCustomCycleSize)))});
-            text = apvts_.state.getProperty(params::slotFramesProperty(kOsc, s)).toString();
+            text = apvts_.state.getProperty(params::slotFramesProperty(s)).toString();
         }
         if (text != c.text) {
             c.text = text;
@@ -698,7 +1401,7 @@ void ModerProcessor::setSlotSource(int slot, SourceKind kind, const juce::File& 
         if (frames.size() > 1 && it != frames.end()) {
             const auto position = static_cast<float>(it - frames.begin()) / static_cast<float>(frames.size() - 1);
             file = file.getParentDirectory();
-            if (auto* index = apvts_.getParameter(params::slotId(kOsc, slot, "index")))
+            if (auto* index = apvts_.getParameter(params::keyId(slot, "index")))
                 index->setValueNotifyingHost(index->convertTo0to1(position));
         }
     }
@@ -709,13 +1412,13 @@ void ModerProcessor::setSlotSource(int slot, SourceKind kind, const juce::File& 
         stored = file.isAChildOf(root) ? kPresetPrefix + file.getRelativePathFrom(root).replaceCharacter('\\', '/')
                                        : file.getFullPathName();
     }
-    apvts_.state.setProperty(params::slotPathProperty(kOsc, slot, kind == SourceKind::Wavetable), stored, nullptr);
+    apvts_.state.setProperty(params::slotPathProperty(slot, kind == SourceKind::Wavetable), stored, nullptr);
     sources_.request(slot, kind, file == juce::File{} ? std::filesystem::path{}
                                                       : std::filesystem::path(file.getFullPathName().toStdString()));
 }
 
 juce::File ModerProcessor::slotSource(int slot, SourceKind kind) const {
-    const auto stored = apvts_.state.getProperty(params::slotPathProperty(kOsc, slot, kind == SourceKind::Wavetable)).toString();
+    const auto stored = apvts_.state.getProperty(params::slotPathProperty(slot, kind == SourceKind::Wavetable)).toString();
     if (stored.isEmpty())
         return {};
     if (stored.startsWith(kPresetPrefix))
@@ -724,7 +1427,7 @@ juce::File ModerProcessor::slotSource(int slot, SourceKind kind) const {
 }
 
 void ModerProcessor::reloadAllSources() {
-    for (int s = 0; s < moder::kNumGeneratorSlots; ++s)
+    for (int s = 0; s < params::kNumSlotKeys; ++s)
         for (auto kind : {SourceKind::Waveform, SourceKind::Wavetable}) {
             const auto file = slotSource(s, kind);
             sources_.request(s, kind, file == juce::File{} ? std::filesystem::path{}
@@ -739,6 +1442,9 @@ juce::AudioProcessorEditor* ModerProcessor::createEditor() {
 }
 
 void ModerProcessor::getStateInformation(juce::MemoryBlock& destData) {
+    saveInsertsToState();
+    saveBusFxToState();
+    saveFmToState();
     if (auto xml = apvts_.copyState().createXml())
         copyXmlToBinary(*xml, destData);
 }
@@ -748,7 +1454,1039 @@ void ModerProcessor::setStateInformation(const void* data, int sizeInBytes) {
         if (xml->hasTagName(apvts_.state.getType())) {
             apvts_.replaceState(juce::ValueTree::fromXml(*xml));
             reloadAllSources();
+            loadInsertsFromState();
+            loadBusFxFromState();
+            loadFmFromState();
+            loadCurvesFromState();
+            loadModFromState();
+            loadLfoPullsFromState();
+            loadSeqPatternsFromState();
+            loadAutomationFromState();
         }
+}
+
+// ---------------------------------------------------------------------------------------------
+// LFO pull curves: a state property per LFO ("lfo1_pull" = space separated values; absent = flat)
+
+ModerProcessor::LfoPull ModerProcessor::lfoPull(int lfo) const {
+    LfoPull out{};
+    if (lfo < 0 || lfo >= moder::kNumLfos)
+        return out;
+    juce::StringArray tokens;
+    tokens.addTokens(apvts_.state.getProperty(params::lfoId(lfo + 1, "pull")).toString(), " ", "");
+    if (tokens.size() == static_cast<int>(out.size()))
+        for (size_t k = 0; k < out.size(); ++k)
+            out[k] = juce::jlimit(-2.0f, 2.0f, tokens[static_cast<int>(k)].getFloatValue());
+    return out;
+}
+
+void ModerProcessor::setLfoPull(int lfo, const LfoPull& pull) {
+    if (lfo < 0 || lfo >= moder::kNumLfos)
+        return;
+    const auto id = params::lfoId(lfo + 1, "pull");
+    if (std::all_of(pull.begin(), pull.end(), [](float v) { return std::abs(v) < 1.0e-4f; })) {
+        apvts_.state.removeProperty(id, nullptr);
+    } else {
+        juce::StringArray tokens;
+        for (float v : pull)
+            tokens.add(juce::String(juce::jlimit(-2.0f, 2.0f, v), 4));
+        apvts_.state.setProperty(id, tokens.joinIntoString(" "), nullptr);
+    }
+    const auto stored = lfoPull(lfo);
+    for (size_t k = 0; k < stored.size(); ++k)
+        lfoPull_[static_cast<size_t>(lfo)][k].store(stored[k], std::memory_order_relaxed);
+}
+
+void ModerProcessor::loadLfoPullsFromState() {
+    for (int l = 0; l < moder::kNumLfos; ++l) {
+        const auto p = lfoPull(l);
+        for (size_t k = 0; k < p.size(); ++k)
+            lfoPull_[static_cast<size_t>(l)][k].store(p[k], std::memory_order_relaxed);
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Step sequencer patterns: a state property per pattern ("seq1_pat3" = 32 space separated values;
+// absent = the default), mirrored in atomics for the audio thread.
+
+ModerProcessor::SeqPattern ModerProcessor::defaultSeqPattern() {
+    SeqPattern out{};
+    for (size_t k = 0; k < out.size(); ++k)
+        out[k] = k % 4 == 0 ? 1.0f : 0.4f; // accents on the beat, so routing one is audible at once
+    return out;
+}
+
+ModerProcessor::SeqPattern ModerProcessor::seqPatternFromState(int seq, int pattern) const {
+    auto out = defaultSeqPattern();
+    juce::StringArray tokens;
+    tokens.addTokens(apvts_.state.getProperty(params::seqPatternProperty(seq + 1, pattern)).toString(), " ", "");
+    if (tokens.size() == static_cast<int>(out.size()))
+        for (size_t k = 0; k < out.size(); ++k)
+            out[k] = juce::jlimit(0.0f, 1.0f, tokens[static_cast<int>(k)].getFloatValue());
+    return out;
+}
+
+ModerProcessor::SeqPattern ModerProcessor::seqPattern(int seq, int pattern) const {
+    SeqPattern out{};
+    if (seq < 0 || seq >= moder::kNumSeqs || pattern < 0 || pattern >= params::kSeqPatterns)
+        return out;
+    const auto& src = seqPatterns_[static_cast<size_t>(seq)][static_cast<size_t>(pattern)];
+    for (size_t k = 0; k < out.size(); ++k)
+        out[k] = src[k].load(std::memory_order_relaxed);
+    return out;
+}
+
+void ModerProcessor::setSeqPattern(int seq, int pattern, const SeqPattern& steps) {
+    if (seq < 0 || seq >= moder::kNumSeqs || pattern < 0 || pattern >= params::kSeqPatterns)
+        return;
+    SeqPattern clamped{};
+    for (size_t k = 0; k < clamped.size(); ++k)
+        clamped[k] = juce::jlimit(0.0f, 1.0f, steps[k]);
+    const auto id = params::seqPatternProperty(seq + 1, pattern);
+    if (clamped == defaultSeqPattern()) {
+        apvts_.state.removeProperty(id, nullptr);
+    } else {
+        juce::StringArray tokens;
+        for (float v : clamped)
+            tokens.add(juce::String(v, 4));
+        apvts_.state.setProperty(id, tokens.joinIntoString(" "), nullptr);
+    }
+    auto& dst = seqPatterns_[static_cast<size_t>(seq)][static_cast<size_t>(pattern)];
+    for (size_t k = 0; k < clamped.size(); ++k)
+        dst[k].store(clamped[k], std::memory_order_relaxed);
+}
+
+void ModerProcessor::setSeqStep(int seq, int pattern, int step, float value) {
+    if (step < 0 || step >= moder::kSeqMaxSteps)
+        return;
+    auto steps = seqPattern(seq, pattern);
+    steps[static_cast<size_t>(step)] = value;
+    setSeqPattern(seq, pattern, steps);
+}
+
+int ModerProcessor::seqPatternIndex(int seq) const {
+    if (seq < 0 || seq >= moder::kNumSeqs)
+        return 0;
+    return juce::jlimit(0, params::kSeqPatterns - 1, juce::roundToInt(seqs_[static_cast<size_t>(seq)].pattern->load()) - 1);
+}
+
+void ModerProcessor::selectSeqPattern(int seq, int pattern) {
+    if (seq < 0 || seq >= moder::kNumSeqs)
+        return;
+    if (auto* param = apvts_.getParameter(params::seqId(seq + 1, "pattern"))) {
+        param->beginChangeGesture();
+        param->setValueNotifyingHost(param->convertTo0to1(static_cast<float>(juce::jlimit(0, params::kSeqPatterns - 1, pattern) + 1)));
+        param->endChangeGesture();
+    }
+}
+
+ModerProcessor::SeqPattern ModerProcessor::playingSeqSteps(int seq) const { return seqPattern(seq, seqPatternIndex(seq)); }
+
+// Audio thread: the parameter follows (so the host, the editor and the saved state agree) and the engine
+// switches at this event, not at the next block.
+void ModerProcessor::selectSeqPatternFromMidi(int seq, int pattern) {
+    if (pattern == seqPatternIndex(seq))
+        return;
+    if (auto* param = seqPatternParams_[static_cast<size_t>(seq)])
+        param->setValueNotifyingHost(param->convertTo0to1(static_cast<float>(pattern + 1)));
+    synth_.setSeqSteps(seq, playingSeqSteps(seq));
+}
+
+void ModerProcessor::loadSeqPatternsFromState() {
+    for (int q = 0; q < moder::kNumSeqs; ++q)
+        for (int n = 0; n < params::kSeqPatterns; ++n) {
+            const auto steps = seqPatternFromState(q, n);
+            auto& dst = seqPatterns_[static_cast<size_t>(q)][static_cast<size_t>(n)];
+            for (size_t k = 0; k < steps.size(); ++k)
+                dst[k].store(steps[k], std::memory_order_relaxed);
+        }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Modulation matrix destinations
+
+juce::String ModerProcessor::modDest(int slot) const {
+    return apvts_.state.getProperty(params::modDestProperty(slot)).toString();
+}
+
+void ModerProcessor::setModDest(int slot, const juce::String& id) {
+    if (slot < 0 || slot >= params::kNumModSlots)
+        return;
+    const auto* dest = params::modDestById(id);
+    if (dest == nullptr)
+        apvts_.state.removeProperty(params::modDestProperty(slot), nullptr);
+    else
+        apvts_.state.setProperty(params::modDestProperty(slot), id, nullptr);
+    modTargets_[static_cast<size_t>(slot)].store(dest != nullptr ? dest->target.pack() : 0, std::memory_order_relaxed);
+}
+
+void ModerProcessor::loadModFromState() {
+    for (int m = 0; m < params::kNumModSlots; ++m)
+        setModDest(m, modDest(m));
+}
+
+namespace {
+void setParam(juce::AudioProcessorValueTreeState& s, const juce::String& id, float value) {
+    if (auto* p = s.getParameter(id)) {
+        p->beginChangeGesture();
+        p->setValueNotifyingHost(p->convertTo0to1(value));
+        p->endChangeGesture();
+    }
+}
+} // namespace
+
+int ModerProcessor::addModRoute(int source, const juce::String& destId) {
+    if (params::modDestById(destId) == nullptr || source <= 0 || source >= params::modSources.size())
+        return -1;
+    auto value = [this](int m, const char* key) { return juce::roundToInt(apvts_.getRawParameterValue(params::modId(m, key))->load()); };
+    for (int m = 0; m < params::kNumModSlots; ++m)
+        if (value(m, "src") == source && modDest(m) == destId)
+            return m; // already routed
+    for (int m = 0; m < params::kNumModSlots; ++m)
+        if (value(m, "src") == 0 && modDest(m).isEmpty()) {
+            setParam(apvts_, params::modId(m, "src"), static_cast<float>(source));
+            setModDest(m, destId);
+            setParam(apvts_, params::modId(m, "amt"), 0.5f);
+            setParam(apvts_, params::modId(m, "bipolar"), moder::modSourceIsBipolar(static_cast<moder::ModSource>(source)) ? 1.0f : 0.0f);
+            setParam(apvts_, params::modId(m, "on"), 1.0f);
+            return m;
+        }
+    return -1;
+}
+
+void ModerProcessor::clearModSlot(int slot) {
+    if (slot < 0 || slot >= params::kNumModSlots)
+        return;
+    for (const char* key : {"src", "amt", "bipolar", "on"})
+        if (auto* p = apvts_.getParameter(params::modId(slot, key))) {
+            p->beginChangeGesture();
+            p->setValueNotifyingHost(p->getDefaultValue());
+            p->endChangeGesture();
+        }
+    setModDest(slot, {});
+}
+
+// ---------------------------------------------------------------------------------------------
+// Waveshaper curves
+
+namespace {
+
+juce::String curveToString(const std::vector<moder::CurvePoint>& pts) {
+    juce::StringArray parts;
+    for (auto q : pts)
+        parts.add(juce::String(q.x, 4) + "," + juce::String(q.y, 4));
+    return parts.joinIntoString(";");
+}
+
+std::vector<moder::CurvePoint> curveFromString(const juce::String& text) {
+    std::vector<moder::CurvePoint> pts;
+    for (const auto& part : juce::StringArray::fromTokens(text, ";", {}))
+        if (part.containsChar(','))
+            pts.push_back({part.upToFirstOccurrenceOf(",", false, false).getFloatValue(),
+                           part.fromFirstOccurrenceOf(",", false, false).getFloatValue()});
+    return pts;
+}
+
+// The editable form: sorted, clamped, end points pinned (the identity when there are fewer than two).
+std::vector<moder::CurvePoint> sanitised(const std::vector<moder::CurvePoint>& pts) {
+    moder::ShaperCurve c;
+    c.count = static_cast<int>(std::min<size_t>(pts.size(), moder::kMaxCurvePoints));
+    std::copy_n(pts.begin(), c.count, c.points.begin());
+    c = moder::sanitiseCurve(c);
+    return {c.points.begin(), c.points.begin() + c.count};
+}
+
+} // namespace
+
+std::vector<moder::CurvePoint> ModerProcessor::insertCurve(int path, int slot) const {
+    return sanitised(curveFromString(apvts_.state.getProperty(params::insertCurveProperty(path, slot)).toString()));
+}
+
+void ModerProcessor::setInsertCurve(int path, int slot, const std::vector<moder::CurvePoint>& points) {
+    if (path < 0 || path >= params::kNumPaths || slot < 0 || slot >= params::kInsertsPerPath)
+        return;
+    const auto pts = sanitised(points);
+    if (points.empty())
+        apvts_.state.removeProperty(params::insertCurveProperty(path, slot), nullptr);
+    else
+        apvts_.state.setProperty(params::insertCurveProperty(path, slot), curveToString(pts), nullptr);
+    auto& m = curves_[static_cast<size_t>(path * moder::kInsertsPerPath + slot)];
+    for (size_t i = 0; i < pts.size(); ++i) {
+        m.xy[2 * i].store(pts[i].x, std::memory_order_relaxed);
+        m.xy[2 * i + 1].store(pts[i].y, std::memory_order_relaxed);
+    }
+    m.count.store(static_cast<int>(pts.size()), std::memory_order_release);
+}
+
+void ModerProcessor::loadCurvesFromState() {
+    for (int path = 0; path < params::kNumPaths; ++path)
+        for (int k = 0; k < params::kInsertsPerPath; ++k)
+            setInsertCurve(path, k, insertCurve(path, k));
+}
+
+// ---------------------------------------------------------------------------------------------
+// Inserts
+
+namespace {
+bool validSlot(int path, int slot) {
+    return path >= 0 && path < params::kNumPaths && slot >= 0 && slot < params::kInsertsPerPath;
+}
+} // namespace
+
+std::vector<int> ModerProcessor::laneInserts(int path, int lane) const {
+    std::vector<int> out;
+    if (path < 0 || path >= params::kNumPaths)
+        return out;
+    const auto& store = fx_[static_cast<size_t>(path)];
+    for (int k = 0; k < params::kInsertsPerPath; ++k)
+        if (store[static_cast<size_t>(k)].lane.load() == lane)
+            out.push_back(k);
+    std::stable_sort(out.begin(), out.end(), [&store](int x, int y) {
+        return store[static_cast<size_t>(x)].order.load() < store[static_cast<size_t>(y)].order.load();
+    });
+    return out;
+}
+
+int ModerProcessor::insertLane(int path, int slot) const {
+    return validSlot(path, slot) ? fx_[static_cast<size_t>(path)][static_cast<size_t>(slot)].lane.load() : -1;
+}
+
+int ModerProcessor::insertKind(int path, int slot) const {
+    return insertLane(path, slot) < 0 ? params::KindOff : juce::roundToInt(insertValue(path, slot, params::FieldKind));
+}
+
+float ModerProcessor::insertValue(int path, int slot, int field) const {
+    if (!validSlot(path, slot) || field < 0 || field >= params::kNumInsertFields)
+        return 0.0f;
+    return fx_[static_cast<size_t>(path)][static_cast<size_t>(slot)].v[static_cast<size_t>(field)].load();
+}
+
+void ModerProcessor::setInsertValue(int path, int slot, int field, float value) {
+    if (!validSlot(path, slot) || field < 0 || field >= params::kNumInsertFields)
+        return;
+    auto& t = insertField(field);
+    value = t.convertFrom0to1(t.convertTo0to1(value)); // clamp (and snap) to the range
+    fx_[static_cast<size_t>(path)][static_cast<size_t>(slot)].v[static_cast<size_t>(field)].store(value);
+    const int a = automationSlotOf(params::fxId(path, slot, params::insertFieldNames[field]));
+    if (a >= 0)
+        autoParams_[static_cast<size_t>(a)]->setValueNotifyingHost(t.convertTo0to1(value));
+    if (field == params::FieldKind)
+        refreshAutomationNames();
+}
+
+void ModerProcessor::insertGesture(int path, int slot, int field, bool starting) {
+    if (!validSlot(path, slot) || field < 0 || field >= params::kNumInsertFields)
+        return;
+    const int a = automationSlotOf(params::fxId(path, slot, params::insertFieldNames[field]));
+    if (a < 0)
+        return;
+    auto* param = autoParams_[static_cast<size_t>(a)];
+    starting ? param->beginChangeGesture() : param->endChangeGesture();
+}
+
+void ModerProcessor::renumberLane(int path, int lane, int skipSlot, int insertSlot, int insertAt) {
+    auto list = laneInserts(path, lane);
+    list.erase(std::remove(list.begin(), list.end(), skipSlot), list.end());
+    if (insertSlot >= 0) {
+        list.erase(std::remove(list.begin(), list.end(), insertSlot), list.end());
+        const auto at = insertAt < 0 || insertAt > static_cast<int>(list.size()) ? list.size() : static_cast<size_t>(insertAt);
+        list.insert(list.begin() + static_cast<std::ptrdiff_t>(at), insertSlot);
+    }
+    auto& store = fx_[static_cast<size_t>(path)];
+    for (size_t i = 0; i < list.size(); ++i)
+        store[static_cast<size_t>(list[i])].order.store(static_cast<int>(i));
+    if (insertSlot >= 0)
+        store[static_cast<size_t>(insertSlot)].lane.store(lane);
+}
+
+int ModerProcessor::addInsert(int path, int lane, int kind, int index) {
+    if (path < 0 || path >= params::kNumPaths || lane < 0 || lane >= params::kNumLanes || kind == params::KindOff)
+        return -1;
+    auto& store = fx_[static_cast<size_t>(path)];
+    int slot = 0;
+    while (slot < params::kInsertsPerPath && store[static_cast<size_t>(slot)].lane.load() >= 0)
+        ++slot;
+    if (slot == params::kInsertsPerPath)
+        return -1;
+    auto& s = store[static_cast<size_t>(slot)];
+    for (int f = 0; f < params::kNumInsertFields; ++f)
+        s.v[static_cast<size_t>(f)].store(insertField(f).convertFrom0to1(insertField(f).getDefaultValue()));
+    s.v[params::FieldKind].store(static_cast<float>(kind));
+    setInsertCurve(path, slot, {});
+    renumberLane(path, lane, -1, slot, index); // sets the order, then the lane (the audio thread picks it up)
+    refreshAutomationNames();
+    return slot;
+}
+
+void ModerProcessor::removeInsert(int path, int slot) {
+    if (insertLane(path, slot) < 0)
+        return;
+    auto& s = fx_[static_cast<size_t>(path)][static_cast<size_t>(slot)];
+    const int lane = s.lane.load();
+    s.lane.store(-1);
+    s.v[params::FieldKind].store(static_cast<float>(params::KindOff));
+    renumberLane(path, lane, slot, -1, -1);
+    setInsertCurve(path, slot, {});
+    const auto prefix = params::fxPrefix(path, slot);
+    for (int m = 0; m < params::kNumModSlots; ++m)
+        if (modDest(m).startsWith(prefix))
+            clearModSlot(m);
+    for (int a = 0; a < params::kNumAutomationSlots; ++a)
+        if (apvts_.state.getProperty(params::autoDestProperty(a)).toString().startsWith(prefix))
+            clearAutomation(a);
+    refreshAutomationNames();
+}
+
+void ModerProcessor::moveInsert(int path, int slot, int lane, int index) {
+    const int from = insertLane(path, slot);
+    if (from < 0 || lane < 0 || lane >= params::kNumLanes)
+        return;
+    if (from != lane)
+        renumberLane(path, from, slot, -1, -1);
+    renumberLane(path, lane, -1, slot, index);
+    refreshAutomationNames();
+}
+
+juce::String ModerProcessor::insertLabel(int path, int slot) const {
+    const int lane = insertLane(path, slot);
+    if (lane < 0)
+        return {};
+    const int kind = insertKind(path, slot);
+    juce::String name = params::insertKinds[kind];
+    auto choice = [&](int field, const juce::StringArray& names) {
+        return names[juce::jlimit(0, names.size() - 1, juce::roundToInt(insertValue(path, slot, field)))];
+    };
+    if (kind == params::KindFilter)
+        name = choice(params::FieldFilter, params::filterTypes);
+    else if (kind == params::KindDistortion)
+        name = choice(params::FieldDistMode, params::distortionModes);
+    else if (kind == params::KindRing)
+        name = choice(params::FieldRingMode, params::ringModes);
+    else if (kind == params::KindResonator)
+        name = "Reso " + choice(params::FieldResMode, params::resonatorModes);
+    else if (kind == params::KindFormant)
+        name = "Formant " + params::vowelText(insertValue(path, slot, params::FieldFmVowel));
+    const auto list = laneInserts(path, lane);
+    const auto pos = std::find(list.begin(), list.end(), slot) - list.begin();
+    return name + " (" + juce::String(static_cast<int>(pos) + 1) + ")";
+}
+
+juce::String ModerProcessor::modDestName(const juce::String& destId) const {
+    int path = 0, slot = 0, field = 0, pool = 0, key = 0;
+    if (params::parseBusFxId(destId, pool, key)) {
+        const int bus = busFx_[static_cast<size_t>(pool)].bus.load();
+        if (bus < 0)
+            return "(removed effect)";
+        const auto chain = busFxChain(bus);
+        const auto at = std::find(chain.begin(), chain.end(), pool) - chain.begin();
+        const int type = juce::roundToInt(busFxValue(pool, params::BusFxType));
+        const auto& info = moderfx::fxInfo(type);
+        const juce::String what = key == params::BusFxOn ? juce::String("On") : key == params::BusFxMode ? juce::String("Mode")
+                                : key == params::BusFxMix ? juce::String("Mix") : info.params[static_cast<size_t>(key - params::BusFxP1)];
+        return params::busName(bus) + " FX " + juce::String(static_cast<int>(at) + 1) + " " + info.name + " " + what;
+    }
+    if (params::parseFxId(destId, path, slot, field)) {
+        const int lane = insertLane(path, slot);
+        if (lane < 0)
+            return "(removed insert)";
+        return params::pathName(path) + " Lane " + juce::String(lane + 1) + " " + insertLabel(path, slot) + " " +
+               insertField(field).getName(64);
+    }
+    const auto* d = params::modDestById(destId);
+    return d != nullptr ? d->fullName() : juce::String();
+}
+
+void ModerProcessor::clearInserts() {
+    for (int path = 0; path < params::kNumPaths; ++path)
+        for (int k = 0; k < params::kInsertsPerPath; ++k) {
+            auto& s = fx_[static_cast<size_t>(path)][static_cast<size_t>(k)];
+            s.lane.store(-1);
+            s.order.store(0);
+            for (int f = 0; f < params::kNumInsertFields; ++f)
+                s.v[static_cast<size_t>(f)].store(insertField(f).convertFrom0to1(insertField(f).getDefaultValue()));
+        }
+}
+
+// The inserts in the state: an FX child with one INSERT per used slot (path, slot, lane, order, values by id).
+void ModerProcessor::saveInsertsToState() {
+    static const juce::Identifier fxType{"FX"}, insType{"INSERT"};
+    apvts_.state.removeChild(apvts_.state.getChildWithName(fxType), nullptr);
+    juce::ValueTree fx{fxType};
+    for (int path = 0; path < params::kNumPaths; ++path)
+        for (int k = 0; k < params::kInsertsPerPath; ++k) {
+            const auto& s = fx_[static_cast<size_t>(path)][static_cast<size_t>(k)];
+            if (s.lane.load() < 0)
+                continue;
+            juce::ValueTree ins{insType};
+            ins.setProperty("path", path, nullptr);
+            ins.setProperty("slot", k, nullptr);
+            ins.setProperty("lane", s.lane.load(), nullptr);
+            ins.setProperty("order", s.order.load(), nullptr);
+            for (int f = 0; f < params::kNumInsertFields; ++f)
+                ins.setProperty(params::insertFieldNames[f], s.v[static_cast<size_t>(f)].load(), nullptr);
+            fx.appendChild(ins, nullptr);
+        }
+    apvts_.state.appendChild(fx, nullptr);
+}
+
+void ModerProcessor::loadInsertsFromState() {
+    clearInserts();
+    const auto fx = apvts_.state.getChildWithName("FX");
+    for (const auto& ins : fx) {
+        const int path = ins.getProperty("path", -1), k = ins.getProperty("slot", -1), lane = ins.getProperty("lane", -1);
+        if (!validSlot(path, k) || lane < 0 || lane >= params::kNumLanes)
+            continue;
+        auto& s = fx_[static_cast<size_t>(path)][static_cast<size_t>(k)];
+        for (int f = 0; f < params::kNumInsertFields; ++f) {
+            auto& t = insertField(f);
+            const float def = t.convertFrom0to1(t.getDefaultValue());
+            s.v[static_cast<size_t>(f)].store(t.convertFrom0to1(t.convertTo0to1(ins.getProperty(params::insertFieldNames[f], def))));
+        }
+        s.order.store(ins.getProperty("order", 0));
+        s.lane.store(lane);
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Automation slots
+
+int ModerProcessor::automationSlotOf(const juce::String& fxDestId) const {
+    if (fxDestId.isEmpty())
+        return -1;
+    for (int a = 0; a < params::kNumAutomationSlots; ++a)
+        if (apvts_.state.getProperty(params::autoDestProperty(a)).toString() == fxDestId)
+            return a;
+    return -1;
+}
+
+// What an automation slot drives, packed for the audio thread: an insert (path * 1024 + slot * 32 + field) or
+// a bus effect setting (kBusFxTarget + pool * 16 + key); -1 = nothing (or a removed effect).
+namespace {
+constexpr int kBusFxTarget = 1 << 20;
+}
+
+int ModerProcessor::assignAutomation(const juce::String& fxDestId) {
+    int path = 0, slot = 0, field = 0, pool = 0, key = 0;
+    const bool insert = params::parseFxId(fxDestId, path, slot, field) && insertLane(path, slot) >= 0;
+    const bool busFx = !insert && params::parseBusFxId(fxDestId, pool, key) && busFx_[static_cast<size_t>(pool)].bus.load() >= 0;
+    if (!insert && !busFx)
+        return -1;
+    if (const int existing = automationSlotOf(fxDestId); existing >= 0)
+        return existing;
+    for (int a = 0; a < params::kNumAutomationSlots; ++a)
+        if (apvts_.state.getProperty(params::autoDestProperty(a)).toString().isEmpty()) {
+            apvts_.state.setProperty(params::autoDestProperty(a), fxDestId, nullptr);
+            auto* param = autoParams_[static_cast<size_t>(a)];
+            if (insert) {
+                param->setValueNotifyingHost(insertField(field).convertTo0to1(insertValue(path, slot, field)));
+                autoTarget_[static_cast<size_t>(a)].store(path * 1024 + slot * 32 + field);
+            } else {
+                param->setValueNotifyingHost(params::busFxToNorm(key, busFxValue(pool, key)));
+                autoTarget_[static_cast<size_t>(a)].store(kBusFxTarget + pool * 16 + key);
+            }
+            refreshAutomationNames();
+            return a;
+        }
+    return -1;
+}
+
+void ModerProcessor::clearAutomation(int a) {
+    if (a < 0 || a >= params::kNumAutomationSlots)
+        return;
+    autoTarget_[static_cast<size_t>(a)].store(-1);
+    apvts_.state.removeProperty(params::autoDestProperty(a), nullptr);
+    refreshAutomationNames();
+}
+
+void ModerProcessor::applyAutomation() noexcept {
+    for (int a = 0; a < params::kNumAutomationSlots; ++a) {
+        const int t = autoTarget_[static_cast<size_t>(a)].load(std::memory_order_relaxed);
+        if (t < 0)
+            continue;
+        if (t >= kBusFxTarget) {
+            const int pool = (t - kBusFxTarget) / 16, key = (t - kBusFxTarget) % 16;
+            busFx_[static_cast<size_t>(pool)].v[static_cast<size_t>(key)].store(
+                params::busFxFromNorm(key, autoParams_[static_cast<size_t>(a)]->get()), std::memory_order_relaxed);
+            continue;
+        }
+        const int path = t / 1024, slot = t / 32 % 32, field = t % 32;
+        const float v = insertField(field).convertFrom0to1(autoParams_[static_cast<size_t>(a)]->get());
+        fx_[static_cast<size_t>(path)][static_cast<size_t>(slot)].v[static_cast<size_t>(field)].store(v, std::memory_order_relaxed);
+    }
+}
+
+void ModerProcessor::refreshAutomationNames() {
+    bool changed = false;
+    for (int a = 0; a < params::kNumAutomationSlots; ++a) {
+        auto* param = autoParams_[static_cast<size_t>(a)];
+        if (param == nullptr)
+            continue;
+        const auto dest = apvts_.state.getProperty(params::autoDestProperty(a)).toString();
+        const auto before = param->getName(128);
+        param->setLabel(dest.isEmpty() ? juce::String() : modDestName(dest));
+        changed = changed || param->getName(128) != before;
+    }
+    if (changed)
+        updateHostDisplay(ChangeDetails().withParameterInfoChanged(true));
+}
+
+void ModerProcessor::loadAutomationFromState() {
+    for (int a = 0; a < params::kNumAutomationSlots; ++a) {
+        int path = 0, slot = 0, field = 0, pool = 0, key = 0;
+        const auto dest = apvts_.state.getProperty(params::autoDestProperty(a)).toString();
+        if (params::parseFxId(dest, path, slot, field) && insertLane(path, slot) >= 0)
+            autoTarget_[static_cast<size_t>(a)].store(path * 1024 + slot * 32 + field);
+        else if (params::parseBusFxId(dest, pool, key) && busFx_[static_cast<size_t>(pool)].bus.load() >= 0)
+            autoTarget_[static_cast<size_t>(a)].store(kBusFxTarget + pool * 16 + key);
+        else {
+            autoTarget_[static_cast<size_t>(a)].store(-1);
+            apvts_.state.removeProperty(params::autoDestProperty(a), nullptr);
+        }
+    }
+    refreshAutomationNames();
+}
+
+// ---------------------------------------------------------------------------------------------
+// Bus effects
+
+std::vector<int> ModerProcessor::busFxChain(int bus) const {
+    std::vector<int> out;
+    for (int k = 0; k < params::kBusFxPool; ++k)
+        if (busFx_[static_cast<size_t>(k)].bus.load() == bus)
+            out.push_back(k);
+    std::stable_sort(out.begin(), out.end(), [this](int a, int b) {
+        return busFx_[static_cast<size_t>(a)].order.load() < busFx_[static_cast<size_t>(b)].order.load();
+    });
+    return out;
+}
+
+int ModerProcessor::busFxPoolSlot(int bus, int slot) const {
+    if (bus < 0 || bus >= params::kNumFxBuses)
+        return -1;
+    const auto chain = busFxChain(bus);
+    return slot >= 0 && slot < static_cast<int>(chain.size()) ? chain[static_cast<size_t>(slot)] : -1;
+}
+
+int ModerProcessor::busFxType(int bus, int slot) const {
+    const int pool = busFxPoolSlot(bus, slot);
+    return pool < 0 ? moderfx::FxNone : juce::jlimit(0, moderfx::NumFxTypes - 1, juce::roundToInt(busFxValue(pool, params::BusFxType)));
+}
+
+bool ModerProcessor::busFxOn(int bus, int slot) const {
+    const int pool = busFxPoolSlot(bus, slot);
+    return pool >= 0 && busFxValue(pool, params::BusFxOn) > 0.5f;
+}
+
+void ModerProcessor::setBusFxOn(int bus, int slot, bool on) {
+    if (const int pool = busFxPoolSlot(bus, slot); pool >= 0) {
+        busFxGesture(pool, params::BusFxOn, true);
+        setBusFxValue(pool, params::BusFxOn, on ? 1.0f : 0.0f);
+        busFxGesture(pool, params::BusFxOn, false);
+    }
+}
+
+float ModerProcessor::busFxReductionDb(int bus, int slot) const noexcept {
+    const int pool = busFxPoolSlot(bus, slot);
+    return pool < 0 ? 0.0f : busFxPool_.getSlotReductionDb(pool);
+}
+
+float ModerProcessor::busFxValue(int pool, int key) const {
+    if (pool < 0 || pool >= params::kBusFxPool || key < 0 || key >= params::kNumBusFxKeys)
+        return 0.0f;
+    return busFx_[static_cast<size_t>(pool)].v[static_cast<size_t>(key)].load();
+}
+
+void ModerProcessor::setBusFxValue(int pool, int key, float value) {
+    if (pool < 0 || pool >= params::kBusFxPool || key < 0 || key >= params::kNumBusFxKeys)
+        return;
+    if (key == params::BusFxType) {
+        const int type = juce::jlimit(0, moderfx::NumFxTypes - 1, juce::roundToInt(value));
+        busFxPool_.ensureEngine(pool, type);
+        value = static_cast<float>(type);
+    } else {
+        value = params::busFxFromNorm(key, params::busFxToNorm(key, value));
+    }
+    busFx_[static_cast<size_t>(pool)].v[static_cast<size_t>(key)].store(value);
+    if (key == params::BusFxType)
+        return;
+    const int a = automationSlotOf(params::busFxDestId(pool, key));
+    if (a >= 0) // the host sees the change (the audio thread then writes the same value back)
+        autoParams_[static_cast<size_t>(a)]->setValueNotifyingHost(params::busFxToNorm(key, value));
+}
+
+void ModerProcessor::busFxGesture(int pool, int key, bool starting) {
+    if (pool < 0 || pool >= params::kBusFxPool || key < 0 || key >= params::kNumBusFxKeys)
+        return;
+    const int a = automationSlotOf(params::busFxDestId(pool, key));
+    if (a < 0)
+        return;
+    auto* param = autoParams_[static_cast<size_t>(a)];
+    starting ? param->beginChangeGesture() : param->endChangeGesture();
+}
+
+void ModerProcessor::resetBusFxSlot(int pool, int type) {
+    type = juce::jlimit(0, moderfx::NumFxTypes - 1, type);
+    const auto& info = moderfx::fxInfo(type);
+    setBusFxValue(pool, params::BusFxType, static_cast<float>(type));
+    setBusFxValue(pool, params::BusFxMode, static_cast<float>(info.defaultMode));
+    setBusFxValue(pool, params::BusFxMix, info.defaultMix);
+    for (int k = 0; k < moderfx::numFxParams; ++k)
+        setBusFxValue(pool, params::BusFxP1 + k, info.defaults[static_cast<size_t>(k)]);
+    setBusFxValue(pool, params::BusFxOn, type != moderfx::FxNone ? 1.0f : 0.0f);
+}
+
+void ModerProcessor::setBusFxType(int bus, int slot, int type) {
+    if (const int pool = busFxPoolSlot(bus, slot); pool >= 0) {
+        busFxPool_.restart(pool);
+        resetBusFxSlot(pool, type);
+        refreshAutomationNames();
+    }
+}
+
+// Re-numbers a bus's chain 0.., without `skipPool`, with `insertPool` placed at `insertAt` (-1 = the end).
+void ModerProcessor::renumberBus(int bus, int skipPool, int insertPool, int insertAt) {
+    auto chain = busFxChain(bus);
+    chain.erase(std::remove(chain.begin(), chain.end(), skipPool), chain.end());
+    if (insertPool >= 0) {
+        chain.erase(std::remove(chain.begin(), chain.end(), insertPool), chain.end());
+        const auto at = insertAt < 0 || insertAt > static_cast<int>(chain.size()) ? chain.size() : static_cast<size_t>(insertAt);
+        chain.insert(chain.begin() + static_cast<std::ptrdiff_t>(at), insertPool);
+    }
+    for (size_t i = 0; i < chain.size(); ++i)
+        busFx_[static_cast<size_t>(chain[i])].order.store(static_cast<int>(i));
+    if (insertPool >= 0)
+        busFx_[static_cast<size_t>(insertPool)].bus.store(bus);
+}
+
+int ModerProcessor::addBusFx(int bus, int type) {
+    if (bus < 0 || bus >= params::kNumFxBuses)
+        return -1;
+    int pool = 0;
+    while (pool < params::kBusFxPool && busFx_[static_cast<size_t>(pool)].bus.load() >= 0)
+        ++pool;
+    if (pool == params::kBusFxPool)
+        return -1;
+    busFxPool_.restart(pool);
+    resetBusFxSlot(pool, type);
+    renumberBus(bus, -1, pool, -1); // sets the order, then the bus (the audio thread picks it up)
+    refreshAutomationNames();
+    return busFxCount(bus) - 1;
+}
+
+void ModerProcessor::clearBusFxAutomation(int pool) {
+    const auto prefix = "busfx" + juce::String(pool + 1) + "_";
+    for (int a = 0; a < params::kNumAutomationSlots; ++a)
+        if (apvts_.state.getProperty(params::autoDestProperty(a)).toString().startsWith(prefix))
+            clearAutomation(a);
+}
+
+void ModerProcessor::removeBusFx(int bus, int slot) {
+    const int pool = busFxPoolSlot(bus, slot);
+    if (pool < 0)
+        return;
+    auto& f = busFx_[static_cast<size_t>(pool)];
+    f.bus.store(-1);
+    f.v[params::BusFxOn].store(0.0f);
+    renumberBus(bus, pool, -1, -1);
+    clearBusFxAutomation(pool);
+    refreshAutomationNames();
+}
+
+void ModerProcessor::moveBusFx(int bus, int from, int to) {
+    const int pool = busFxPoolSlot(bus, from);
+    if (pool < 0)
+        return;
+    renumberBus(bus, -1, pool, juce::jlimit(0, busFxCount(bus) - 1, to));
+    refreshAutomationNames();
+}
+
+int ModerProcessor::moveBusFxToBus(int fromBus, int from, int toBus, int index) {
+    if (fromBus < 0 || fromBus >= params::kNumFxBuses || toBus < 0 || toBus >= params::kNumFxBuses)
+        return -1;
+    const int pool = busFxPoolSlot(fromBus, from);
+    if (pool < 0)
+        return -1;
+    if (fromBus == toBus) {
+        const int to = juce::jlimit(0, busFxCount(fromBus) - 1, index < 0 ? busFxCount(fromBus) - 1 : index);
+        moveBusFx(fromBus, from, to);
+        return to;
+    }
+    // The same pool slot (its engine, tail and automation) joins the other chain
+    const int count = busFxCount(toBus);
+    index = index < 0 ? count : juce::jlimit(0, count, index);
+    renumberBus(fromBus, pool, -1, -1);
+    renumberBus(toBus, -1, pool, index);
+    refreshAutomationNames();
+    return index;
+}
+
+void ModerProcessor::clearBusFx() {
+    for (int k = 0; k < params::kBusFxPool; ++k) {
+        auto& f = busFx_[static_cast<size_t>(k)];
+        f.bus.store(-1);
+        f.order.store(0);
+        for (auto& v : f.v)
+            v.store(0.0f);
+        f.v[params::BusFxMix].store(0.5f);
+        busFxPool_.restart(k);
+    }
+}
+
+// The bus effects in the state: a BUSFX child with one SLOT per used pool slot (pool, bus, order, values by key).
+void ModerProcessor::saveBusFxToState() {
+    static const juce::Identifier busFxType{"BUSFX"}, slotType{"SLOT"};
+    apvts_.state.removeChild(apvts_.state.getChildWithName(busFxType), nullptr);
+    juce::ValueTree tree{busFxType};
+    for (int k = 0; k < params::kBusFxPool; ++k) {
+        const auto& f = busFx_[static_cast<size_t>(k)];
+        if (f.bus.load() < 0)
+            continue;
+        juce::ValueTree slot{slotType};
+        slot.setProperty("pool", k, nullptr);
+        slot.setProperty("bus", f.bus.load(), nullptr);
+        slot.setProperty("order", f.order.load(), nullptr);
+        for (int key = 0; key < params::kNumBusFxKeys; ++key)
+            slot.setProperty(juce::Identifier(params::busFxKeys[key]), f.v[static_cast<size_t>(key)].load(), nullptr);
+        tree.appendChild(slot, nullptr);
+    }
+    apvts_.state.appendChild(tree, nullptr);
+}
+
+void ModerProcessor::loadBusFxFromState() {
+    clearBusFx();
+    auto load = [this](int pool, int bus, int order, auto&& value) {
+        auto& f = busFx_[static_cast<size_t>(pool)];
+        const int type = juce::jlimit(0, moderfx::NumFxTypes - 1, juce::roundToInt(value(params::BusFxType, 0.0f)));
+        busFxPool_.ensureEngine(pool, type);
+        f.v[params::BusFxType].store(static_cast<float>(type));
+        for (int key = 1; key < params::kNumBusFxKeys; ++key)
+            f.v[static_cast<size_t>(key)].store(params::busFxFromNorm(key, params::busFxToNorm(key, value(key, key == params::BusFxMix ? 0.5f : 0.0f))));
+        f.order.store(order);
+        f.bus.store(bus);
+    };
+    const auto tree = apvts_.state.getChildWithName("BUSFX");
+    if (tree.isValid()) {
+        for (const auto& slot : tree) {
+            const int pool = slot.getProperty("pool", -1), bus = slot.getProperty("bus", -1);
+            if (pool < 0 || pool >= params::kBusFxPool || bus < 0 || bus >= params::kNumFxBuses)
+                continue;
+            load(pool, bus, slot.getProperty("order", 0), [&slot](int key, float def) {
+                return static_cast<float>(slot.getProperty(juce::Identifier(params::busFxKeys[key]), def));
+            });
+        }
+        return;
+    }
+    // An older state: four parameter slots per bus (PARAM children, plain values), packed from the first
+    int pool = 0;
+    for (int bus = 0; bus < params::kNumFxBuses; ++bus)
+        for (int s = 0; s < 4 && pool < params::kBusFxPool; ++s) {
+            auto param = [this, bus, s](int key, float def) {
+                const auto child = apvts_.state.getChildWithProperty("id", params::legacyBusFxId(bus, s, params::busFxKeys[key]));
+                return child.isValid() ? static_cast<float>(child.getProperty("value", def)) : def;
+            };
+            if (juce::roundToInt(param(params::BusFxType, 0.0f)) == moderfx::FxNone)
+                break;
+            load(pool++, bus, s, param);
+        }
+}
+
+int ModerProcessor::lanesIntoBus(int bus) const {
+    int mask = 0;
+    const auto& pp = paths_[static_cast<size_t>(params::kVoicePath)];
+    for (int l = 0; l < params::kNumLanes; ++l) {
+        const int choice = juce::roundToInt(pp.lanes[static_cast<size_t>(l)].output->load());
+        const int out = params::laneOutputValue(choice);
+        if (out > l && out < params::kNumLanes)
+            continue; // into a later lane
+        const int b = out <= -2 && out >= -1 - params::kNumBuses ? -2 - out : params::kMainBus;
+        if (b == bus)
+            mask |= 1 << l;
+    }
+    return mask;
+}
+
+// ---------------------------------------------------------------------------------------------
+// FM slots: the operator store
+
+std::vector<std::unique_ptr<juce::RangedAudioParameter>> ModerProcessor::makeFmFieldTemplates() {
+    using namespace juce;
+    std::vector<std::unique_ptr<RangedAudioParameter>> out(params::kNumFmFields);
+    const auto percent = percentAttr();
+    auto put = [&out](int field, std::unique_ptr<RangedAudioParameter> p) { out[static_cast<size_t>(field)] = std::move(p); };
+    put(params::FmCoarse, std::make_unique<AudioParameterInt>(ParameterID{"coarse", 1}, "Ratio", 0, 32, 1,
+                                                              AudioParameterIntAttributes().withStringFromValueFunction([](int v, int) {
+                                                                  return v <= 0 ? String("0.5") : String(v);
+                                                              })));
+    put(params::FmFine, std::make_unique<AudioParameterFloat>(ParameterID{"fine", 1}, "Fine", NormalisableRange<float>{0.0f, 0.99f, 0.01f}, 0.0f,
+                                                              Attr().withStringFromValueFunction([](float v, int) {
+                                                                  return "+" + String(roundToInt(v * 100.0f)) + " %";
+                                                              }).withValueFromStringFunction([](const String& t) {
+                                                                  return t.getFloatValue() / 100.0f;
+                                                              })));
+    put(params::FmDetune, std::make_unique<AudioParameterFloat>(ParameterID{"detune", 1}, "Detune", NormalisableRange<float>{-50.0f, 50.0f, 0.1f}, 0.0f,
+                                                                Attr().withStringFromValueFunction([](float v, int) {
+                                                                    return (v > 0.04f ? "+" : "") + String(v, 1) + " ct";
+                                                                })));
+    put(params::FmFixed, std::make_unique<AudioParameterBool>(ParameterID{"fixed", 1}, "Fixed", false));
+    put(params::FmFixedHz, std::make_unique<AudioParameterFloat>(ParameterID{"hz", 1}, "Fixed Freq", hzRange(1.0f, 20000.0f), 440.0f,
+                                                                 Attr().withStringFromValueFunction([](float v, int) { return hzText(v); })
+                                                                     .withValueFromStringFunction([](const String& t) { return hzFromText(t); })));
+    put(params::FmLevel, std::make_unique<AudioParameterFloat>(ParameterID{"level", 1}, "Level", NormalisableRange<float>{0.0f, 1.0f}, 1.0f, percent));
+    put(params::FmVelocity, std::make_unique<AudioParameterFloat>(ParameterID{"velocity", 1}, "Velocity", NormalisableRange<float>{0.0f, 1.0f}, 0.0f, percent));
+    put(params::FmKeyScale, std::make_unique<AudioParameterFloat>(ParameterID{"keyscale", 1}, "Key Scale", NormalisableRange<float>{-1.0f, 1.0f}, 0.0f,
+                                                                  Attr().withStringFromValueFunction([](float v, int) {
+                                                                      const int pct = roundToInt(v * 100.0f);
+                                                                      return (pct > 0 ? "+" : "") + String(pct) + " %";
+                                                                  }).withValueFromStringFunction([](const String& t) { return t.getFloatValue() / 100.0f; })));
+    // Envelope: instant and full by default, so a carrier follows the oscillator's amp envelope until shaped.
+    put(params::FmAttack, std::make_unique<AudioParameterFloat>(ParameterID{"attack", 1}, "Attack", timeRange(), 0.0f, timeAttr()));
+    put(params::FmHold, std::make_unique<AudioParameterFloat>(ParameterID{"hold", 1}, "Hold", timeRange(), 0.0f, timeAttr()));
+    put(params::FmDecay, std::make_unique<AudioParameterFloat>(ParameterID{"decay", 1}, "Decay", timeRange(), 300.0f, timeAttr()));
+    put(params::FmSustain, std::make_unique<AudioParameterFloat>(ParameterID{"sustain", 1}, "Sustain", NormalisableRange<float>{0.0f, 1.0f}, 1.0f, percent));
+    put(params::FmRelease, std::make_unique<AudioParameterFloat>(ParameterID{"release", 1}, "Release", timeRange(), 3000.0f, timeAttr()));
+    return out;
+}
+
+float ModerProcessor::fmDefault(int, int field) const {
+    auto& t = fmField(field);
+    return t.convertFrom0to1(t.getDefaultValue());
+}
+
+float ModerProcessor::fmValue(int slot, int op, int field) const {
+    if (slot < 0 || slot >= params::kNumSlotKeys || op < 0 || op >= params::kNumFmOps || field < 0 || field >= params::kNumFmFields)
+        return 0.0f;
+    return fm_[static_cast<size_t>(slot)].v[static_cast<size_t>(op)][static_cast<size_t>(field)].load(std::memory_order_relaxed);
+}
+
+void ModerProcessor::setFmValue(int slot, int op, int field, float value) {
+    if (slot < 0 || slot >= params::kNumSlotKeys || op < 0 || op >= params::kNumFmOps || field < 0 || field >= params::kNumFmFields)
+        return;
+    auto& t = fmField(field);
+    fm_[static_cast<size_t>(slot)].v[static_cast<size_t>(op)][static_cast<size_t>(field)].store(t.convertFrom0to1(t.convertTo0to1(value)));
+}
+
+float ModerProcessor::fmRoute(int slot, int to, int from) const {
+    if (slot < 0 || slot >= params::kNumSlotKeys || to < 0 || to >= params::kNumFmOps || from < 0 || from > params::kFmOut)
+        return 0.0f;
+    return fm_[static_cast<size_t>(slot)].route[static_cast<size_t>(to)][static_cast<size_t>(from)].load(std::memory_order_relaxed);
+}
+
+void ModerProcessor::setFmRoute(int slot, int to, int from, float amount) {
+    if (slot < 0 || slot >= params::kNumSlotKeys || to < 0 || to >= params::kNumFmOps || from < 0 || from > params::kFmOut)
+        return;
+    fm_[static_cast<size_t>(slot)].route[static_cast<size_t>(to)][static_cast<size_t>(from)].store(juce::jlimit(0.0f, 1.0f, amount));
+}
+
+void ModerProcessor::applyFmPreset(int slot, int algorithm) {
+    moder::FmSettings f;
+    if (algorithm >= 0)
+        moder::applyFmAlgorithm(algorithm, f.mod, f.out);
+    for (int t = 0; t < params::kNumFmOps; ++t) {
+        for (int k = 0; k < params::kNumFmOps; ++k)
+            setFmRoute(slot, t, k, f.mod[static_cast<size_t>(t)][static_cast<size_t>(k)]);
+        setFmRoute(slot, t, params::kFmOut, f.out[static_cast<size_t>(t)]);
+    }
+}
+
+void ModerProcessor::clearFm() {
+    for (int s = 0; s < params::kNumSlotKeys; ++s) {
+        auto& st = fm_[static_cast<size_t>(s)];
+        for (int k = 0; k < params::kNumFmOps; ++k)
+            for (int f = 0; f < params::kNumFmFields; ++f)
+                st.v[static_cast<size_t>(k)][static_cast<size_t>(f)].store(fmDefault(k, f));
+        applyFmPreset(s, -1);
+    }
+}
+
+void ModerProcessor::readFm(int slot, moder::FmSettings& out) const {
+    const auto& st = fm_[static_cast<size_t>(slot)];
+    for (size_t t = 0; t < static_cast<size_t>(params::kNumFmOps); ++t) {
+        for (size_t k = 0; k < static_cast<size_t>(params::kNumFmOps); ++k)
+            out.mod[t][k] = st.route[t][k].load(std::memory_order_relaxed);
+        out.out[t] = st.route[t][static_cast<size_t>(params::kFmOut)].load(std::memory_order_relaxed);
+    }
+    for (int k = 0; k < params::kNumFmOps; ++k) {
+        const auto& v = st.v[static_cast<size_t>(k)];
+        auto get = [&v](int f) { return v[static_cast<size_t>(f)].load(std::memory_order_relaxed); };
+        auto& op = out.ops[static_cast<size_t>(k)];
+        op.ratio = params::fmRatio(get(params::FmCoarse), get(params::FmFine));
+        op.detuneCents = get(params::FmDetune);
+        op.fixed = get(params::FmFixed) > 0.5f;
+        op.fixedHz = get(params::FmFixedHz);
+        op.level = get(params::FmLevel);
+        op.velocity = get(params::FmVelocity);
+        op.keyScale = get(params::FmKeyScale);
+        op.env.attack = get(params::FmAttack) * 0.001f;
+        op.env.hold = get(params::FmHold) * 0.001f;
+        op.env.decay = get(params::FmDecay) * 0.001f;
+        op.env.sustain = get(params::FmSustain);
+        op.env.release = get(params::FmRelease) * 0.001f;
+    }
+}
+
+moder::FmSettings ModerProcessor::fmSettings(int slot) const {
+    moder::FmSettings out;
+    if (slot < 0 || slot >= params::kNumSlotKeys)
+        return out;
+    readFm(slot, out);
+    const auto& sp = slots_[static_cast<size_t>(slot)];
+    out.amount = sp.fmAmount->load();
+    out.feedback = sp.fmFeedback->load();
+    return out;
+}
+
+static juce::Identifier fmRouteProperty(int to, int from) {
+    return "r" + juce::String(to + 1) + "_" + (from == params::kFmOut ? juce::String("out") : juce::String(from + 1));
+}
+
+// The FM store in the state: an FM child with one SLOT per slot that differs from the defaults
+// (key, then routing cells rT_F / rT_out and fmopN_<field> properties for the values that differ).
+void ModerProcessor::saveFmToState() {
+    static const juce::Identifier fmType{"FM"}, slotType{"SLOT"};
+    apvts_.state.removeChild(apvts_.state.getChildWithName(fmType), nullptr);
+    juce::ValueTree fm{fmType};
+    for (int s = 0; s < params::kNumSlotKeys; ++s) {
+        juce::ValueTree t{slotType};
+        for (int to = 0; to < params::kNumFmOps; ++to)
+            for (int from = 0; from <= params::kFmOut; ++from) {
+                const float v = fmRoute(s, to, from);
+                const float def = to == 0 && from == params::kFmOut ? 1.0f : 0.0f;
+                if (!juce::approximatelyEqual(v, def))
+                    t.setProperty(fmRouteProperty(to, from), v, nullptr);
+            }
+        for (int k = 0; k < params::kNumFmOps; ++k)
+            for (int f = 0; f < params::kNumFmFields; ++f) {
+                const float v = fmValue(s, k, f);
+                if (!juce::approximatelyEqual(v, fmDefault(k, f)))
+                    t.setProperty("fmop" + juce::String(k + 1) + "_" + params::fmFieldNames[f], v, nullptr);
+            }
+        if (t.getNumProperties() == 0)
+            continue;
+        t.setProperty("key", s, nullptr);
+        fm.appendChild(t, nullptr);
+    }
+    apvts_.state.appendChild(fm, nullptr);
+}
+
+void ModerProcessor::loadFmFromState() {
+    clearFm();
+    for (const auto& t : apvts_.state.getChildWithName("FM")) {
+        const int s = t.getProperty("key", -1);
+        if (s < 0 || s >= params::kNumSlotKeys)
+            continue;
+        for (int to = 0; to < params::kNumFmOps; ++to)
+            for (int from = 0; from <= params::kFmOut; ++from) {
+                const auto id = fmRouteProperty(to, from);
+                if (t.hasProperty(id))
+                    setFmRoute(s, to, from, t.getProperty(id));
+            }
+        for (int k = 0; k < params::kNumFmOps; ++k)
+            for (int f = 0; f < params::kNumFmFields; ++f) {
+                const juce::Identifier id{"fmop" + juce::String(k + 1) + "_" + params::fmFieldNames[f]};
+                if (t.hasProperty(id))
+                    setFmValue(s, k, f, t.getProperty(id));
+            }
+    }
 }
 
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter() {

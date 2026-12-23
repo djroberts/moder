@@ -26,6 +26,8 @@ struct SlotView
     int unison = 1;
     float detune = 0.0f, blend = 1.0f, spread = 0.0f;
     int stack = 0, interval = 0, direction = 0, assign = 0, curve = 0;
+    bool fm = false;                          // an FM slot: drawn from fmSet (operators at full envelope)
+    FmSettings fmSet;
 
     UnisonSettings unisonSettings() const noexcept
     {
@@ -42,7 +44,7 @@ struct SlotView
         return u;
     }
 
-    bool sounding() const noexcept { return table != nullptr && level > 0.0f; }
+    bool sounding() const noexcept { return (table != nullptr || fm) && level > 0.0f; }
 
     /** Display gain: a pulse (saw - shifted saw) peaks at max(2w, 2 - 2w); scale it back to +-1. */
     float displayScale() const noexcept
@@ -65,11 +67,26 @@ struct SlotView
             && warp.second == o.warp.second && warp.src == o.warp.src
             && juce::exactlyEqual (detune, o.detune) && juce::exactlyEqual (blend, o.blend)
             && juce::exactlyEqual (spread, o.spread) && stack == o.stack && interval == o.interval
-            && direction == o.direction && assign == o.assign && curve == o.curve;
+            && direction == o.direction && assign == o.assign && curve == o.curve && fm == o.fm && (! fm || sameFm (o));
+    }
+
+private:
+    bool sameFm (const SlotView& o) const noexcept
+    {
+        const auto& a = fmSet;
+        const auto& b = o.fmSet;
+        if (a.mod != b.mod || a.out != b.out || ! juce::exactlyEqual (a.amount, b.amount) || ! juce::exactlyEqual (a.feedback, b.feedback))
+            return false;
+        for (size_t k = 0; k < a.ops.size(); ++k)
+            if (! juce::exactlyEqual (a.ops[k].ratio, b.ops[k].ratio) || ! juce::exactlyEqual (a.ops[k].level, b.ops[k].level)
+                || a.ops[k].fixed != b.ops[k].fixed || ! juce::exactlyEqual (a.ops[k].fixedHz, b.ops[k].fixedHz)
+                || ! juce::exactlyEqual (a.ops[k].detuneCents, b.ops[k].detuneCents))
+                return false;
+        return true;
     }
 };
 
-SlotView readSlot (ModerProcessor& processor, int slot);
+SlotView readSlot (ModerProcessor& processor, int slotKey);
 
 /** The oscillator's output over two cycles (more when a slot plays octaves down) (aptum's wave display): each sounding slot faintly in its
     own colour, and their level-weighted mix as a gradient line. All slots share one phase, so this
@@ -77,7 +94,7 @@ SlotView readSlot (ModerProcessor& processor, int slot);
 class WaveDisplay final : public juce::Component, private juce::Timer
 {
 public:
-    explicit WaveDisplay (ModerProcessor&);
+    WaveDisplay (ModerProcessor&, int osc);   // osc 1..8
     ~WaveDisplay() override { stopTimer(); }
 
     void paint (juce::Graphics&) override;
@@ -87,6 +104,7 @@ private:
     void timerCallback() override { if (isShowing()) update(); }
 
     ModerProcessor& processor;
+    const int osc;
     std::array<SlotView, kNumGeneratorSlots> slots;
     std::array<float, 3> tuning { 0.0f, 0.0f, 0.0f };
 };

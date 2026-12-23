@@ -8,6 +8,21 @@ Knob::Knob (juce::AudioProcessorValueTreeState& state, const juce::String& id,
             const juce::String& name, juce::Colour accent)
     : paramID (id)
 {
+    init (name, accent);
+    attachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (state, paramID, slider);
+
+    if (auto* param = state.getParameter (paramID))
+        slider.setDoubleClickReturnValue (true, param->convertFrom0to1 (param->getDefaultValue()));
+}
+
+Knob::Knob (const juce::String& id, const juce::String& name, juce::Colour accent)
+    : paramID (id)
+{
+    init (name, accent);
+}
+
+void Knob::init (const juce::String& name, juce::Colour accent)
+{
     slider.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
     slider.setTextBoxStyle (juce::Slider::TextBoxBelow, false, 72, 16);
     slider.setColour (juce::Slider::rotarySliderFillColourId, accent);
@@ -20,11 +35,6 @@ Knob::Knob (juce::AudioProcessorValueTreeState& state, const juce::String& id,
     label.setJustificationType (juce::Justification::centred);
     label.setInterceptsMouseClicks (false, false);
     addAndMakeVisible (label);
-
-    attachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (state, paramID, slider);
-
-    if (auto* param = state.getParameter (paramID))
-        slider.setDoubleClickReturnValue (true, param->convertFrom0to1 (param->getDefaultValue()));
 }
 
 void Knob::resized()
@@ -94,11 +104,32 @@ void Knob::setCurveParameter (juce::AudioProcessorValueTreeState& state, const j
     slider.setTooltip ("Right-drag: curve (right double-click resets)");
 }
 
+void Knob::setModulation (std::vector<ModRing> newRings, float liveOffset, bool exactRange)
+{
+    if (newRings == rings && juce::exactlyEqual (liveOffset, live) && exactRange == exact)
+        return;
+    rings = std::move (newRings);
+    live = liveOffset;
+    exact = exactRange;
+    repaint();
+}
+
 void Knob::DialSlider::mouseDown (const juce::MouseEvent& e)
 {
     curveGesture = onCurveDown != nullptr && onCurveDown (e);
-    if (! curveGesture)
-        juce::Slider::mouseDown (e);
+    menuGesture = false;
+    if (curveGesture)
+        return;
+    // Right-click (knobs without a curve): the modulation menu, if the editor offers one
+    if (e.mods.isPopupMenu())
+        if (auto* knob = findParentComponentOfClass<Knob>())
+            if (auto* host = findParentComponentOfClass<ModMenuHost>())
+            {
+                menuGesture = true;
+                host->showModMenu (*knob);
+                return;
+            }
+    juce::Slider::mouseDown (e);
 }
 
 void Knob::DialSlider::mouseDrag (const juce::MouseEvent& e)
@@ -108,7 +139,8 @@ void Knob::DialSlider::mouseDrag (const juce::MouseEvent& e)
         if (onCurveDrag) onCurveDrag (e);
         return;
     }
-    juce::Slider::mouseDrag (e);
+    if (! menuGesture)
+        juce::Slider::mouseDrag (e);
 }
 
 void Knob::DialSlider::mouseUp (const juce::MouseEvent& e)
@@ -119,13 +151,15 @@ void Knob::DialSlider::mouseUp (const juce::MouseEvent& e)
         if (onCurveUp) onCurveUp (e);
         return;
     }
+    if (std::exchange (menuGesture, false))
+        return;
     juce::Slider::mouseUp (e);
 }
 
 void Knob::paintOverChildren (juce::Graphics& g)
 {
     const bool showCurve = curveParam != nullptr && (std::abs (curve) > 1.0e-4f || draggingCurve);
-    if (! showCurve)
+    if (rings.empty() && ! showCurve)
         return;
 
     // Same geometry as ModerLookAndFeel::drawRotarySlider
@@ -138,10 +172,54 @@ void Knob::paintOverChildren (juce::Graphics& g)
     const float a0 = rp.startAngleRadians, a1 = rp.endAngleRadians;
 
     const float base = (float) slider.valueToProportionOfLength (slider.getValue());
+    auto angleAt = [&] (float prop) { return a0 + juce::jlimit (0.0f, 1.0f, prop) * (a1 - a0); };
 
+    if (showCurve)
+        paintCurveRing (g, centre, arcR, lineW, a0, a1, base);
+
+    if (rings.empty())
+        return;
+
+    if (! exact)
+    {
+        // Alias knob (e.g. Step -> the oscillator's Pitch): small badge in the source colour
+        auto badge = juce::Rectangle<float> (7.0f, 7.0f).withCentre ({ bounds.getRight() - 2.0f, bounds.getY() + 3.0f });
+        g.setColour (rings.front().colour);
+        g.fillEllipse (badge);
+        return;
+    }
+
+    // Range rings, stacked inwards just inside the value track
+    for (size_t i = 0; i < rings.size() && i < 3; ++i)
+    {
+        const auto& ring = rings[i];
+        const float from = ring.bipolar ? base - std::abs (ring.amount) : juce::jmin (base, base + ring.amount);
+        const float to   = ring.bipolar ? base + std::abs (ring.amount) : juce::jmax (base, base + ring.amount);
+        const float r = arcR - lineW * 1.1f - (float) i * 3.4f;
+
+        juce::Path arc;
+        arc.addCentredArc (centre.x, centre.y, r, r, 0.0f, angleAt (from), angleAt (juce::jmax (to, from + 0.004f)), true);
+        g.setColour (ring.colour.withAlpha (0.9f));
+        g.strokePath (arc, { 2.4f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded });
+    }
+
+    // Live position of the newest voice
+    if (std::abs (live) > 1.0e-4f)
+    {
+        const auto pt = centre.getPointOnCircumference (arcR, angleAt (base + live));
+        auto dot = juce::Rectangle<float> (lineW * 1.5f, lineW * 1.5f).withCentre (pt);
+        g.setColour (theme::knobTop);
+        g.fillEllipse (dot);
+        g.setColour (rings.front().colour);
+        g.drawEllipse (dot, 1.6f);
+    }
+}
+
+void Knob::paintCurveRing (juce::Graphics& g, juce::Point<float> centre, float arcR, float lineW, float a0, float a1, float base)
+{
     // Curve ring: centred on the knob's value; swings clockwise for positive curves, counter-clockwise for negative
     constexpr float maxSwing = 0.22f;   // proportion of the knob's travel at curve = +-1
-    const float r = arcR - lineW * 1.1f;
+    const float r = arcR - lineW * 1.1f - (float) juce::jmin<size_t> (rings.size(), 3) * 3.4f;
     const float aBase = a0 + base * (a1 - a0);
     const float aEnd  = a0 + (base + curve * maxSwing) * (a1 - a0);
     const auto colour = slider.findColour (juce::Slider::rotarySliderFillColourId);

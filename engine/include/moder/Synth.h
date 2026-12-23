@@ -1,96 +1,251 @@
 #pragma once
 
 #include "moder/Envelope.h"
+#include "moder/Lanes.h"
+#include "moder/Modulation.h"
 #include "moder/Oscillator.h"
 #include "moder/Wavetable.h"
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
+#include <memory>
 #include <vector>
 
 namespace moder {
+
+constexpr int kNumOscillators = 8;
+constexpr int kNumPaths = kNumOscillators + 1; // one per oscillator, then the voice path
+constexpr int kVoicePath = kNumOscillators;
 
 struct OscillatorParameters {
     int octave = 0;         // -4..4
     int semitones = 0;      // -12..12 ("step")
     float fineCents = 0.0f; // -100..100
+    float level = 1.0f;     // linear, after the oscillator's path
     GeneratorSlots slots{};
+    PathParameters path;    // fed by the slots (each picks its lanes)
+    std::uint8_t lanes = 1; // the voice lanes this oscillator feeds (bit l = lane l; 0 = none)
+    std::array<float, kNumLanes> laneGain{1.0f, 1.0f, 1.0f, 1.0f}; // send level into each voice lane
+    int ampEnv = 0;         // the envelope shaping this oscillator's volume: 0..kNumEnvelopes-1, -1 = none (gate)
 
     double pitchOffsetSemitones() const noexcept { return 12.0 * octave + semitones + fineCents / 100.0; }
 };
 
+// Voice allocation. Mono: one voice; a note pressed while another is held glides to it without retriggering,
+// releasing it returns to the previous held note (last-note priority). Legato: polyphonic, but a note pressed
+// while others are held joins the newest held voice's envelope / LFO / sequencer positions instead of restarting.
+enum class VoiceMode { Poly = 0, Mono, Legato };
+
 struct SynthParameters {
-    OscillatorParameters osc1;
-    AhdsrEnvelope::Parameters env1; // amp envelope
+    std::array<OscillatorParameters, kNumOscillators> osc{};
+    PathParameters voicePath;       // fed by the oscillators (each picks its lanes), after their amp envelopes
+    AhdsrEnvelope::Parameters env1; // envelope 1 (the default amp envelope)
+    std::array<AhdsrEnvelope::Parameters, kNumEnvelopes - 1> modEnv{}; // envelopes 2..8
+    // scales each envelope, as a mod source and as an amp envelope (route velocity here for velocity volume)
+    std::array<float, kNumEnvelopes> envAmount{1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f};
+    std::array<LfoSettings, kNumLfos> lfo{};
+    std::array<SeqSettings, kNumSeqs> seq{};
+    ModRoutes mod;                  // the matrix
+    double bpm = 120.0;             // for synced LFOs
+    VoiceMode voiceMode = VoiceMode::Poly;
+    float glideSeconds = 0.0f;      // portamento time, 0 = off
+    bool glideAlways = false;       // glide from the previous note even when notes don't overlap
     float gain = 0.5f;              // linear master
 
     SynthParameters() {
-        osc1.slots[0].table = &builtinWavetable(Waveform::Saw);
-        osc1.slots[0].level = 1.0f;
+        osc[0].slots[0].table = &builtinWavetable(Waveform::Saw);
+        osc[0].slots[0].level = 1.0f;
     }
+};
+
+// Shaper tables of every path, built by the synth when a curve changes.
+using CurveTables = std::array<PathCurveTables, kNumPaths>;
+
+// The matrix, checked and grouped by destination (rebuilt by setParameters).
+struct ModPlan {
+    struct Route {
+        ModSource source = ModSource::None;
+        float amount = 0.0f;
+        bool bipolar = false;
+        int target = 0; // index into targets
+    };
+    std::array<Route, kMaxModRoutes> routes{};
+    std::array<int, kMaxModRoutes> routeOfInput{}; // ModRoutes index -> routes index (-1: dropped)
+    int numRoutes = 0;
+    std::array<ModTarget, kMaxModRoutes> targets{};
+    int numTargets = 0;
+    std::array<bool, kNumOscillators> oscSlots{};       // the oscillator has modulated slot values
+    std::array<std::uint8_t, kNumOscillators> slotLevels{}; // bit s: slot s's level is modulated
+    std::array<bool, kNumOscillators> oscLevel{};       // the oscillator's level is modulated
+    std::array<bool, kNumPaths> paths{};
+};
+
+// Everything a voice needs for one render chunk (built once per chunk by the synth).
+struct VoiceChunk {
+    const SynthParameters* params = nullptr;
+    const CurveTables* curves = nullptr;
+    std::array<const SlotRamps*, kNumOscillators> slots{};
+    std::array<bool, kNumOscillators> oscActive{};             // any slot sounding (or still ramping down)
+    std::array<float, kNumOscillators> levelStart{}, levelEnd{}; // oscillator levels, ramped over the chunk
+    const ModPlan* mod = nullptr;
+    std::array<double, kNumLfos> freePhase{}; // free-running LFOs: the shared clock
+    std::array<double, kNumSeqs> seqFreePhase{}; // free-running sequencers: pattern phase 0..1
+    float modWheel = 0.0f, aftertouch = 0.0f;
 };
 
 class Voice {
 public:
-    void prepare(double sampleRate, int maxBlockSize) {
-        osc_.prepare(sampleRate, maxBlockSize);
-        env_.prepare(sampleRate);
-        bufferL_.assign(static_cast<size_t>(maxBlockSize > 0 ? maxBlockSize : 1), 0.0f);
-        bufferR_.assign(bufferL_.size(), 0.0f);
-    }
+    void prepare(double sampleRate, int maxBlockSize);
     void setEnvelope(const AhdsrEnvelope::Parameters& p) noexcept { env_.setParameters(p); }
-    void setNoiseSeed(std::uint32_t seed) noexcept { osc_.setNoiseSeed(seed); }
+    void setNoiseSeed(std::uint32_t seed) noexcept {
+        for (size_t o = 0; o < osc_.size(); ++o)
+            osc_[o].setNoiseSeed(seed * kNumOscillators + static_cast<std::uint32_t>(o));
+        for (size_t l = 0; l < lfo_.size(); ++l)
+            lfo_[l].prepare(sampleRate_, seed * 7919u + static_cast<std::uint32_t>(l) * 104729u + 17u);
+        rng_ = seed * 2654435761u + 1u;
+    }
 
-    void start(int note, float velocity, std::uint64_t age, bool resetPhase) noexcept;
+    // How a start behaves beyond the defaults. retrigger = false: only the pitch changes (mono legato).
+    // glideFrom: pitch (in notes) to glide from, < 0 = none. join: take over this voice's envelope / LFO /
+    // sequencer positions (legato mode).
+    struct StartOptions {
+        bool retrigger = true;
+        float glideFrom = -1.0f;
+        const Voice* join = nullptr;
+    };
+    void start(int note, float velocity, std::uint64_t age, bool resetPhase, const SynthParameters& p) noexcept {
+        start(note, velocity, age, resetPhase, p, StartOptions{});
+    }
+    void start(int note, float velocity, std::uint64_t age, bool resetPhase, const SynthParameters& p,
+               const StartOptions& options) noexcept;
+    // Current (gliding) pitch in notes.
+    float pitchNote() const noexcept { return static_cast<float>(pitch_); }
     void release() noexcept {
         released_ = true;
         env_.noteOff();
+        for (auto& e : modEnv_)
+            e.noteOff();
+        for (auto& o : osc_)
+            o.noteOff();
     }
     void kill() noexcept {
         env_.reset();
+        for (auto& e : modEnv_)
+            e.reset();
+        for (auto& o : osc_)
+            o.resetEnvelopes();
         released_ = false;
         note_ = -1;
     }
 
-    // Adds this voice's stereo output to left/right [0..n), n <= the prepared max block size.
-    void render(float* left, float* right, int n, const SlotRamps& slots, double pitchOffsetSemitones) noexcept;
+    // Adds this voice's stereo output to left/right [0..n), n <= the prepared max block size. With busL / busR
+    // (kNumBuses buffers each) the voice lanes routed to a bus add there; without, they add to left/right.
+    void render(float* left, float* right, int n, const VoiceChunk& chunk, float* const* busL = nullptr,
+                float* const* busR = nullptr) noexcept;
 
-    bool isActive() const noexcept { return env_.isActive(); }
+    // Alive while any envelope an oscillator uses for its volume is (envelope 1 if none is).
+    bool isActive() const noexcept {
+        for (int e = 0; e < kNumEnvelopes; ++e)
+            if ((ampMask_ >> e & 1u) != 0 && envelope(e).isActive())
+                return true;
+        return false;
+    }
     bool isReleased() const noexcept { return released_; }
     int note() const noexcept { return note_; }
     std::uint64_t age() const noexcept { return age_; }
     float envelopeLevel() const noexcept { return env_.level(); }
 
+    // For displays: the summed modulation (in knob travel) of a matrix route's destination, as of the
+    // last control block (route = index into SynthParameters::mod.routes); LFO phase 0..1.
+    float modOffset(int route) const noexcept;
+    double lfoPhase(int lfo) const noexcept { return lfo_[static_cast<size_t>(lfo)].phase(); }
+    float lfoValue(int lfo) const noexcept { return lfo_[static_cast<size_t>(lfo)].lastValue(); }
+    // Sequencer pattern phase 0..1 (retriggered: this voice's own; free: the shared clock) and output.
+    double seqPhase(int seq) const noexcept { return seqShown_[static_cast<size_t>(seq)]; }
+    float seqValue(int seq) const noexcept { return seqValue_[static_cast<size_t>(seq)]; }
+
     // For displays: -1 idle; 0..1 attack, 1..2 hold, 2..3 decay, 3 sustain, 4..5 release.
-    float envelopePosition() const noexcept {
+    // env 0 = amp, 1..7 = the modulation envelopes (idle once the voice is).
+    float envelopePosition(int env = 0) const noexcept {
         using Stage = AhdsrEnvelope::Stage;
-        switch (env_.stage()) {
-        case Stage::Attack: return env_.stageProgress();
-        case Stage::Hold: return 1.0f + env_.stageProgress();
-        case Stage::Decay: return 2.0f + env_.stageProgress();
+        if (env > 0 && !isActive())
+            return -1.0f;
+        const auto& e = env <= 0 ? env_ : modEnv_[static_cast<size_t>(std::min(env, kNumEnvelopes - 1) - 1)];
+        switch (e.stage()) {
+        case Stage::Attack: return e.stageProgress();
+        case Stage::Hold: return 1.0f + e.stageProgress();
+        case Stage::Decay: return 2.0f + e.stageProgress();
         case Stage::Sustain: return 3.0f;
-        case Stage::Release: return 4.0f + env_.stageProgress();
+        case Stage::Release: return 4.0f + e.stageProgress();
         case Stage::Idle: break;
         }
         return -1.0f;
     }
 
 private:
-    SlotOscillator osc_;
+    const AhdsrEnvelope& envelope(int e) const noexcept { return e == 0 ? env_ : modEnv_[static_cast<size_t>(e - 1)]; }
+    AhdsrEnvelope& envelope(int e) noexcept { return e == 0 ? env_ : modEnv_[static_cast<size_t>(e - 1)]; }
+    static unsigned ampMaskOf(const SynthParameters& p, const std::array<bool, kNumOscillators>* active) noexcept;
+
+    // Evaluates the sources and applies the matrix: fills the per-voice overrides for this block.
+    void modulate(int n, const VoiceChunk& chunk) noexcept;
+    void applyTarget(int t, const ModTarget& target, float offset, const VoiceChunk& chunk) noexcept;
+    InsertParameters& insertCopy(int path, int insert, const SynthParameters& p) noexcept;
+
+    std::array<SlotOscillator, kNumOscillators> osc_;
+    std::array<PathProcessor, kNumOscillators> oscPath_;
+    PathProcessor voicePath_;
+    CombPool combs_;
     AhdsrEnvelope env_;
-    std::vector<float> bufferL_, bufferR_;
+    std::array<AhdsrEnvelope, kNumEnvelopes - 1> modEnv_;
+    std::array<Lfo, kNumLfos> lfo_;
+    std::vector<float> bufferL_, bufferR_, oscL_, oscR_;
+    std::array<std::vector<float>, kNumEnvelopes> envBuf_; // per-sample envelope gain (level * amount) this block
+    std::array<float, kNumEnvelopes> ampPrev_{};          // last block's envelope amounts (ramp starts)
+    bool ampPrimed_ = false;                              // false: the next block starts the amount ramps at their end
+    unsigned ampMask_ = 1;                                // bit e: an oscillator's volume follows envelope e
+    std::array<std::vector<float>, kNumLanes> oscLaneL_, oscLaneR_, voiceLaneL_, voiceLaneR_; // lane inputs
+    std::array<float*, kNumLanes> oscLaneLp_{}, oscLaneRp_{}, voiceLaneLp_{}, voiceLaneRp_{};
+    std::array<std::vector<float>, kNumBuses> busL_, busR_; // the voice path's bus outputs
+    std::array<float*, kNumBuses> busLp_{}, busRp_{};
+    double sampleRate_ = 48000.0;
     int note_ = -1;
-    float velocity_ = 0.0f;
+    double pitch_ = 0.0, glideStep_ = 0.0; // gliding pitch in notes, per-sample step
+    int glideSamples_ = 0;                 // left in the glide
+    float velocity_ = 0.0f, random_ = 0.0f;
+    std::uint32_t rng_ = 1;
     bool released_ = false;
     std::uint64_t age_ = 0;
+
+    // Modulation state (valid for the current block)
+    const ModPlan* plan_ = nullptr;
+    bool modPrimed_ = false;                           // false: the next block starts its ramps at their end
+    std::array<float, kMaxModRoutes> targetSum_{};     // per plan target, in knob travel
+    std::array<float, kMaxModRoutes> targetPrev_{};    // last block's modulated value (ramp starts)
+    std::array<SlotRamps, kNumOscillators> slotRamps_{};
+    std::array<float, kNumOscillators> pitchMod_{}, levelStart_{}, levelEnd_{};
+    std::array<std::array<InsertParameters, kInsertsPerPath>, kNumPaths> insertCopy_{};
+    std::array<std::uint32_t, kNumPaths> insertCopied_{}; // bit per insert: copied this block
+    std::array<PathOverrides, kNumPaths> pathOv_{};
+    AhdsrEnvelope::Parameters ampParams_;
+    std::array<AhdsrEnvelope::Parameters, kNumEnvelopes - 1> modEnvParams_{};
+    std::array<float, kNumEnvelopes> envAmount_{};
+    std::array<LfoSettings, kNumLfos> lfoParams_{};
+    std::array<float, kNumLfos> lfoRateMul_{};
+    std::array<double, kNumSeqs> seqPhase_{}, seqShown_{};
+    std::array<float, kNumSeqs> seqValue_{};
 };
 
-// Polyphonic synth: one 8-slot oscillator + one amp AHDSR per voice.
+// Polyphonic synth: kNumOscillators 8-slot oscillators, each with its own path (lanes), then the voice path and
+// per oscillator an amp envelope (any of the voice's envelopes). Envelopes and LFOs drive the modulation matrix,
+// evaluated every kControlBlock samples.
 // Not thread-safe: call everything from the audio thread (construction and prepare excepted).
 // Wavetables referenced by the parameters must stay alive while the synth may still read them.
 class Synth {
 public:
     static constexpr int kMaxVoices = 16;
+    static constexpr int kMaxChunk = kControlBlock; // render chunk = modulation step; bounds the per-voice buffers
 
     Synth();
 
@@ -98,37 +253,82 @@ public:
     void reset() noexcept;
 
     void setParameters(const SynthParameters& p) noexcept;
+    // Swaps one sequencer's steps between setParameters calls (a pattern change mid-block).
+    void setSeqSteps(int seq, const std::array<float, kSeqMaxSteps>& steps) noexcept {
+        if (seq >= 0 && seq < kNumSeqs)
+            params_.seq[static_cast<size_t>(seq)].steps = steps;
+    }
 
     void noteOn(int note, float velocity) noexcept; // velocity 0..1
     void noteOff(int note) noexcept;
     void allNotesOff() noexcept;
+    void setModWheel(float v) noexcept { modWheel_ = std::clamp(v, 0.0f, 1.0f); }
+    void setAftertouch(float v) noexcept { aftertouch_ = std::clamp(v, 0.0f, 1.0f); }
+    // Host transport at the next render's first sample: playing synced free-running LFOs lock to the beat.
+    void setTransport(bool playing, double ppq) noexcept {
+        playing_ = playing;
+        ppq_ = ppq;
+    }
 
     // Writes (overwrites) the stereo synth output: channel 0 = L, 1 = R, further channels repeat L/R;
     // a single channel gets (L + R) / 2. Samples [start, start + n).
-    void render(float* const* channels, int numChannels, int startSample, int numSamples) noexcept;
+    // With buses (2 * kNumBuses channels: bus 1 L, bus 1 R, bus 2 L, ...) the voice lanes routed to a bus are
+    // written (overwritten, master gain applied) there instead; without, they join the main output.
+    void render(float* const* channels, int numChannels, int startSample, int numSamples,
+                float* const* buses = nullptr) noexcept;
 
     int activeVoiceCount() const noexcept;
     const Voice& voice(int index) const noexcept { return voices_[static_cast<size_t>(index)]; }
+    const ModPlan& modPlan() const noexcept { return plan_; }
+    double freeLfoPhase(int lfo) const noexcept { return freePhase_[static_cast<size_t>(lfo)]; }
+    double freeSeqPhase(int seq) const noexcept { return seqFreePhase_[static_cast<size_t>(seq)]; }
 
 private:
-    Voice* findVoiceForNote(int note) noexcept;
+    struct SlotSmoothing {
+        float level = 0.0f, index = 0.0f, phase = 0.0f, pan = 0.0f, width = 0.0f;
+        std::array<float, kNumWarpStages> warp{};
+        const Wavetable* table = nullptr;
+    };
 
-    std::array<Voice, kMaxVoices> voices_;
+    Voice* findVoiceForNote(int note) noexcept;
+    void removeHeld(int note) noexcept;
+
+    // Mono: the held keys, newest last, and the one voice playing them
+    struct Held {
+        int note;
+        float velocity;
+    };
+    std::array<Held, 128> held_{};
+    int heldCount_ = 0;
+    Voice* monoVoice_ = nullptr;
+    float lastNote_ = -1.0f; // the previous note, glide source
+    void snapSmoothing() noexcept;
+    void updateCurveTables() noexcept;
+    void buildModPlan() noexcept;
+
+    std::vector<Voice> voices_; // kMaxVoices; on the heap (a voice is large)
     std::vector<float> scratchL_, scratchR_;
+    std::array<std::vector<float>, kNumBuses> busScratchL_, busScratchR_;
+    std::array<float*, kNumBuses> busScratchLp_{}, busScratchRp_{};
 
     SynthParameters params_;
     double sampleRate_ = 48000.0;
     float currentGain_ = 0.0f;
     float gainSmoothCoef_ = 0.0f;
     float slotSmoothCoef_ = 0.0f;
-    std::array<float, kNumGeneratorSlots> slotLevel_{};
-    std::array<float, kNumGeneratorSlots> slotIndex_{};
-    std::array<float, kNumGeneratorSlots> slotPhase_{};
-    std::array<float, kNumGeneratorSlots> slotPan_{};
-    std::array<float, kNumGeneratorSlots> slotWidth_{};
-    std::array<std::array<float, kNumWarpStages>, kNumGeneratorSlots> slotWarp_{};
-    std::array<const Wavetable*, kNumGeneratorSlots> slotTable_{};
+    std::array<std::array<SlotSmoothing, kNumGeneratorSlots>, kNumOscillators> slotSmooth_{};
+    std::array<float, kNumOscillators> oscLevel_{};
+    std::array<SlotRamps, kNumOscillators> ramps_{};
+    std::unique_ptr<CurveTables> curveTables_ = std::make_unique<CurveTables>();
+    std::array<std::array<ShaperCurve, kInsertsPerPath>, kNumPaths> builtCurves_{};
+    bool curvesBuilt_ = false;
     std::uint64_t noteCounter_ = 0;
+    ModPlan plan_;
+    std::array<double, kNumLfos> freePhase_{};
+    std::array<double, kNumSeqs> seqFreePhase_{};
+    float modWheel_ = 0.0f, aftertouch_ = 0.0f;
+    bool playing_ = false;
+    double ppq_ = 0.0;
 };
 
 } // namespace moder

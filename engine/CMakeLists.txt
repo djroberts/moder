@@ -5,7 +5,8 @@ add_library(moder_engine STATIC
     src/Synth.cpp
     src/Warp.cpp
     src/Sculpt.cpp
-    src/AnalogModels.cpp)
+    src/AnalogModels.cpp
+    src/Filter.cpp)
 
 target_include_directories(moder_engine PUBLIC include)
 target_compile_features(moder_engine PUBLIC cxx_std_20)

@@ -8,7 +8,7 @@ namespace moder
 {
 
 /** Segmented pill tab strip. Selecting a tab calls onChange; the owner shows/hides its panels. */
-class TabBar final : public juce::Component
+class TabBar final : public juce::Component, public juce::SettableTooltipClient
 {
 public:
     TabBar (juce::StringArray tabLabels, std::vector<juce::Colour> tabAccents)

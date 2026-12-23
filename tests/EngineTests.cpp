@@ -649,6 +649,25 @@ void testUnisonStack() {
                     }
     }
 
+    // Blend is per stack pitch: at blend 0 every stack pitch still sounds as loud as the root
+    for (int voices : {1, 3, 5, 8})
+        for (int assign = 0; assign < 4; ++assign) {
+            UnisonSettings x;
+            x.voices = voices;
+            x.stack = 1;
+            x.blend = 0.0f;
+            x.assign = static_cast<StackAssign>(assign);
+            std::array<UnisonVoice, kMaxUnison> l;
+            const int n = layoutUnison(x, l);
+            float root = 0.0f, up = 0.0f;
+            for (int k = 0; k < n; ++k) {
+                const float p = l[size_t(k)].gainL * l[size_t(k)].gainL + l[size_t(k)].gainR * l[size_t(k)].gainR;
+                (l[size_t(k)].semitones == 0 ? root : up) += p;
+            }
+            CHECK(up >= 0.99f * root, "voices %d assign %d: stack +1 power %g vs root %g", voices, assign,
+                  double(up), double(root));
+        }
+
     // Detune curves: a voice halfway out gets pos * detune (linear), less (super), more (inverse)
     auto halfway = [](DetuneCurve c) {
         UnisonSettings x;
@@ -787,9 +806,9 @@ void testTuning() {
         moder::Synth synth;
         synth.prepare(48000.0, 512);
         moder::SynthParameters p;
-        p.osc1.octave = octave;
-        p.osc1.semitones = semis;
-        p.osc1.fineCents = cents;
+        p.osc[0].octave = octave;
+        p.osc[0].semitones = semis;
+        p.osc[0].fineCents = cents;
         p.env1 = {0.0f, 0.0f, 0.0f, 1.0f, 0.1f};
         synth.setParameters(p);
         synth.noteOn(note, 1.0f);
@@ -844,7 +863,7 @@ void testSynthSmoke() {
     CHECK(synth.activeVoiceCount() == 0, "voices still active after release: %d", synth.activeVoiceCount());
 
     // All slots off -> silence, but voices still run their envelopes.
-    p.osc1.slots = {};
+    p.osc[0].slots = {};
     synth.setParameters(p);
     synth.noteOn(60, 1.0f);
     for (int b = 0; b < 20; ++b) // let the slot level fade fully out
@@ -1459,9 +1478,790 @@ void testNoise() {
     }
 }
 
+// --- Lanes: filters, shaper and routing ------------------------------------------------------
+
+struct PathRig {
+    static constexpr double fs = 48000.0;
+    static constexpr int block = 256;
+    moder::CombPool pool;
+    moder::PathProcessor path;
+    moder::PathCurveTables tables{};
+    PathRig() {
+        pool.prepare(fs);
+        path.prepare(fs, block, pool);
+        for (auto& t : tables)
+            moder::buildCurveTable({}, t);
+    }
+    // Runs `n` samples of a sine (left) and the same sine (right) into the lanes of `fed` (bit per lane),
+    // returns the path's output.
+    Stereo run(const moder::PathParameters& p, double hz, int n, float amp = 0.5f, unsigned fed = 1u) {
+        for (int k = 0; k < moder::kInsertsPerPath; ++k) // (the synth does this when a curve changes)
+            moder::buildCurveTable(p.inserts[static_cast<size_t>(k)].curve, tables[static_cast<size_t>(k)]);
+        std::vector<float> in(static_cast<size_t>(n));
+        for (int i = 0; i < n; ++i)
+            in[static_cast<size_t>(i)] = amp * static_cast<float>(std::sin(2.0 * std::numbers::pi * hz * i / fs));
+        Stereo out{std::vector<float>(static_cast<size_t>(n)), std::vector<float>(static_cast<size_t>(n))};
+        std::array<std::vector<float>, moder::kNumLanes> bl, br;
+        std::array<float*, moder::kNumLanes> pl{}, pr{};
+        for (size_t l = 0; l < bl.size(); ++l) {
+            bl[l].resize(block);
+            br[l].resize(block);
+            pl[l] = bl[l].data();
+            pr[l] = br[l].data();
+        }
+        for (int pos = 0; pos < n; pos += block) {
+            const int m = std::min(block, n - pos);
+            for (size_t l = 0; l < bl.size(); ++l)
+                for (int i = 0; i < m; ++i)
+                    bl[l][static_cast<size_t>(i)] = br[l][static_cast<size_t>(i)] =
+                        (fed >> l & 1u) != 0 ? in[static_cast<size_t>(pos + i)] : 0.0f;
+            path.process(p, tables, pl.data(), pr.data(), fed, out.l.data() + pos, out.r.data() + pos, m, 60.0f);
+        }
+        return out;
+    }
+};
+
+double rmsTail(const std::vector<float>& x, size_t skip) {
+    double s = 0.0;
+    for (size_t i = skip; i < x.size(); ++i)
+        s += static_cast<double>(x[i]) * x[i];
+    return std::sqrt(s / static_cast<double>(x.size() - skip));
+}
+
+moder::InsertParameters filterInsert(int type, float cutoff, float res = 0.0f, float mix = 1.0f) {
+    moder::InsertParameters ins;
+    ins.kind = moder::InsertKind::Filter;
+    ins.filter.type = type;
+    ins.filter.cutoff = cutoff;
+    ins.filter.res = res;
+    ins.mix = mix;
+    return ins;
+}
+
+void testLanes() {
+    std::puts("lanes: filters, shaper, routing");
+    constexpr int n = 24000;
+    constexpr size_t skip = 8000;
+    const double inRms = 0.5 / std::sqrt(2.0);
+    auto db = [&](double rms) { return 20.0 * std::log10(rms / inRms); };
+
+    { // a 24 dB low-pass passes the lows and cuts the highs
+        moder::PathParameters p;
+        p.at(0, 0) = filterInsert(moder::FilterLp24, 500.0f);
+        PathRig low, high;
+        const double lo = db(rmsTail(low.run(p, 100.0, n).l, skip));
+        const double hi = db(rmsTail(high.run(p, 5000.0, n).l, skip));
+        CHECK(std::abs(lo) < 1.0, "LP24 passband %.2f dB", lo);
+        CHECK(hi < -30.0, "LP24 stopband only %.2f dB", hi);
+    }
+    { // every filter type stays finite with full resonance and drive
+        for (int t = 0; t < moder::kNumFilterTypes; ++t) {
+            moder::PathParameters p;
+            p.at(0, 0) = filterInsert(t, 800.0f, 1.0f);
+            p.at(0, 0).filter.drive = 1.0f;
+            PathRig rig;
+            const auto out = rig.run(p, 220.0, 9600);
+            const bool finite = std::all_of(out.l.begin(), out.l.end(), [](float v) { return std::isfinite(v) && std::abs(v) < 100.0f; });
+            CHECK(finite, "filter type %d blew up", t);
+        }
+    }
+    { // the identity curve (no points) keeps the level
+        moder::PathParameters p;
+        p.at(0, 0).kind = moder::InsertKind::Shaper;
+        PathRig rig;
+        const double g = db(rmsTail(rig.run(p, 1000.0, n).l, skip));
+        CHECK(std::abs(g) < 0.1, "identity shaper changed the level by %.3f dB", g);
+    }
+    { // a hard-knee compressor curve: loud input comes out quieter
+        moder::PathParameters p;
+        auto& ins = p.at(0, 0);
+        ins.kind = moder::InsertKind::Shaper;
+        ins.curve.count = 3;
+        ins.curve.points[0] = {0.0f, 0.0f};
+        ins.curve.points[1] = {0.5f, 0.5f};
+        ins.curve.points[2] = {1.0f, 0.6f};
+        PathRig rig;
+        const double g = db(rmsTail(rig.run(p, 1000.0, n, 0.9f).l, skip)) - 20.0 * std::log10(0.9 / 0.5);
+        CHECK(g < -3.0, "shaper curve did not squash: %.2f dB", g);
+    }
+    PathRig dryRig;
+    const auto dry = dryRig.run(moder::PathParameters{}, 3000.0, n);
+    { // parallel: one input into lanes 1 and 2; a muted filtered lane 1 leaves the empty lane 2 (dry)
+        moder::PathParameters p;
+        p.at(0, 0) = filterInsert(moder::FilterLp24, 200.0f);
+        p.lanes[0].volume = 0.0f;
+        PathRig rig;
+        const auto out = rig.run(p, 3000.0, n, 0.5f, 0b11u);
+        CHECK(maxDiff(out.l, dry.l) < 1e-6f, "parallel: muted lane 1 + empty lane 2 is not dry: %g", maxDiff(out.l, dry.l));
+        moder::PathParameters half; // two empty lanes at half volume add up to the dry signal
+        half.lanes[0].volume = half.lanes[1].volume = 0.5f;
+        PathRig halfRig;
+        CHECK(maxDiff(halfRig.run(half, 3000.0, n, 0.5f, 0b11u).l, dry.l) < 1e-6f, "parallel lanes did not sum");
+    }
+    { // serial: lane 1 into lane 2, whose low-pass then cuts the highs (only lane 1 has a source)
+        moder::PathParameters p;
+        p.lanes[0].output = 1;
+        p.at(1, 0) = filterInsert(moder::FilterLp24, 200.0f);
+        PathRig rig;
+        CHECK(db(rmsTail(rig.run(p, 3000.0, n).l, skip)) < -30.0, "lane 1 -> lane 2: not filtered");
+        moder::PathParameters back = p; // an output to an earlier lane is the path's output
+        back.lanes[0].output = -1;
+        back.lanes[1].output = 0;
+        PathRig backRig;
+        CHECK(maxDiff(backRig.run(back, 3000.0, n).l, dry.l) < 1e-6f, "backwards lane output not treated as the output");
+    }
+    { // pan: hard left = +3 dB left (equal power), silent right; untouched lanes are silent
+        moder::PathParameters p;
+        p.lanes[2].pan = -1.0f;
+        PathRig rig;
+        const auto out = rig.run(p, 3000.0, n, 0.5f, 0b100u);
+        CHECK(std::abs(db(rmsTail(out.l, skip)) - 20.0 * std::log10(std::sqrt(2.0))) < 0.05, "pan left level wrong");
+        CHECK(rmsTail(out.r, skip) < 1e-9, "pan left leaked right");
+        PathRig none;
+        CHECK(rmsTail(none.run(p, 3000.0, n, 0.5f, 0u).l, 0) == 0.0, "an unfed path made sound");
+    }
+    { // comb filters get a delay line from the pool (more combs than lines: the rest pass through, no crash)
+        moder::PathParameters p;
+        for (int l = 0; l < moder::kNumLanes; ++l) { // all twelve in series
+            auto& lane = p.lanes[static_cast<size_t>(l)];
+            lane.output = l + 1 < moder::kNumLanes ? l + 1 : -1;
+            for (int k = 0; k < 3; ++k)
+                p.at(l, k) = filterInsert(moder::FilterCombFf, 1000.0f, 1.0f);
+        }
+        PathRig rig;
+        const auto out = rig.run(p, 500.0, n); // the FF comb at 1 kHz cancels 500 Hz
+        CHECK(db(rmsTail(out.l, skip)) < -20.0, "comb did not notch: %.2f dB", db(rmsTail(out.l, skip)));
+    }
+}
+
+// Amplitude of the `hz` component of x[skip..] (single-bin DFT, Hann window).
+double toneAmp(const std::vector<float>& x, size_t skip, double hz, double fs = 48000.0) {
+    std::complex<double> acc{};
+    double wsum = 0.0;
+    const size_t m = x.size() - skip;
+    for (size_t i = 0; i < m; ++i) {
+        const double w = 0.5 - 0.5 * std::cos(2.0 * std::numbers::pi * static_cast<double>(i) / static_cast<double>(m));
+        acc += w * static_cast<double>(x[skip + i]) * std::polar(1.0, -2.0 * std::numbers::pi * hz * static_cast<double>(i) / fs);
+        wsum += w;
+    }
+    return 2.0 * std::abs(acc) / wsum;
+}
+
+void testDistortionAndRing() {
+    std::puts("inserts: distortion modes, ring / frequency shift");
+    constexpr int n = 24000;
+    constexpr size_t skip = 8000;
+    using moder::DistortionMode;
+    { // every mode stays finite and bounded at full drive, both shape extremes
+        for (int m = 0; m < static_cast<int>(DistortionMode::Count); ++m)
+            for (float shape : {-1.0f, 0.0f, 1.0f}) {
+                moder::PathParameters p;
+                auto& ins = p.at(0, 0);
+                ins.kind = moder::InsertKind::Distortion;
+                ins.dist = {static_cast<DistortionMode>(m), 48.0f, shape, 0.0f};
+                PathRig rig;
+                const auto out = rig.run(p, 220.0, 9600);
+                const bool ok = std::all_of(out.l.begin(), out.l.end(), [](float v) { return std::isfinite(v) && std::abs(v) < 4.0f; });
+                CHECK(ok, "distortion mode %d (shape %.0f) blew up", m, static_cast<double>(shape));
+            }
+    }
+    auto harmonics = [&](DistortionMode mode, float shape) {
+        moder::PathParameters p;
+        auto& ins = p.at(0, 0);
+        ins.kind = moder::InsertKind::Distortion;
+        ins.dist = {mode, 18.0f, shape, 0.0f};
+        PathRig rig;
+        const auto out = rig.run(p, 500.0, n);
+        return std::array<double, 3>{toneAmp(out.l, skip, 500.0), toneAmp(out.l, skip, 1000.0), toneAmp(out.l, skip, 1500.0)};
+    };
+    { // symmetric soft clipping: odd harmonics only; a bias or the asymmetric mode adds even ones
+        const auto sym = harmonics(DistortionMode::Soft, 0.0f);
+        CHECK(sym[2] > 0.02 * sym[0], "soft clip made no 3rd harmonic");
+        CHECK(sym[1] < 1e-3 * sym[0], "symmetric soft clip made a 2nd harmonic (%.2g)", sym[1] / sym[0]);
+        const auto biased = harmonics(DistortionMode::Soft, 0.8f);
+        CHECK(biased[1] > 0.02 * biased[0], "biased soft clip made no 2nd harmonic");
+        const auto asym = harmonics(DistortionMode::Asym, 0.5f);
+        CHECK(asym[1] > 0.02 * asym[0], "asym mode made no 2nd harmonic");
+    }
+    { // crush at 2 bits: few output levels
+        moder::PathParameters p;
+        auto& ins = p.at(0, 0);
+        ins.kind = moder::InsertKind::Distortion;
+        ins.dist = {DistortionMode::Crush, 48.0f, -1.0f, 0.0f};
+        PathRig rig;
+        const auto out = rig.run(p, 220.0, 4800);
+        CHECK(toneAmp(out.l, 1000, 220.0) > 0.2, "crush lost the signal");
+    }
+    auto ring = [&](moder::RingMode mode) {
+        moder::PathParameters p;
+        auto& ins = p.at(0, 0);
+        ins.kind = moder::InsertKind::Ring;
+        ins.ring = {mode, false, 1.0f, 150.0f};
+        PathRig rig;
+        const auto out = rig.run(p, 1000.0, n);
+        return std::array<double, 3>{toneAmp(out.l, skip, 850.0), toneAmp(out.l, skip, 1000.0), toneAmp(out.l, skip, 1150.0)};
+    };
+    { // 1 kHz against a 150 Hz carrier
+        const auto rm = ring(moder::RingMode::Ring);
+        CHECK(rm[0] > 0.2 && rm[2] > 0.2 && rm[1] < 0.01, "ring: sidebands %.3f / %.3f, carrier leak %.3f", rm[0], rm[2], rm[1]);
+        const auto am = ring(moder::RingMode::Am);
+        CHECK(am[1] > 0.2 && am[0] > 0.05 && am[2] > 0.05, "AM: dry %.3f, sidebands %.3f / %.3f", am[1], am[0], am[2]);
+        const auto up = ring(moder::RingMode::ShiftUp);
+        CHECK(up[2] > 0.4 && up[0] < 0.02 * up[2] && up[1] < 0.02 * up[2], "shift up: 1150 %.3f, 850 %.3f, 1000 %.3f", up[2], up[0], up[1]);
+        const auto down = ring(moder::RingMode::ShiftDown);
+        CHECK(down[0] > 0.4 && down[2] < 0.02 * down[0], "shift down: 850 %.3f, 1150 %.3f", down[0], down[2]);
+    }
+    { // key tracked: ratio 1 at the rig's note (60) ring-modulates 261.6 Hz into 0 and 523 Hz
+        moder::PathParameters p;
+        auto& ins = p.at(0, 0);
+        ins.kind = moder::InsertKind::Ring;
+        ins.ring = {moder::RingMode::ShiftUp, true, 1.0f, 1.0f};
+        PathRig rig;
+        const double note = 440.0 * std::exp2((60.0 - 69.0) / 12.0);
+        const auto out = rig.run(p, 300.0, n);
+        CHECK(toneAmp(out.l, skip, 300.0 + note) > 0.4, "key-tracked shift missed %.1f Hz", 300.0 + note);
+    }
+}
+
+void testResonatorFlangerFormant() {
+    std::puts("inserts: resonator, flanger, formant");
+    constexpr int n = 24000;
+    constexpr size_t skip = 8000;
+    const double note = 440.0 * std::exp2((60.0 - 69.0) / 12.0); // the rig plays note 60
+    auto single = [&](const moder::InsertParameters& ins, double hz) {
+        moder::PathParameters p;
+        p.at(0, 0) = ins;
+        PathRig rig;
+        const auto out = rig.run(p, hz, n);
+        for (float v : out.l)
+            if (!std::isfinite(v) || std::abs(v) > 8.0f)
+                return -1.0;
+        return toneAmp(out.l, skip, hz);
+    };
+
+    { // harmonic resonator: rings at the note's partials, not between them
+        moder::InsertParameters ins;
+        ins.kind = moder::InsertKind::Resonator;
+        ins.resonator = {moder::ResonatorMode::Harmonic, 0.0f, 400.0f, 0.5f};
+        const double on = single(ins, 2.0 * note), off = single(ins, 2.5 * note);
+        CHECK(on > 0.15 && off >= 0.0 && off < 0.1 * on, "resonator: partial 2 %.3f, between %.3f", on, off);
+        ins.resonator.tune = 12.0f; // an octave up: the note's 2nd partial is now the resonator's 1st
+        const double up = single(ins, 2.0 * note), gone = single(ins, note);
+        CHECK(up > 0.15 && gone >= 0.0 && gone < 0.1 * up, "resonator tune: %.3f at 2x, %.3f at 1x", up, gone);
+    }
+    { // decay: a struck resonator rings longer with a longer decay
+        auto tail = [](float decayMs) {
+            moder::Resonator res;
+            res.prepare(48000.0);
+            moder::ResonatorSettings s{moder::ResonatorMode::Bar, 0.0f, decayMs, 0.5f};
+            std::vector<float> x(24000, 0.0f);
+            x[0] = 1.0f;
+            for (size_t pos = 0; pos < x.size(); pos += 256)
+                res.process(s, x.data() + pos, nullptr, 256, 60.0f);
+            return rmsTail(x, 12000); // 250 ms on
+        };
+        const double longer = tail(2000.0f), shorter = tail(50.0f);
+        CHECK(longer > 1e-6 && shorter < 1e-3 * longer, "resonator decay: 2 s tail %.2e, 50 ms tail %.2e", longer, shorter);
+    }
+    { // flanger without sweep: a 1 ms delay cancels 500 Hz and doubles 1 kHz (out = (x + delayed) / 2)
+        moder::InsertParameters ins;
+        ins.kind = moder::InsertKind::Flanger;
+        ins.flanger = {0.3f, 0.0f, 1.0f, 0.0f};
+        const double notch = single(ins, 500.0), peak = single(ins, 1000.0);
+        CHECK(notch >= 0.0 && notch < 0.02 && peak > 0.45, "flanger: 500 Hz %.3f, 1 kHz %.3f", notch, peak);
+        ins.flanger = {5.0f, 1.0f, 8.0f, 1.0f}; // full sweep and feedback stays bounded
+        CHECK(single(ins, 700.0) >= 0.0, "flanger with full feedback blew up");
+        ins.flanger.feedback = -1.0f;
+        CHECK(single(ins, 700.0) >= 0.0, "flanger with full negative feedback blew up");
+    }
+    { // formant: A's first formant (650 Hz) is high, I's (290 Hz) low
+        moder::InsertParameters ins;
+        ins.kind = moder::InsertKind::Formant;
+        ins.formant = {0.0f, 0.0f, 0.35f};
+        const double a650 = single(ins, 650.0), a290 = single(ins, 290.0);
+        ins.formant.vowel = 2.0f;
+        const double i650 = single(ins, 650.0), i290 = single(ins, 290.0);
+        CHECK(a650 > 2.0 * a290 && i290 > 2.0 * i650, "formant: A %.3f / %.3f, I %.3f / %.3f (650 / 290 Hz)", a650, a290, i650, i290);
+        CHECK(a650 > 0.25 && a650 < 2.0, "formant: A at its first formant %.3f", a650);
+        ins.formant = {2.7f, 12.0f, 1.0f}; // between vowels, shifted, sharp: finite
+        CHECK(single(ins, 300.0) >= 0.0, "formant blew up");
+    }
+}
+
+void testModulation() {
+    std::puts("modulation: scales, LFO, envelopes, velocity, routes");
+    { // knob travel round trips
+        for (int p = 1; p < static_cast<int>(moder::ModParam::Count); ++p) {
+            const auto s = moder::modScale(static_cast<moder::ModParam>(p));
+            for (float u : {0.0f, 0.25f, 0.5f, 1.0f}) {
+                const float back = s.toNorm(s.fromNorm(u));
+                CHECK(std::abs(back - u) < 1e-4f, "mod scale %d does not round trip at %.2f (%f)", p, static_cast<double>(u),
+                      static_cast<double>(back));
+            }
+        }
+    }
+    struct Rig {
+        moder::Synth synth;
+        std::vector<float> out;
+        explicit Rig(const moder::SynthParameters& p, float velocity = 1.0f, int samples = 24000) {
+            synth.prepare(48000.0, 512);
+            synth.setParameters(p);
+            synth.noteOn(57, velocity);
+            out.assign(static_cast<size_t>(samples), 0.0f);
+            float* ch[] = {out.data()};
+            synth.render(ch, 1, 0, samples);
+        }
+    };
+    moder::SynthParameters base;
+    base.env1 = {0.0f, 0.0f, 0.0f, 1.0f, 0.1f};
+    auto route = [](moder::SynthParameters& p, moder::ModSource s, moder::ModParam param, float amount, int a = 0, int b = 0,
+                    bool bipolar = false) {
+        auto& r = p.mod.routes[static_cast<size_t>(p.mod.count++)];
+        r.source = s;
+        r.target = {param, static_cast<std::uint8_t>(a), static_cast<std::uint8_t>(b)};
+        r.amount = amount;
+        r.bipolar = bipolar;
+    };
+    { // LFO pull: bends the pullable shapes (clamped to -1..1), random shapes ignore it; sources 4..8 map back
+        moder::LfoSettings s;
+        CHECK(moder::lfoPulledValue(s, 0.5, 0.0f, 0.0f) == moder::lfoShapeValue(s.shape, 0.5, 0.0f, 0.0f), "flat pull changed the sine");
+        moder::lfoPullBump(s.pull, 0.25, -1.0f, 0.05);
+        CHECK(std::abs(moder::lfoPulledValue(s, 0.25, 0.0f, 0.0f)) < 1e-3f, "pull did not bring the sine peak to 0");
+        CHECK(std::abs(moder::lfoPulledValue(s, 0.75, 0.0f, 0.0f) + 1.0f) < 1e-3f, "pull reached the far side of the cycle");
+        moder::lfoPullBump(s.pull, 0.5, 3.0f, 0.05);
+        CHECK(moder::lfoPulledValue(s, 0.5, 0.0f, 0.0f) <= 1.0f, "pulled value not clamped");
+        s.shape = moder::LfoShape::SampleHold;
+        CHECK(moder::lfoPulledValue(s, 0.5, 0.0f, 0.3f) == 0.3f, "S&H was pulled");
+        for (int l = 0; l < moder::kNumLfos; ++l)
+            CHECK(moder::modSourceLfo(moder::lfoModSource(l)) == l && moder::modSourceIsBipolar(moder::lfoModSource(l)), "LFO %d source mapping", l + 1);
+    }
+    { // LFO 8 drives a route like LFO 1
+        moder::SynthParameters p = base, q = base;
+        p.lfo[0].rateHz = q.lfo[7].rateHz = 4.0f;
+        route(p, moder::ModSource::Lfo1, moder::ModParam::SlotLevel, 0.5f, 0, 0, true);
+        route(q, moder::ModSource::Lfo8, moder::ModParam::SlotLevel, 0.5f, 0, 0, true);
+        Rig a(p), b(q);
+        CHECK(maxDiff(a.out, b.out) < 1e-6f, "LFO 8 differs from LFO 1 with the same settings (%g)", maxDiff(a.out, b.out));
+    }
+    { // step sequencer: steps, length wrap, swing, glide, amount; source mapping
+        moder::SeqSettings s;
+        s.length = 4;
+        s.steps = {};
+        s.steps[0] = 1.0f;
+        s.steps[1] = 0.5f;
+        s.steps[3] = 0.25f;
+        CHECK(moder::seqStepAt(s, 0.10) == 0 && moder::seqStepAt(s, 0.30) == 1 && moder::seqStepAt(s, 0.99) == 3, "step lookup");
+        CHECK(moder::seqValueAt(s, 0.30) == 0.5f && moder::seqValueAt(s, 0.80) == 0.25f, "step values");
+        s.swing = 1.0f; // step 1 starts 3/4 of the way into the pair
+        CHECK(moder::seqStepAt(s, 0.30) == 0 && moder::seqStepAt(s, 0.40) == 1, "swing delays the off step");
+        s.swing = 0.0f;
+        s.glide = 0.5f; // halfway through the glide region of step 0 -> halfway to step 1
+        CHECK(std::abs(moder::seqValueAt(s, 0.1875) - 0.75f) < 1e-4f, "glide midpoint %g", double(moder::seqValueAt(s, 0.1875)));
+        s.glide = 0.0f;
+        s.amount = 0.5f;
+        CHECK(moder::seqValueAt(s, 0.0) == 0.5f, "amount scales the output");
+        s.length = 3; // odd length: the last step still plays
+        CHECK(moder::seqStepAt(s, 0.9) == 2, "odd length last step");
+        for (int q = 0; q < moder::kNumSeqs; ++q)
+            CHECK(moder::modSourceSeq(moder::seqModSource(q)) == q && !moder::modSourceIsBipolar(moder::seqModSource(q)),
+                  "Seq %d source mapping", q + 1);
+    }
+    { // sequencer -> osc level: on / off steps at 4 steps per second gate the sound
+        moder::SynthParameters p = base;
+        p.osc[0].level = 0.0f;
+        auto& s = p.seq[0];
+        s.sync = false;
+        s.rateHz = 4.0f;
+        s.length = 2;
+        s.steps[0] = 1.0f;
+        s.steps[1] = 0.0f;
+        route(p, moder::ModSource::Seq1, moder::ModParam::OscLevel, 1.0f);
+        Rig r(p);
+        auto peak = [&](int from, int to) {
+            float m = 0.0f;
+            for (int i = from; i < to; ++i)
+                m = std::max(m, std::abs(r.out[static_cast<size_t>(i)]));
+            return m;
+        };
+        const float on = peak(2000, 10000), off = peak(14000, 22000); // step 0: 0..12000, step 1: 12000..24000
+        CHECK(on > 0.05f && off < 1e-3f, "sequencer gate: on %g, off %g", double(on), double(off));
+    }
+    { // a route with nothing to do (amount 0) changes nothing, bit for bit
+        moder::SynthParameters p = base;
+        route(p, moder::ModSource::Lfo1, moder::ModParam::SlotLevel, 0.0f);
+        Rig a(base), b(p);
+        CHECK(maxDiff(a.out, b.out) == 0.0f, "an idle route changed the output (%g)", maxDiff(a.out, b.out));
+    }
+    { // velocity -> osc level from 0: silent at velocity 0 .. loud at 1 (and the amp env scales by velocity too)
+        moder::SynthParameters p = base;
+        p.osc[0].level = 0.0f;
+        route(p, moder::ModSource::Velocity, moder::ModParam::OscLevel, 1.0f);
+        Rig loud(p, 1.0f), reference(base, 1.0f);
+        CHECK(std::abs(rmsTail(loud.out, 4800) - rmsTail(reference.out, 4800)) < 1e-3, "velocity 1 -> level did not reach full level");
+        moder::SynthParameters q = p;
+        q.osc[0].slots[0].level = 0.0f; // and from a slot level of 0
+        q.mod.routes[0].target = {moder::ModParam::SlotLevel, 0, 0};
+        q.osc[0].level = 1.0f;
+        Rig slot(q, 1.0f);
+        CHECK(std::abs(rmsTail(slot.out, 4800) - rmsTail(reference.out, 4800)) < 1e-3, "velocity -> slot level from 0 did not sound");
+        moder::SynthParameters lane = base; // and a voice lane's volume from 0
+        lane.voicePath.lanes[0].volume = 0.0f;
+        route(lane, moder::ModSource::Velocity, moder::ModParam::LaneVolume, 1.0f, moder::kVoicePath, 0);
+        Rig laneRig(lane, 1.0f);
+        CHECK(std::abs(rmsTail(laneRig.out, 4800) - rmsTail(reference.out, 4800)) < 1e-3, "velocity -> lane volume from 0 did not sound");
+    }
+    { // a bipolar LFO on the voice cutoff makes the level move; the unmodulated filter does not
+        moder::SynthParameters p = base;
+        p.voicePath.at(0, 0) = filterInsert(moder::FilterLp24, 600.0f);
+        moder::SynthParameters q = p;
+        q.lfo[0].rateHz = 4.0f;
+        route(q, moder::ModSource::Lfo1, moder::ModParam::InsCutoff, 0.3f, moder::kVoicePath, 0, true);
+        auto spread = [](const std::vector<float>& x) { // RMS over 10 ms windows: max / min
+            double lo = 1e9, hi = 0.0;
+            for (size_t w = 4800; w + 480 <= x.size(); w += 480) {
+                double s = 0.0;
+                for (size_t i = w; i < w + 480; ++i)
+                    s += static_cast<double>(x[i]) * x[i];
+                lo = std::min(lo, s);
+                hi = std::max(hi, s);
+            }
+            return std::sqrt(hi / std::max(lo, 1e-12));
+        };
+        Rig still(p), moving(q);
+        CHECK(spread(still.out) < 1.2, "unmodulated filter level moved (%.2f)", spread(still.out));
+        CHECK(spread(moving.out) > 2.0, "LFO -> cutoff did not move the level (%.2f)", spread(moving.out));
+        moder::SynthParameters free = q; // free-running and one-shot LFOs work too
+        free.lfo[0].trigger = moder::LfoTrigger::Free;
+        Rig freeRig(free);
+        CHECK(spread(freeRig.out) > 2.0, "free LFO -> cutoff did not move the level");
+    }
+    { // envelope 2 -> pitch: +12 semitones at the peak, decaying to 0 (sustain 0)
+        moder::SynthParameters p = base;
+        p.osc[0].slots[0].table = &moder::builtinWavetable(moder::Waveform::Sine);
+        p.modEnv[0] = {0.0f, 0.2f, 0.05f, 0.0f, 0.1f}; // hold 200 ms, then a fast decay
+        route(p, moder::ModSource::Env2, moder::ModParam::OscPitch, 0.25f); // 25 % of 48 semitones = 12
+        Rig r(p);
+        const double note = 220.0;
+        std::vector<float> early(r.out.begin() + 480, r.out.begin() + 8640), late(r.out.begin() + 14400, r.out.end());
+        CHECK(toneAmp(early, 0, 2.0 * note) > 0.5 * toneAmp(early, 0, note) + 0.05, "env 2 -> pitch: no octave up early");
+        CHECK(toneAmp(late, 0, note) > 0.1 && toneAmp(late, 0, 2.0 * note) < 0.02, "env 2 -> pitch: not back at the note later");
+
+        p.envAmount[1] = 0.0f; // amount 0 silences env 2 as a source
+        Rig quiet(p);
+        std::vector<float> q(quiet.out.begin() + 480, quiet.out.begin() + 8640);
+        CHECK(toneAmp(q, 0, note) > 0.1 && toneAmp(q, 0, 2.0 * note) < 0.02, "env 2 amount 0 still moved the pitch");
+    }
+    { // envelope 8 (appended source) -> pitch works like env 2
+        moder::SynthParameters p = base;
+        p.osc[0].slots[0].table = &moder::builtinWavetable(moder::Waveform::Sine);
+        p.modEnv[6] = {0.0f, 0.2f, 0.05f, 0.0f, 0.1f};
+        route(p, moder::ModSource::Env8, moder::ModParam::OscPitch, 0.25f);
+        Rig r(p);
+        std::vector<float> early(r.out.begin() + 480, r.out.begin() + 8640);
+        CHECK(toneAmp(early, 0, 440.0) > 0.5 * toneAmp(early, 0, 220.0) + 0.05, "env 8 -> pitch: no octave up early");
+    }
+    { // the display offset reports the destination's sum (two routes on one destination)
+        moder::SynthParameters p = base;
+        route(p, moder::ModSource::Velocity, moder::ModParam::SlotPan, 0.25f);
+        route(p, moder::ModSource::Velocity, moder::ModParam::SlotPan, 0.5f);
+        Rig r(p, 1.0f, 960);
+        int v = 0;
+        while (v < moder::Synth::kMaxVoices && !r.synth.voice(v).isActive())
+            ++v;
+        CHECK(v < moder::Synth::kMaxVoices && std::abs(r.synth.voice(v).modOffset(1) - 0.75f) < 1e-5f, "route offset display wrong");
+        CHECK(r.synth.modPlan().numTargets == 1 && r.synth.modPlan().numRoutes == 2, "routes on one destination not grouped");
+    }
+    { // invalid addresses are dropped, not crashed on
+        moder::SynthParameters p = base;
+        route(p, moder::ModSource::Lfo2, moder::ModParam::InsCutoff, 1.0f, 12, 0);
+        route(p, moder::ModSource::Lfo2, moder::ModParam::SlotLevel, 1.0f, 0, 9);
+        Rig r(p, 1.0f, 960);
+        CHECK(r.synth.modPlan().numRoutes == 0, "invalid routes kept");
+    }
+}
+
+void testMultiOscillator() {
+    std::puts("synth: several oscillators, voice path");
+    auto render = [](const moder::SynthParameters& p) {
+        moder::Synth synth;
+        synth.prepare(48000.0, 512);
+        synth.setParameters(p);
+        synth.noteOn(57, 1.0f);
+        std::vector<float> out(9600);
+        float* ch[] = {out.data()};
+        synth.render(ch, 1, 0, 9600);
+        return rmsTail(out, 4800);
+    };
+    moder::SynthParameters one;
+    one.env1 = {0.0f, 0.0f, 0.0f, 1.0f, 0.1f};
+    moder::SynthParameters second = one;
+    second.osc[0].slots = {};
+    second.osc[1].slots[0].table = &moder::builtinWavetable(moder::Waveform::Saw);
+    second.osc[1].slots[0].level = 1.0f;
+    moder::SynthParameters both = one;
+    both.osc[1].slots[0] = second.osc[1].slots[0];
+    const double a = render(one), b = render(second), c = render(both);
+    CHECK(std::abs(a - b) < 1e-4, "osc 2 alone (%f) differs from osc 1 alone (%f)", b, a);
+    CHECK(std::abs(c - 2.0 * a) < 1e-3, "two identical oscillators did not add up: %f vs 2 x %f", c, a);
+
+    moder::SynthParameters muted = both;
+    muted.osc[1].level = 0.0f;
+    CHECK(std::abs(render(muted) - a) < 1e-4, "osc level 0 did not mute");
+
+    moder::SynthParameters filtered = one; // voice path low-pass well below the note: almost silent
+    filtered.voicePath.at(0, 0) = filterInsert(moder::FilterLp24, 20.0f);
+    CHECK(render(filtered) < 0.05 * a, "voice path filter had no effect");
+    moder::SynthParameters oscFiltered = one; // the same in osc 1's own path
+    oscFiltered.osc[0].path.at(0, 2) = filterInsert(moder::FilterLp24, 20.0f);
+    CHECK(render(oscFiltered) < 0.05 * a, "osc path filter had no effect");
+    moder::SynthParameters otherLane = oscFiltered; // the slot feeds lane 2 instead: the lane 1 filter is bypassed
+    otherLane.osc[0].slots[0].lanes = 0b10;
+    CHECK(std::abs(render(otherLane) - a) < 1e-4, "slot on lane 2 still went through lane 1");
+    moder::SynthParameters bothLanes = one; // a slot on two (empty) lanes is there twice
+    bothLanes.osc[0].slots[0].lanes = 0b11;
+    CHECK(std::abs(render(bothLanes) - 2.0 * a) < 1e-3, "slot on two lanes did not double");
+    moder::SynthParameters noLane = one; // a slot on no lane is silent
+    noLane.osc[0].slots[0].lanes = 0;
+    CHECK(render(noLane) < 1e-9, "slot on no lane sounded");
+    moder::SynthParameters voiceLane = filtered; // the oscillator feeds voice lane 3: the lane 1 filter is bypassed
+    voiceLane.osc[0].lanes = 0b100;
+    CHECK(std::abs(render(voiceLane) - a) < 1e-4, "osc on voice lane 3 still went through voice lane 1");
+    moder::SynthParameters oscOff = one;
+    oscOff.osc[0].lanes = 0;
+    CHECK(render(oscOff) < 1e-9, "osc on no voice lane sounded");
+}
+
 } // namespace
 
+// Amplitude of the partial at hz (single-bin DFT over a whole number of cycles of base, the lowest partial
+// spacing (default: hz), so the other partials don't leak in).
+double partialAmp(const std::vector<float>& x, double fs, double hz, size_t from = 0, double base = 0.0) {
+    const double b = base > 0.0 ? base : hz;
+    const auto len = static_cast<size_t>(std::floor(static_cast<double>(x.size() - from) * b / fs) * fs / b);
+    double re = 0.0, im = 0.0;
+    for (size_t i = 0; i < len; ++i) {
+        const double ph = 2.0 * std::numbers::pi * hz * static_cast<double>(i) / fs;
+        re += x[from + i] * std::cos(ph);
+        im += x[from + i] * std::sin(ph);
+    }
+    return len > 0 ? 2.0 * std::sqrt(re * re + im * im) / static_cast<double>(len) : 0.0;
+}
+
+void testFm() {
+    std::puts("fm slot: routing, sine, index, envelopes, feedback, velocity, unison, matrix, release");
+    const double fs = 48000.0;
+    const int n = 1 << 14;
+    const auto* sine = &moder::builtinWavetable(moder::Waveform::Sine);
+
+    for (int a = 0; a < moder::kNumFmAlgorithms; ++a) { // presets: something heard
+        moder::FmSettings set;
+        moder::applyFmAlgorithm(a, set.mod, set.out);
+        float heard = 0.0f;
+        for (float o : set.out)
+            heard += o;
+        CHECK(heard > 0.0f, "algorithm %d has no carrier", a + 1);
+    }
+
+    auto render = [&](const moder::FmSettings& set, double hz, float velocity = 1.0f, int len = n, int releaseAt = -1) {
+        moder::SlotRamps slots{};
+        auto& r = slots[0];
+        r = constantSlot(sine, 1.0f);
+        r.fm = &set;
+        r.fmAmount = set.amount;
+        r.fmFeedback = set.feedback;
+        for (size_t k = 0; k < r.fmLevel.size(); ++k)
+            r.fmLevel[k] = set.ops[k].level;
+        r.oversample = 1;
+        auto osc = std::make_unique<moder::SlotOscillator>();
+        osc->prepare(fs, 64);
+        osc->setFrequency(hz);
+        osc->resetPhase();
+        osc->noteOn(velocity);
+        std::vector<float> l(static_cast<size_t>(len), 0.0f), rr(static_cast<size_t>(len), 0.0f);
+        for (int i = 0; i < len; i += 64) {
+            if (releaseAt >= 0 && i == releaseAt)
+                osc->noteOff();
+            osc->render(l.data() + i, rr.data() + i, std::min(64, len - i), slots);
+        }
+        return l;
+    };
+
+    { // default: one sine at the slot's pitch
+        moder::FmSettings set;
+        const auto x = render(set, 440.0);
+        CHECK(std::abs(partialAmp(x, fs, 440.0) - 1.0) < 0.01, "fm default: fundamental %.4f", partialAmp(x, fs, 440.0));
+        CHECK(partialAmp(x, fs, 880.0) < 1e-3, "fm default: 2nd harmonic %.4f", partialAmp(x, fs, 880.0));
+    }
+    { // a modulator makes sidebands (ratio 1: harmonics), more with more amount
+        moder::FmSettings set; // 2 -> 1
+        set.mod[0][1] = 1.0f;
+        set.ops[1].level = 0.05f; // small index: sidebands grow with it (past ~1.8 rad the Bessel curves turn)
+        const double h2 = partialAmp(render(set, 220.0), fs, 440.0);
+        set.amount = 0.5f;
+        const double h2half = partialAmp(render(set, 220.0), fs, 440.0);
+        set.amount = 0.0f;
+        const double h2off = partialAmp(render(set, 220.0), fs, 440.0);
+        CHECK(h2 > 0.05 && h2 > 1.5 * h2half && h2off < 1e-3, "fm index: 2nd harmonic %.4f / %.4f / %.4f (amount 1 / 0.5 / 0)", h2,
+              h2half, h2off);
+        // the modulator itself is not heard: ratio 3.5 makes partials at 220 * (1 +- 3.5k), none at 770
+        set.amount = 1.0f;
+        set.ops[1].level = 0.25f;
+        set.ops[1].ratio = 3.5f;
+        const auto y = render(set, 220.0);
+        CHECK(partialAmp(y, fs, 770.0, 0, 110.0) < 1e-3 && partialAmp(y, fs, 990.0, 0, 110.0) > 0.05,
+              "fm: modulator heard (%.4f) / no sideband (%.4f)", partialAmp(y, fs, 770.0, 0, 110.0), partialAmp(y, fs, 990.0, 0, 110.0));
+    }
+    { // the modulator's envelope: bright at the start, a sine once it has decayed
+        moder::FmSettings set;
+        set.mod[0][1] = 1.0f;
+        set.ops[1].level = 0.25f;
+        set.ops[1].env = {0.0f, 0.0f, 0.05f, 0.0f, 0.1f};
+        const auto x = render(set, 220.0);
+        const double early = partialAmp(std::vector<float>(x.begin(), x.begin() + 960), fs, 440.0);
+        const double late = partialAmp(x, fs, 440.0, static_cast<size_t>(n / 2), 220.0);
+        CHECK(early > 0.05 && late < 1e-3, "fm envelope: 2nd harmonic %.4f early, %.4f late", early, late);
+    }
+    { // feedback turns a sine into a saw-like spectrum
+        moder::FmSettings set;
+        set.out = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f}; // 6 alone, its own feedback
+        set.mod[5][5] = 1.0f;
+        set.feedback = 0.0f;
+        const double off = partialAmp(render(set, 220.0), fs, 440.0);
+        set.feedback = 1.0f;
+        const auto x = render(set, 220.0);
+        bool fin = true;
+        for (float v : x)
+            fin = fin && std::isfinite(v) && std::abs(v) <= 1.0f + 1e-4f;
+        CHECK(fin && off < 1e-3 && partialAmp(x, fs, 440.0) > 0.05, "fm feedback: 2nd harmonic %.4f -> %.4f", off, partialAmp(x, fs, 440.0));
+    }
+    { // velocity sensitivity
+        moder::FmSettings set;
+        set.ops[0].velocity = 1.0f;
+        const double soft = partialAmp(render(set, 440.0, 0.5f), fs, 440.0);
+        set.ops[0].velocity = 0.0f;
+        const double flat = partialAmp(render(set, 440.0, 0.5f), fs, 440.0);
+        CHECK(std::abs(soft - 0.5) < 0.01 && std::abs(flat - 1.0) < 0.01, "fm velocity: %.4f / %.4f", soft, flat);
+    }
+    { // release: the operator's own envelope ends the sound after note off
+        moder::FmSettings set;
+        set.ops[0].env = {0.0f, 0.0f, 0.0f, 1.0f, 0.02f};
+        const auto x = render(set, 440.0, 1.0f, n, 4096);
+        float tail = 0.0f;
+        for (size_t i = 4096 + 2400; i < x.size(); ++i)
+            tail = std::max(tail, std::abs(x[i]));
+        CHECK(partialAmp(x, fs, 440.0, 0) > 0.1 && tail == 0.0f, "fm release: tail %g", static_cast<double>(tail));
+    }
+    { // every preset, and every cell at full, a high note: finite and bounded
+        moder::FmSettings set;
+        set.feedback = 1.0f;
+        for (auto& op : set.ops) {
+            op.level = 1.0f;
+            op.ratio = 7.0f;
+        }
+        for (int a = 0; a <= moder::kNumFmAlgorithms; ++a) {
+            if (a < moder::kNumFmAlgorithms) {
+                moder::applyFmAlgorithm(a, set.mod, set.out);
+            } else {
+                for (auto& row : set.mod)
+                    row.fill(1.0f);
+                set.out.fill(1.0f);
+            }
+            const auto x = render(set, 2000.0, 1.0f, 4096);
+            bool fin = true;
+            for (float v : x)
+                fin = fin && std::isfinite(v) && std::abs(v) <= 6.5f;
+            CHECK(fin, "fm routing %d at full blew up", a + 1);
+        }
+    }
+    { // a backward route (1 -> 2, heard 2) modulates too, a sample late
+        moder::FmSettings set;
+        set.out = {0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f};
+        set.ops[0].level = 0.05f;
+        const double off = partialAmp(render(set, 220.0), fs, 440.0);
+        set.mod[1][0] = 1.0f;
+        const double on = partialAmp(render(set, 220.0), fs, 440.0);
+        CHECK(off < 1e-3 && on > 0.05, "fm backward route: 2nd harmonic %.4f -> %.4f", off, on);
+    }
+    { // unison: detuned copies of the whole operator set, spread in stereo, power kept in the same ballpark
+        moder::FmSettings set;
+        set.mod[0][1] = 1.0f;
+        set.ops[1].level = 0.05f;
+        auto play = [&](int voices, float spread) {
+            moder::SlotRamps slots{};
+            auto& r = slots[0];
+            r = constantSlot(sine, 1.0f);
+            r.fm = &set;
+            r.fmAmount = set.amount;
+            r.fmFeedback = set.feedback;
+            for (size_t k = 0; k < r.fmLevel.size(); ++k)
+                r.fmLevel[k] = set.ops[k].level;
+            r.oversample = 1;
+            r.unison = voices;
+            r.detuneCents = 25.0f;
+            r.spread = spread;
+            auto osc = std::make_unique<moder::SlotOscillator>();
+            osc->prepare(fs, 64);
+            osc->setFrequency(440.0);
+            osc->resetPhase();
+            osc->noteOn(1.0f);
+            std::pair<std::vector<float>, std::vector<float>> out{std::vector<float>(static_cast<size_t>(n)), std::vector<float>(static_cast<size_t>(n))};
+            for (int i = 0; i < n; i += 64)
+                osc->render(out.first.data() + i, out.second.data() + i, 64, slots);
+            return out;
+        };
+        auto rms = [](const std::vector<float>& v) {
+            double q = 0.0;
+            for (float x : v)
+                q += double(x) * x;
+            return std::sqrt(q / double(v.size()));
+        };
+        const auto one = play(1, 0.0f), mono = play(7, 0.0f), wide = play(7, 1.0f);
+        float diff = 0.0f, lr = 0.0f, monoLr = 0.0f;
+        for (size_t i = 0; i < one.first.size(); ++i) {
+            diff = std::max(diff, std::abs(mono.first[i] - one.first[i]));
+            lr = std::max(lr, std::abs(wide.first[i] - wide.second[i]));
+            monoLr = std::max(monoLr, std::abs(mono.first[i] - mono.second[i]));
+        }
+        const double ratio = rms(mono.first) / rms(one.first);
+        CHECK(diff > 0.05f && lr > 0.05f && monoLr < 1e-6f && ratio > 0.3 && ratio < 2.0,
+              "fm unison: diff %.3f, L/R %.3f (spread 1) %.6f (spread 0), rms ratio %.3f", double(diff), double(lr), double(monoLr), ratio);
+    }
+    { // in the synth: the matrix moves FM amount (velocity -> amount, from 0)
+        auto synthRender = [&](float velocity) {
+            moder::SynthParameters p;
+            p.env1 = {0.0f, 0.0f, 0.0f, 1.0f, 0.1f};
+            auto& slot = p.osc[0].slots[0];
+            slot.table = sine;
+            slot.fm = true;
+            slot.fmSettings.mod[0][1] = 1.0f;
+            slot.fmSettings.ops[1].level = 0.25f;
+            slot.fmSettings.amount = 0.0f;
+            auto& r = p.mod.routes[static_cast<size_t>(p.mod.count++)];
+            r.source = moder::ModSource::Velocity;
+            r.target = {moder::ModParam::SlotFmAmount, 0, 0};
+            r.amount = 1.0f;
+            auto synth = std::make_unique<moder::Synth>();
+            synth->prepare(fs, 512);
+            synth->setParameters(p);
+            synth->noteOn(57, velocity);
+            std::vector<float> out(static_cast<size_t>(n), 0.0f);
+            float* ch[] = {out.data()};
+            synth->render(ch, 1, 0, n);
+            return out;
+        };
+        const double loud = partialAmp(synthRender(1.0f), fs, 440.0, 4096);
+        const double quiet = partialAmp(synthRender(0.01f), fs, 440.0, 4096);
+        CHECK(loud > 20.0 * quiet && loud > 0.01, "fm matrix: 2nd harmonic %.5f (velocity 1) vs %.5f (velocity 0.01)", loud, quiet);
+    }
+}
+
 int main() {
+    testFm();
+    testLanes();
+    testDistortionAndRing();
+    testResonatorFlangerFormant();
+    testModulation();
+    testMultiOscillator();
     testSculpt();
     testWarpModes();
     testWarp();

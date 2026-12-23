@@ -1,6 +1,7 @@
 #pragma once
 
 #include "moder/Oscillator.h"
+#include "moder/Synth.h"
 #include "moder/Sculpt.h"
 #include "moder/Warp.h"
 #include "moder/Wavetable.h"
@@ -29,7 +30,7 @@ public:
     // Warped = a slot's source with its spectral stages baked in (see moder::bakeSpectral), not loaded from a file.
     enum class Kind { Waveform = 0, Wavetable = 1, Warped = 2, Custom = 3 };
     static constexpr int kNumKinds = 4;
-    static constexpr int kNumSlots = moder::kNumGeneratorSlots;
+    static constexpr int kNumSlots = moder::kNumOscillators * moder::kNumGeneratorSlots; // slot keys, see params::slotKey
 
     struct Status {
         std::string name;  // loaded table name, empty if none

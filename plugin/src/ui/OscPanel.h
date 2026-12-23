@@ -1,7 +1,9 @@
 #pragma once
 
 #include "../Parameters.h"
+#include "FmPanel.h"
 #include "Knob.h"
+#include "LanePanel.h"
 #include "NoiseView.h"
 #include "SculptEditor.h"
 #include "TabBar.h"
@@ -17,7 +19,7 @@ namespace moder
 class SlotCard final : public juce::Component
 {
 public:
-    SlotCard (ModerProcessor&, int slot);
+    SlotCard (ModerProcessor&, int slotKey);   // see params::slotKey
 
     void paint (juce::Graphics&) override;
     void resized() override;
@@ -36,6 +38,8 @@ private:
     void showPage (bool warp);
     void applyNoiseLayout();
     bool isNoiseSlot() const { return shownType == params::TypeNoise; }
+    bool isFmSlot() const { return shownType == params::TypeFm; }
+    void ensureFm();   // the FM views are made the first time the slot is FM
 
     ModerProcessor& processor;
     const int slot;
@@ -50,7 +54,17 @@ private:
     Knob level, pan, octave, semitones, phase, width, index, noiseTone, noiseKeyTrack;
     Knob voices, detune, blend, spread, stack, unisonPhase;
     Selector interval, direction, assign, curve;
-    TabBar groupTabs;                       // bottom band: UNISON | WARP
+    // FM: routing presets (header), routing matrix (in the preview's place), Amount / Feedback (knob row),
+    // bottom band OPERATOR (operator editor) | UNISON (the unison / stack wells)
+    Selector fmPreset;
+    Knob fmAmount, fmFeedback;
+    std::unique_ptr<FmMatrixView> fmView;
+    std::unique_ptr<FmOperatorPanel> fmOps;
+    TabBar fmTabs;
+    bool fmUnisonPage = false;
+    void showFmPage (bool unison);
+    bool unisonShown() const;   // the unison / stack wells are on screen
+    TabBar groupTabs;                      // bottom band: UNISON | WARP
     TabBar noiseTabs;                       // a noise slot's bottom band: SPECTRUM | WARP
     /** One modifier stage: mode selector, amount and second-parameter sliders; cross-slot modes show a
         source selector in place of the second slider. */
@@ -84,28 +98,45 @@ private:
     juce::String statusText;
     bool statusIsError = false;
     juce::Rectangle<int> statusArea;
+    LaneMask laneMask { processor.state(), params::keyId (slot, "lanes") };   // the osc lanes this slot feeds (chips over the send knobs)
+    std::array<std::unique_ptr<Knob>, kNumLanes> laneSends;                  // per-lane send level
+    juce::Rectangle<int> lanesPanel;
+    int shownLanes = -1;
 };
 
-/** OSC 1: output display, slot tabs + the selected slot's card, and the pitch row.
-    Fills the whole OSC card (title row included). */
+/** One oscillator (1..8): output display, slot tabs + the selected slot's card (or, on the LANES tab, the
+    oscillator's lanes), and the pitch / level row. Fills the whole OSC card (title row included). */
 class OscPanel final : public juce::Component, private juce::Timer
 {
 public:
-    explicit OscPanel (ModerProcessor&);
+    OscPanel (ModerProcessor&, int osc);
     ~OscPanel() override { stopTimer(); }
 
     void resized() override;
 
+    /** True when any slot of the oscillator is switched on (for badges). */
+    static bool anySlotOn (ModerProcessor&, int osc);
+
 private:
+    static constexpr int kLanesTab = kNumGeneratorSlots;   // after the slot tabs
+
     void timerCallback() override;
     void showSlot (int slot);
 
     ModerProcessor& processor;
+    const int osc;
     WaveDisplay display;
     SculptStage stage;   // replaces the display while a slot is being sculpted
     TabBar tabs;
     std::vector<std::unique_ptr<SlotCard>> cards;
-    Knob octave, semi, fine, master;
+    LanePanel lanes;
+    Knob octave, semi, fine, level, master;
+    LaneMask voiceLanes { processor.state(), params::oscLanesId (osc) };   // the voice lanes this osc feeds (chips over the send knobs)
+    std::array<std::unique_ptr<Knob>, kNumLanes> voiceSends;
+    juce::Label voiceLanesLabel { {}, "VOICE LANES" };
+    juce::Rectangle<int> voicePanel;
+    int shownVoiceLanes = -1;
+    void paint (juce::Graphics&) override;
     bool sculpting = false;
 };
 

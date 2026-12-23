@@ -14,7 +14,6 @@ namespace moder
 
 namespace
 {
-    constexpr int kOsc = 1;
     constexpr double kDisplayRate = 48000.0;
     constexpr int kFft = 4096;
     constexpr float kSpanDb = 78.0f;   // visible level range; the top follows the loudest part of the curve (at least +6 dB re 1.0)
@@ -32,16 +31,16 @@ NoiseView::NoiseView (ModerProcessor& p, int s, Mode m) : processor (p), slot (s
 NoiseView::Key NoiseView::readKey() const
 {
     Key k;
-    k.type = juce::roundToInt (raw (processor, params::slotId (kOsc, slot, "noise_type")));
-    k.tone = raw (processor, params::slotId (kOsc, slot, "noise_tone"));
-    k.keyTrack = raw (processor, params::slotId (kOsc, slot, "noise_keytrack"));
-    k.octave = juce::roundToInt (raw (processor, params::slotId (kOsc, slot, "octave")));
-    k.semitones = juce::roundToInt (raw (processor, params::slotId (kOsc, slot, "semitones")));
+    k.type = juce::roundToInt (raw (processor, params::keyId (slot, "noise_type")));
+    k.tone = raw (processor, params::keyId (slot, "noise_tone"));
+    k.keyTrack = raw (processor, params::keyId (slot, "noise_keytrack"));
+    k.octave = juce::roundToInt (raw (processor, params::keyId (slot, "octave")));
+    k.semitones = juce::roundToInt (raw (processor, params::keyId (slot, "semitones")));
     for (int w = 0; w < kNumWarpStages; ++w)
     {
-        k.warpMode[(size_t) w] = juce::roundToInt (raw (processor, params::warpModeId (kOsc, slot, w)));
-        k.warpAmount[(size_t) w] = raw (processor, params::warpAmountId (kOsc, slot, w));
-        k.warpSecond[(size_t) w] = raw (processor, params::warpSecondId (kOsc, slot, w));
+        k.warpMode[(size_t) w] = juce::roundToInt (raw (processor, params::warpModeId (slot, w)));
+        k.warpAmount[(size_t) w] = raw (processor, params::warpAmountId (slot, w));
+        k.warpSecond[(size_t) w] = raw (processor, params::warpSecondId (slot, w));
     }
     return k;
 }

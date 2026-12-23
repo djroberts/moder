@@ -1,6 +1,7 @@
 #pragma once
 
 #include "moder/AnalogModels.h"
+#include "moder/Fm.h"
 #include "moder/Noise.h"
 #include "moder/Oversample.h"
 #include "moder/Unison.h"
@@ -19,6 +20,9 @@ constexpr int kNumGeneratorSlots = 8;
 constexpr int kMinSlotOctave = -4;
 constexpr int kMaxSlotOctave = 4;
 constexpr int kNumSlotSemitones = 12; // 0..11 above the octave, tuned in 5-limit just intonation
+// Lanes of a signal path (see Lanes.h). A slot feeds any of its oscillator's lanes (bit l = lane l).
+constexpr int kNumLanes = 4;
+constexpr unsigned kAllLanes = (1u << kNumLanes) - 1u;
 
 // Just-intonation ratio for a slot semitone step. Every ratio is exact and its denominator divides 45, so
 // together with the octaves (2^-4..2^4) a slot always repeats within the oscillator's 720-cycle super-cycle.
@@ -58,6 +62,14 @@ struct GeneratorSlot {
     NoiseType noiseType = NoiseType::White;
     float noiseTone = 0.0f;     // -1 .. 1, see NoiseSettings
     float noiseKeyTrack = 0.0f; // 0 .. 1
+    // FM: plays six FM operators (see Fm.h) instead of `table` (which must still be non-null so the slot counts
+    // as active). They follow the slot's octave and semitones; unison and stack play whole detuned copies of the
+    // operator set. Phase, pulse width and warps do not apply.
+    // Each operator has its own envelope, triggered with the note (SlotOscillator::noteOn / noteOff).
+    bool fm = false;
+    FmSettings fmSettings;
+    std::uint8_t lanes = 1;     // the oscillator lanes this slot feeds (bit l = lane l; 0 = none)
+    std::array<float, kNumLanes> laneGain{1.0f, 1.0f, 1.0f, 1.0f}; // send level into each lane it feeds
 };
 using GeneratorSlots = std::array<GeneratorSlot, kNumGeneratorSlots>;
 
@@ -88,6 +100,11 @@ struct SlotRamp {
     NoiseType noiseType = NoiseType::White;
     float noiseTone = 0.0f;
     float noiseKeyTrack = 0.0f;
+    const FmSettings* fm = nullptr; // set: an FM slot (GeneratorSlot::fm). The values below override its own
+    float fmAmount = 1.0f, fmFeedback = 0.0f;   // (the modulation matrix moves them; ramped by the oscillator)
+    std::array<float, kNumFmOps> fmLevel{};
+    std::uint8_t lanes = 1; // as GeneratorSlot::lanes
+    std::array<float, kNumLanes> laneGain{1.0f, 1.0f, 1.0f, 1.0f}; // as GeneratorSlot::laneGain
 
     UnisonSettings unisonSettings() const noexcept {
         UnisonSettings u;
@@ -124,6 +141,8 @@ public:
         voicePhase_.assign(n, 0.0);
         panL_.assign(n, 1.0f);
         panR_.assign(n, 1.0f);
+        slotL_.assign(n, 0.0f);
+        slotR_.assign(n, 0.0f);
         for (auto& v : osBuf_)
             v.assign(n * kMaxOversample, 0.0f);
         decOut_.assign(n, 0.0f);
@@ -136,6 +155,27 @@ public:
         for (auto& d : dec_)
             for (auto& c : d)
                 c.reset();
+        for (auto& f : fm_)
+            for (auto& e : f.env)
+                e.prepare(sampleRate);
+    }
+
+    // Note start / end for the FM operators' envelopes (every slot's, so a slot switched to FM mid-note waits for the next one).
+    void noteOn(float velocity) noexcept {
+        velocity_ = std::clamp(velocity, 0.0f, 1.0f);
+        for (auto& f : fm_)
+            for (auto& e : f.env)
+                e.noteOn();
+    }
+    void noteOff() noexcept {
+        for (auto& f : fm_)
+            for (auto& e : f.env)
+                e.noteOff();
+    }
+    void resetEnvelopes() noexcept {
+        for (auto& f : fm_)
+            for (auto& e : f.env)
+                e.reset();
     }
 
     void setFrequency(double hz) noexcept { increment_ = hz / sampleRate_; }
@@ -159,12 +199,34 @@ public:
         for (auto& slot : adaaPrev_)
             for (auto& voice : slot)
                 voice.fill(0.0);
+        for (auto& f : fm_) {
+            f.voices = 0;
+            f.primed = false;
+        }
     }
     double phase() const noexcept { return phase_; }
     int maxBlockSize() const noexcept { return static_cast<int>(base_.size()); }
 
-    // Adds the summed slot output to left/right [0..n). n <= maxBlockSize().
+    // Adds the summed slot output to left/right [0..n), whichever lanes the slots feed. n <= maxBlockSize().
     void render(float* left, float* right, int n, const SlotRamps& slots) noexcept {
+        std::array<float*, kNumLanes> l, r;
+        l.fill(left);
+        r.fill(right);
+        renderLanes(l.data(), r.data(), n, slots, true);
+    }
+
+    // Adds each slot's output to the lanes it feeds: laneL[l] / laneR[l] [0..n) for every bit l of its
+    // `lanes`. Returns the lanes that received a sounding slot. `merged`: every lane pointer is the same
+    // buffer, a slot is added once (lanes != 0).
+    static bool unityGain(const SlotRamp& s, unsigned mask) noexcept {
+        for (int lane = 0; lane < kNumLanes; ++lane)
+            if ((mask >> lane & 1u) != 0 && s.laneGain[static_cast<size_t>(lane)] != 1.0f)
+                return false;
+        return true;
+    }
+
+    unsigned renderLanes(float* const* laneL, float* const* laneR, int n, const SlotRamps& slots, bool merged = false) noexcept {
+        unsigned fed = 0;
         // Shared phase for this chunk
         double p = phase_;
         for (int i = 0; i < n; ++i) {
@@ -192,9 +254,46 @@ public:
 
         for (size_t si = 0; si < slots.size(); ++si) {
             const auto& s = slots[si];
-            if (s.table == nullptr || s.table->frames.empty()
-                || ((s.levelStart <= 0.0f && s.levelEnd <= 0.0f) && !isSource[si])) {
+            const unsigned mask = merged ? (s.lanes != 0 ? 1u : 0u) : (s.lanes & kAllLanes);
+            const bool sounds = mask != 0 && (s.levelStart > 0.0f || s.levelEnd > 0.0f);
+            if (s.table == nullptr || s.table->frames.empty() || (!sounds && !isSource[si])) {
                 wasOversampled_[si] = false;
+                continue;
+            }
+            // One lane: straight into it. Several (or none: only a source for later slots): into the
+            // slot buffer, added to each lane afterwards.
+            const bool direct = sounds && (mask & (mask - 1)) == 0 && (merged || unityGain(s, mask));
+            float* left = slotL_.data();
+            float* right = slotR_.data();
+            if (direct) {
+                int lane = 0;
+                while ((mask >> lane & 1u) == 0)
+                    ++lane;
+                left = laneL[lane];
+                right = laneR[lane];
+            } else {
+                std::fill_n(slotL_.begin(), n, 0.0f);
+                std::fill_n(slotR_.begin(), n, 0.0f);
+            }
+            auto spread = [&] {
+                if (!sounds)
+                    return;
+                fed |= mask;
+                if (direct)
+                    return;
+                for (int lane = 0; lane < kNumLanes; ++lane)
+                    if ((mask >> lane & 1u) != 0) {
+                        const float g = merged ? 1.0f : s.laneGain[static_cast<size_t>(lane)];
+                        for (int i = 0; i < n; ++i) {
+                            laneL[lane][i] += slotL_[static_cast<size_t>(i)] * g;
+                            laneR[lane][i] += slotR_[static_cast<size_t>(i)] * g;
+                        }
+                    }
+            };
+
+            if (s.fm != nullptr) {
+                renderFm(si, s, left, right, n, isSource[si]);
+                spread();
                 continue;
             }
 
@@ -257,6 +356,7 @@ public:
                     if (isSource[si])
                         mono_[si][static_cast<size_t>(i)] += x;
                 }
+                spread();
                 continue;
             }
 
@@ -495,7 +595,9 @@ public:
                 for (int i = 0; i < n; ++i)
                     right[i] += decOut_[static_cast<size_t>(i)];
             }
+            spread();
         }
+        return fed;
     }
 
 private:
@@ -504,8 +606,229 @@ private:
         int voices = 0; // 0 = needs seeding
     };
 
+    // An FM slot's per-note state.
+    struct FmVoice {                           // one unison / stack copy of the operator set
+        std::array<double, kNumFmOps> phase{}; // turns, 0..1
+        std::array<float, kNumFmOps> out{};    // the operators' last outputs
+        std::array<float, kNumFmOps> prev{};   // and the ones before (self-feedback averages the two)
+    };
+    struct FmState {
+        std::array<FmVoice, kMaxUnison> voice{};
+        int voices = 0;                        // 0 = needs seeding (note start)
+        std::array<AhdsrEnvelope, kNumFmOps> env{};
+        bool primed = false;                   // false: the next chunk starts its ramps at their end
+        float amount = 0.0f, feedback = 0.0f;  // last chunk's values (ramp starts)
+        std::array<float, kNumFmOps> level{};
+    };
+
+    // Adds an FM slot's output (see GeneratorSlot::fm) to left / right; with `source`, its unpanned output to mono_.
+    void renderFm(size_t si, const SlotRamp& s, float* left, float* right, int n, bool source) noexcept {
+        const FmSettings& fs = *s.fm;
+        auto& st = fm_[si];
+        const int octave = std::clamp(s.octave, kMinSlotOctave, kMaxSlotOctave);
+        const int semitone = std::clamp(s.semitones, 0, kNumSlotSemitones - 1);
+        const double slotInc = increment_ * std::exp2(static_cast<double>(octave)) * kJustRatios[static_cast<size_t>(semitone)];
+        const double octFromC4 = std::log2(std::max(slotInc * sampleRate_, 1.0e-3) / 261.6255653005986);
+        constexpr auto kOps = static_cast<size_t>(kNumFmOps);
+
+        // Unison / stack: every voice is a whole copy of the operators at its own rate
+        std::array<UnisonVoice, kMaxUnison> layout;
+        const int voices = layoutUnison(s.unisonSettings(), layout);
+        double maxRate = 1.0;
+        for (int v = 0; v < voices; ++v)
+            maxRate = std::max(maxRate, layout[static_cast<size_t>(v)].rate);
+        if (st.voices != voices) {
+            // (Re)seed the voices that are new (all of them at a note start): phaseRand * random start phases
+            const float rnd = std::clamp(s.phaseRand, 0.0f, 1.0f);
+            for (int v = st.voices; v < kMaxUnison; ++v) {
+                auto& fv = st.voice[static_cast<size_t>(v)];
+                const bool centre = v < voices && layout[static_cast<size_t>(v)].centre;
+                for (size_t k = 0; k < kOps; ++k)
+                    fv.phase[k] = centre ? 0.0 : static_cast<double>(rnd) * nextRandom();
+                fv.out.fill(0.0f);
+                fv.prev.fill(0.0f);
+            }
+            st.voices = voices;
+        }
+
+        // Per operator: frequency (cycles per 1x sample, before the voice rate) and the gain that doesn't move within the note
+        std::array<double, kNumFmOps> inc{};
+        std::array<float, kNumFmOps> gain{};
+        std::array<bool, kNumFmOps> on{};
+        for (size_t k = 0; k < kOps; ++k) {
+            const auto& op = fs.ops[k];
+            const double detune = std::exp2(static_cast<double>(op.detuneCents) / 1200.0);
+            inc[k] = (op.fixed ? static_cast<double>(std::max(op.fixedHz, 0.0f)) / sampleRate_
+                               : slotInc * static_cast<double>(std::clamp(op.ratio, 0.0f, 64.0f))) * detune;
+            const float vel = std::clamp(op.velocity, 0.0f, 1.0f);
+            const float key = std::clamp(static_cast<float>(std::exp2(-static_cast<double>(op.keyScale) * octFromC4)), 0.0f, 4.0f);
+            gain[k] = (1.0f - vel + vel * velocity_) * key;
+            st.env[k].setParameters(op.env);
+            on[k] = s.fmLevel[k] > 0.0f || st.level[k] > 0.0f;
+        }
+        // Which operators are needed: heard, or (transitively) modulating one that is
+        std::array<bool, kNumFmOps> need{};
+        for (size_t k = 0; k < kOps; ++k)
+            need[k] = on[k] && fs.out[k] > 0.0f;
+        for (size_t pass = 0; pass < kOps; ++pass)
+            for (size_t k = 0; k < kOps; ++k)
+                if (on[k] && !need[k])
+                    for (size_t j = 0; j < kOps; ++j)
+                        if (j != k && need[j] && fs.mod[j][k] > 0.0f)
+                            need[k] = true;
+        // Per needed operator: its modulators (other operators) as a short list, and its self-feedback
+        std::array<std::array<std::uint8_t, kNumFmOps>, kNumFmOps> srcIdx{};
+        std::array<std::array<float, kNumFmOps>, kNumFmOps> srcAmt{};
+        std::array<int, kNumFmOps> nSrc{};
+        std::array<float, kNumFmOps> self{};
+        double maxInc = 0.0;
+        bool modulates = false;
+        for (size_t k = 0; k < kOps; ++k) {
+            if (!need[k])
+                continue;
+            maxInc = std::max(maxInc, inc[k]);
+            for (size_t j = 0; j < kOps; ++j) {
+                const float a = std::clamp(fs.mod[k][j], 0.0f, 1.0f);
+                if (a <= 0.0f || !need[j])
+                    continue;
+                if (j == k) {
+                    self[k] = a;
+                    modulates = modulates || s.fmFeedback > 0.0f || st.feedback > 0.0f;
+                } else {
+                    srcIdx[k][static_cast<size_t>(nSrc[k])] = static_cast<std::uint8_t>(j);
+                    srcAmt[k][static_cast<size_t>(nSrc[k]++)] = a;
+                    modulates = modulates || s.fmAmount > 0.0f || st.amount > 0.0f;
+                }
+            }
+        }
+
+        // Oversampling: sidebands reach far above the operators' own frequencies, so auto picks it from the
+        // highest operator times a typical sideband spread, while anything modulates (locked for the note, as for warps).
+        int os = 1;
+        if (s.oversample > 0) {
+            os = std::clamp(s.oversample, 1, kMaxOversample);
+        } else if (modulates) {
+            autoOs_[si] = std::max(autoOs_[si], std::min(4, autoOversample(maxInc * maxRate * sampleRate_ * 4.0, 1)));
+            os = autoOs_[si];
+        }
+        const double osInv = 1.0 / os;
+        float* outL = left;
+        float* outR = right;
+        if (os > 1) {
+            for (auto& c : dec_[si]) {
+                if (!wasOversampled_[si])
+                    c.reset();
+                c.setFactor(os);
+            }
+            std::fill_n(osBuf_[0].begin(), n * os, 0.0f);
+            std::fill_n(osBuf_[1].begin(), n * os, 0.0f);
+            outL = osBuf_[0].data();
+            outR = osBuf_[1].data();
+        }
+        wasOversampled_[si] = os > 1;
+
+        // Per voice and operator: phase step at the rendering rate; an operator above the (oversampled) Nyquist
+        // can't be played: muted (gain 0), its phase still runs
+        std::array<std::array<double, kNumFmOps>, kMaxUnison> vinc{};
+        std::array<std::array<float, kNumFmOps>, kMaxUnison> audible{};
+        for (int v = 0; v < voices; ++v)
+            for (size_t k = 0; k < kOps; ++k) {
+                const double d = inc[k] * layout[static_cast<size_t>(v)].rate * osInv;
+                vinc[static_cast<size_t>(v)][k] = d;
+                audible[static_cast<size_t>(v)][k] = need[k] && d < 0.5 ? 1.0f : 0.0f;
+            }
+
+        // Ramps from last chunk's values (no zipper when the matrix moves them)
+        const float invN = 1.0f / static_cast<float>(n);
+        const float amt1 = std::clamp(s.fmAmount, 0.0f, 1.0f), fb1 = std::clamp(s.fmFeedback, 0.0f, 1.0f);
+        std::array<float, kNumFmOps> lvl1{};
+        for (size_t k = 0; k < lvl1.size(); ++k)
+            lvl1[k] = std::clamp(s.fmLevel[k], 0.0f, 1.0f);
+        if (!st.primed) {
+            st.amount = amt1;
+            st.feedback = fb1;
+            st.level = lvl1;
+            st.primed = true;
+        }
+        const float amt0 = st.amount, fbk0 = st.feedback;
+        const float dAmt = (amt1 - amt0) * invN, dFb = (fb1 - fbk0) * invN;
+        std::array<float, kNumFmOps> lvl0 = st.level, dLvl{};
+        for (size_t k = 0; k < dLvl.size(); ++k)
+            dLvl[k] = (lvl1[k] - lvl0[k]) * invN;
+        st.amount = amt1;
+        st.feedback = fb1;
+        st.level = lvl1;
+        std::array<float, kNumFmOps> heard{};
+        for (size_t k = 0; k < kOps; ++k)
+            heard[k] = std::clamp(fs.out[k], 0.0f, 1.0f);
+
+        const float dLevel = (s.levelEnd - s.levelStart) * invN;
+        const float dPan = (s.panEnd - s.panStart) * invN;
+        constexpr auto kIndex = static_cast<float>(kFmIndexTurns);
+        constexpr auto kFeedback = static_cast<float>(kFmFeedbackTurns * 0.5); // (times the sum of two outputs)
+        std::array<float, kNumFmOps> opGain{}, selfGain{};
+        for (int i = 0; i < n; ++i) {
+            const float fi = static_cast<float>(i);
+            for (size_t k = 0; k < kOps; ++k) {
+                const float e = st.env[k].process(); // (envelopes run at 1x, shared by the voices)
+                opGain[k] = need[k] ? (lvl0[k] + dLvl[k] * fi) * gain[k] * e : 0.0f;
+            }
+            const float index = (amt0 + dAmt * fi) * kIndex;
+            const float feedback = (fbk0 + dFb * fi) * kFeedback;
+            for (size_t k = 0; k < kOps; ++k)
+                selfGain[k] = self[k] * feedback;
+            const float level = s.levelStart + dLevel * fi;
+            const float pan = std::clamp(s.panStart + dPan * fi, -1.0f, 1.0f);
+            const float panL = level * std::sqrt(1.0f - pan), panR = level * std::sqrt(1.0f + pan);
+            float monoAcc = 0.0f;
+            for (int v = 0; v < voices; ++v) {
+                const auto vs = static_cast<size_t>(v);
+                auto& fv = st.voice[vs];
+                const float mixL = panL * layout[vs].gainL, mixR = panR * layout[vs].gainR;
+                const float monoGain = 0.5f * (layout[vs].gainL + layout[vs].gainR);
+                for (int j = 0; j < os; ++j) {
+                    float y = 0.0f;
+                    for (int kk = kNumFmOps - 1; kk >= 0; --kk) { // higher operators first: their output is this sample's for lower ones
+                        const auto k = static_cast<size_t>(kk);
+                        double ph = fv.phase[k] + vinc[vs][k];
+                        ph -= std::floor(ph);
+                        fv.phase[k] = ph;
+                        const float g = opGain[k] * audible[vs][k];
+                        if (g == 0.0f) {
+                            fv.prev[k] = fv.out[k] = 0.0f;
+                            continue;
+                        }
+                        float m = 0.0f;
+                        for (int q = 0; q < nSrc[k]; ++q)
+                            m += fv.out[srcIdx[k][static_cast<size_t>(q)]] * srcAmt[k][static_cast<size_t>(q)];
+                        const double pm = static_cast<double>(m * index + (fv.out[k] + fv.prev[k]) * selfGain[k]);
+                        fv.prev[k] = fv.out[k];
+                        fv.out[k] = sinTurns(ph + pm) * g;
+                        y += fv.out[k] * heard[k];
+                    }
+                    outL[i * os + j] += y * mixL;
+                    outR[i * os + j] += y * mixR;
+                    monoAcc += y * monoGain;
+                }
+            }
+            if (source)
+                mono_[si][static_cast<size_t>(i)] += monoAcc * static_cast<float>(osInv);
+        }
+
+        if (os > 1) {
+            auto& d = dec_[si];
+            d[0].process(osBuf_[0].data(), decOut_.data(), n, scratch_);
+            for (int i = 0; i < n; ++i)
+                left[i] += decOut_[static_cast<size_t>(i)];
+            d[1].process(osBuf_[1].data(), decOut_.data(), n, scratch_);
+            for (int i = 0; i < n; ++i)
+                right[i] += decOut_[static_cast<size_t>(i)];
+        }
+    }
+
     std::vector<double> base_, voicePhase_;
     std::vector<float> panL_, panR_, decOut_, noiseBuf_;
+    std::vector<float> slotL_, slotR_; // a slot feeding several lanes (or none) renders here first
     std::array<NoiseGen, kNumGeneratorSlots> noise_{};
     std::uint32_t noiseSeed_ = 0;
     std::array<std::vector<float>, 2> osBuf_;                         // oversampled L / R of the slot being rendered
@@ -516,6 +839,8 @@ private:
     std::array<std::vector<float>, kNumGeneratorSlots> mono_;   // slot outputs for cross-slot modulation
     std::array<std::array<std::array<double, kNumWarpStages>, kMaxUnison>, kNumGeneratorSlots> adaaPrev_{}; // [slot][voice][stage]
     std::array<UnisonState, kNumGeneratorSlots> unison_{};
+    std::array<FmState, kNumGeneratorSlots> fm_{};
+    float velocity_ = 1.0f;
     double sampleRate_ = 48000.0;
     double ratio_ = 0.5;
     double nextRandom() noexcept { // 0..1, xorshift

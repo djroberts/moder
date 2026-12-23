@@ -17,13 +17,23 @@ target_sources(Moder PRIVATE
     src/PluginProcessor.cpp
     src/PluginEditor.cpp
     src/SourceManager.cpp
+    src/ModDestinations.cpp
     src/ui/ModerLookAndFeel.cpp
     src/ui/Knob.cpp
+    src/ui/VoicingPanel.cpp
     src/ui/EnvelopeDisplay.cpp
     src/ui/WaveDisplay.cpp
     src/ui/NoiseView.cpp
     src/ui/SculptEditor.cpp
-    src/ui/OscPanel.cpp)
+    src/ui/OscPanel.cpp
+    src/ui/FmPanel.cpp
+    src/ui/CurveEditor.cpp
+    src/ui/LanePanel.cpp
+    src/ui/ModUI.cpp
+    src/ui/LfoPanel.cpp
+    src/ui/BusPanel.cpp
+    src/ui/SeqPanel.cpp
+    src/fx/Effects.cpp)
 
 target_compile_definitions(Moder PUBLIC
     JUCE_WEB_BROWSER=0

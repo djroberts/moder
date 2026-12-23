@@ -176,9 +176,21 @@ inline int layoutUnison(const UnisonSettings& u, std::array<UnisonVoice, kMaxUni
         v.rate = std::exp2((100.0 * v.semitones + static_cast<double>(v.detuneCents)) / 1200.0);
         v.centre = v.semitones == 0 && std::abs(v.detuneCents) < 1e-9f;
 
-        // Centre voice(s) at full level, the others at `blend`
-        const bool inner = std::abs(v.pos) * static_cast<float>(voices - 1) <= 1.0f + 1e-4f;
-        const float w = inner ? 1.0f : std::clamp(u.blend, 0.0f, 1.0f);
+    }
+
+    // Blend works per stack pitch: the voice(s) of each pitch nearest the centre play at full level,
+    // that pitch's other (more detuned) voices at `blend`. Without this the stack pitches, which never
+    // sit in the centre, would all be at `blend` and vanish at blend 0. Unison 1 (no detune): all full.
+    const float blend = requested > 1 ? std::clamp(u.blend, 0.0f, 1.0f) : 1.0f;
+    const float step = 1.0f / static_cast<float>(voices - 1);
+    for (int k = 0; k < voices; ++k) {
+        auto& v = out[static_cast<size_t>(k)];
+        float nearest = 2.0f;
+        for (int j = 0; j < voices; ++j)
+            if (out[static_cast<size_t>(j)].semitones == v.semitones)
+                nearest = std::min(nearest, std::abs(out[static_cast<size_t>(j)].pos));
+        const bool inner = std::abs(v.pos) <= nearest + 0.5f * step * 1e-3f;
+        const float w = inner ? 1.0f : blend;
         power += w * w;
         const float pan = v.pos * std::clamp(u.spread, 0.0f, 1.0f);
         v.gainL = w * std::sqrt(1.0f - pan);

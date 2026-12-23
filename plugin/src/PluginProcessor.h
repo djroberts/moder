@@ -1,5 +1,8 @@
 #pragma once
 
+#include "Parameters.h"
+#include "fx/Effects.h"
+
 #include <juce_audio_processors/juce_audio_processors.h>
 
 #include "SourceManager.h"
@@ -29,7 +32,7 @@ public:
     bool acceptsMidi() const override { return true; }
     bool producesMidi() const override { return false; }
     bool isMidiEffect() const override { return false; }
-    double getTailLengthSeconds() const override { return 0.0; }
+    double getTailLengthSeconds() const override;
 
     int getNumPrograms() override { return 1; }
     int getCurrentProgram() override { return 0; }
@@ -42,7 +45,7 @@ public:
 
     juce::AudioProcessorValueTreeState& state() { return apvts_; }
 
-    // Generator sources (message thread).
+    // Generator sources (message thread). `slot` is a slot key across all oscillators (params::slotKey).
     static juce::File presetRoot();
     void setSlotSource(int slot, SourceKind kind, const juce::File& file);
     juce::File slotSource(int slot, SourceKind kind) const;
@@ -73,20 +76,119 @@ public:
     // The analog model table a Basic slot plays (nullptr = ideal / not a Basic slot). Message thread.
     const moder::AnalogTable* slotAnalogForDisplay(int slot) const;
 
-    // Per-voice amp envelope positions for the envelope display (written by the audio thread each block).
+    // FM slots: the algorithm and operator settings (not host parameters; saved in the state). `slot` is a slot
+    // key, op 0..params::kNumFmOps-1, field a params::FmField. Values are plain (ratio steps, ms, 0..1 ...), as
+    // the field templates' ranges. Reads from any thread, writes from the message thread.
+    float fmValue(int slot, int op, int field) const;
+    void setFmValue(int slot, int op, int field, float value);
+    // Routing: how much operator `from` modulates operator `to` (0..1; to == from: self-feedback), and with
+    // from == params::kFmOut how much of `to` is heard.
+    float fmRoute(int slot, int to, int from) const;
+    void setFmRoute(int slot, int to, int from, float amount);
+    // Fills the routing from a classic algorithm (0..params::kNumFmAlgorithms-1), or clears it to operator 1 alone (-1).
+    void applyFmPreset(int slot, int algorithm);
+    // Range, default, value text of an operator setting (an unregistered parameter used as a template).
+    juce::RangedAudioParameter& fmField(int field) const { return *fmTemplates_[static_cast<size_t>(field)]; }
+    // A new FM slot's value (the template default).
+    float fmDefault(int op, int field) const;
+    // Everything the engine gets for an FM slot (store and host parameters), for displays.
+    moder::FmSettings fmSettings(int slot) const;
+
+    // Inserts (message thread). Path 0..7 = oscillators, params::kVoicePath = voice. A path's inserts sit in
+    // a pool of params::kInsertsPerPath slots; a slot keeps its identity (ids, mod routes, automation) while
+    // the insert is moved. Values are plain (Hz, dB, choice index), as the field templates' ranges.
+    std::vector<int> laneInserts(int path, int lane) const;     // pool slots, in order
+    int insertLane(int path, int slot) const;                    // -1 = slot unused
+    int insertKind(int path, int slot) const;
+    int addInsert(int path, int lane, int kind, int index = -1); // the new slot, -1 when the pool is full
+    void removeInsert(int path, int slot);                       // (also drops its mod routes and automation)
+    void moveInsert(int path, int slot, int lane, int index);    // index in the target lane, -1 = the end
+    float insertValue(int path, int slot, int field) const;
+    void setInsertValue(int path, int slot, int field, float value);
+    void insertGesture(int path, int slot, int field, bool starting); // wraps host gestures when automated
+    // Range, default, value text and choices of a field (an unregistered parameter used as a template).
+    juce::RangedAudioParameter& insertField(int field) const { return *fieldTemplates_[static_cast<size_t>(field)]; }
+    juce::String insertLabel(int path, int slot) const;         // "LP 24 (1)": its type, then its place in the lane
+    // A destination's display name (inserts by their current label), e.g. "Osc 1 Lane 1 LP 24 (1) Cutoff".
+    juce::String modDestName(const juce::String& destId) const;
+    // A shaper insert's curve. Message thread.
+    std::vector<moder::CurvePoint> insertCurve(int path, int slot) const;
+
+    // Bus effects (message thread). Bus 0..2 = bus 1..3, params::kMainBus = main. A bus's chain is a list of
+    // pool slots (params::kBusFxPool, shared by all buses); `slot` here is the place in the chain.
+    std::vector<int> busFxChain(int bus) const;      // pool slots, in order
+    int busFxCount(int bus) const { return static_cast<int>(busFxChain(bus).size()); }
+    int busFxPoolSlot(int bus, int slot) const;      // -1 = no such effect
+    int busFxType(int bus, int slot) const;
+    bool busFxOn(int bus, int slot) const;
+    void setBusFxOn(int bus, int slot, bool on);
+    int addBusFx(int bus, int type);                 // the new place in the chain, -1 when the pool is full
+    void setBusFxType(int bus, int slot, int type);  // starts the effect from its defaults, switched on
+    void removeBusFx(int bus, int slot);             // (also drops its automation)
+    void moveBusFx(int bus, int from, int to);       // within the chain (the others shift)
+    int moveBusFxToBus(int fromBus, int from, int toBus, int index); // index -1 = the end; the new place, -1 if none
+    float busFxReductionDb(int bus, int slot) const noexcept;
+    // A pool slot's settings (params::BusFxKey; plain values: mode index, mix and p1..p5 0..1, on 0/1).
+    float busFxValue(int pool, int key) const;
+    void setBusFxValue(int pool, int key, float value);
+    void busFxGesture(int pool, int key, bool starting); // wraps host gestures when automated
+    // Lanes of the voice path that end in a bus (0..2) or main (params::kMainBus): bit per lane.
+    int lanesIntoBus(int bus) const;
+    void setInsertCurve(int path, int slot, const std::vector<moder::CurvePoint>& points);
+
+    // Host automation slots (auto1..auto16): each drives one insert setting and takes its name in the host.
+    int automationSlotOf(const juce::String& fxDestId) const;  // -1 = not automated
+    int assignAutomation(const juce::String& fxDestId);        // the slot, -1 when all are taken
+    void clearAutomation(int slot);
+
+    // Modulation matrix destinations (message thread): the destination id of slot 0..kNumModSlots-1
+    // (a knob's parameter id, see params::modDestinations()), empty = none.
+    juce::String modDest(int slot) const;
+    void setModDest(int slot, const juce::String& id);
+
+    // An LFO's pull curve (moder::LfoSettings::pull), saved in the state; lfo 0..
+    using LfoPull = std::array<float, moder::kLfoPullPoints>;
+    LfoPull lfoPull(int lfo) const;
+    void setLfoPull(int lfo, const LfoPull& pull);
+
+    // Step sequencer patterns (seq 0.., pattern 0..params::kSeqPatterns-1), saved in the state. Reads are
+    // safe from any thread; writes and selectSeqPattern belong to the message thread. A MIDI CC
+    // (the seqN_cc parameter) also selects the pattern, see params::seqPatternFromCc.
+    using SeqPattern = std::array<float, moder::kSeqMaxSteps>;
+    static SeqPattern defaultSeqPattern();
+    SeqPattern seqPattern(int seq, int pattern) const;
+    void setSeqPattern(int seq, int pattern, const SeqPattern& steps);
+    void setSeqStep(int seq, int pattern, int step, float value);
+    int seqPatternIndex(int seq) const; // the playing (and edited) pattern
+    void selectSeqPattern(int seq, int pattern);
+    // Routes `source` (params::modSources index) to a destination: an existing route is kept, otherwise the
+    // first free slot gets it (amount 50 %, the source's natural polarity). Returns the slot, -1 if full.
+    int addModRoute(int source, const juce::String& destId);
+    void clearModSlot(int slot);
+
+    // Per-voice envelope / LFO positions and live modulation for displays (written by the audio thread).
     struct UiVoices {
         static constexpr int kVoices = moder::Synth::kMaxVoices;
-        std::array<std::atomic<float>, kVoices> envPos{};         // -1 idle, see Voice::envelopePosition()
-        std::array<std::atomic<std::uint64_t>, kVoices> age{};    // note-on order
+        std::array<std::array<std::atomic<float>, kVoices>, moder::kNumEnvelopes> envPos{}; // -1 idle (Voice::envelopePosition)
+        std::array<std::array<std::atomic<float>, kVoices>, moder::kNumLfos> lfoPhase{};   // -1 idle
+        std::array<std::atomic<std::uint64_t>, kVoices> age{};                              // note-on order
+        std::array<std::atomic<float>, moder::kNumLfos> lfoValue{};     // the newest voice's LFO output
+        std::array<std::atomic<float>, moder::kNumLfos> newestLfoPhase{}; // -1 no voice
+        std::array<std::atomic<float>, moder::kNumSeqs> seqPhase{};       // pattern phase for the playhead, -1 none
+        std::array<std::atomic<float>, moder::kMaxModRoutes> modOffset{}; // per matrix slot: its destination's
+                                                                          // offset in the newest voice
 
         // Positions of the `count` most recently started sounding voices, -1 for the rest.
-        void newest(std::array<float, kVoices>& pos, int count) const;
+        void newest(std::array<float, kVoices>& pos, int count, int env = 0) const;
+        void newestLfo(std::array<float, kVoices>& phases, int count, int lfo) const;
     };
     const UiVoices& uiVoices() const noexcept { return uiVoices_; }
 
 private:
     struct SlotParams {
         std::atomic<float>* type = nullptr;
+        std::atomic<float>* lanes = nullptr; // oscillator lanes fed (bit mask)
+        std::array<std::atomic<float>*, moder::kNumLanes> sends{}; // send level per lane
         std::atomic<float>* shape = nullptr;
         std::atomic<float>* index = nullptr;
         std::atomic<float>* level = nullptr;
@@ -112,7 +214,22 @@ private:
         std::atomic<float>* noiseType = nullptr;
         std::atomic<float>* noiseTone = nullptr;
         std::atomic<float>* noiseKeyTrack = nullptr;
+        std::atomic<float>* fmAmount = nullptr;
+        std::atomic<float>* fmFeedback = nullptr;
     };
+
+    // The FM slots' own store (see fmValue), by slot key.
+    struct FmStore {
+        std::array<std::array<std::atomic<float>, params::kNumFmOps + 1>, params::kNumFmOps> route{}; // [to][from | kFmOut]
+        std::array<std::array<std::atomic<float>, params::kNumFmFields>, params::kNumFmOps> v{};
+    };
+    std::array<FmStore, SourceManager::kNumSlots> fm_{};
+    std::vector<std::unique_ptr<juce::RangedAudioParameter>> fmTemplates_;
+    static std::vector<std::unique_ptr<juce::RangedAudioParameter>> makeFmFieldTemplates();
+    void clearFm();
+    void saveFmToState();
+    void loadFmFromState();
+    void readFm(int slot, moder::FmSettings& out) const;
 
     // Spectral stages (Hollow, Tilt, ...) are baked into a copy of the slot's source on SourceManager's
     // worker thread. This message-thread timer watches the parameters and asks for a re-bake on change.
@@ -141,14 +258,15 @@ private:
         moder::Moods sentMoods{};
         bool sentValid = false;
     };
-    std::array<CustomState, moder::kNumGeneratorSlots> custom_{};
+    std::array<CustomState, SourceManager::kNumSlots> custom_{};
     void updateCustomBakes();
     moder::WarpStack readWarpStack(int slot) const;
     void updateWarpBakes();
-    std::array<WarpKey, moder::kNumGeneratorSlots> warpKeys_{};
+    std::array<WarpKey, SourceManager::kNumSlots> warpKeys_{};
     WarpPoller warpPoller_{*this};
 
     static juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
+    static std::vector<std::unique_ptr<juce::RangedAudioParameter>> makeInsertFieldTemplates();
     void pullParameters();
     void handleMidi(const juce::MidiMessage& msg);
     void reloadAllSources();
@@ -158,20 +276,185 @@ private:
     moder::Synth synth_;
     UiVoices uiVoices_;
 
-    std::atomic<float>* octave_ = nullptr;
-    std::atomic<float>* semitones_ = nullptr;
-    std::atomic<float>* fine_ = nullptr;
-    std::array<SlotParams, moder::kNumGeneratorSlots> slots_{};
+    struct OscParams {
+        std::atomic<float>* octave = nullptr;
+        std::atomic<float>* semitones = nullptr;
+        std::atomic<float>* fine = nullptr;
+        std::atomic<float>* level = nullptr;
+        std::atomic<float>* lanes = nullptr; // voice lanes fed (bit mask)
+        std::atomic<float>* ampEnv = nullptr; // params::ampEnvChoices index
+        std::array<std::atomic<float>*, moder::kNumLanes> sends{}; // send level per voice lane
+    };
+    std::array<OscParams, moder::kNumOscillators> osc_{};
+    std::array<SlotParams, SourceManager::kNumSlots> slots_{}; // by slot key
 
-    std::atomic<float>* attack_ = nullptr;
-    std::atomic<float>* hold_ = nullptr;
-    std::atomic<float>* decay_ = nullptr;
-    std::atomic<float>* sustain_ = nullptr;
-    std::atomic<float>* release_ = nullptr;
-    std::atomic<float>* attackCurve_ = nullptr;
-    std::atomic<float>* decayCurve_ = nullptr;
-    std::atomic<float>* releaseCurve_ = nullptr;
+    struct InsertParams {
+        std::atomic<float>* kind = nullptr;
+        std::atomic<float>* filterType = nullptr;
+        std::atomic<float>* cutoff = nullptr;
+        std::atomic<float>* res = nullptr;
+        std::atomic<float>* drive = nullptr;
+        std::atomic<float>* keyTrack = nullptr;
+        std::atomic<float>* shaperMode = nullptr;
+        std::atomic<float>* smooth = nullptr;
+        std::atomic<float>* floor = nullptr;
+        std::atomic<float>* pre = nullptr;
+        std::atomic<float>* post = nullptr;
+        std::atomic<float>* mix = nullptr;
+        std::atomic<float>* distMode = nullptr;
+        std::atomic<float>* distDrive = nullptr;
+        std::atomic<float>* distShape = nullptr;
+        std::atomic<float>* distOut = nullptr;
+        std::atomic<float>* ringMode = nullptr;
+        std::atomic<float>* ringTrack = nullptr;
+        std::atomic<float>* ringRatio = nullptr;
+        std::atomic<float>* ringHz = nullptr;
+        std::atomic<float>* resMode = nullptr;
+        std::atomic<float>* resTune = nullptr;
+        std::atomic<float>* resDecay = nullptr;
+        std::atomic<float>* resBright = nullptr;
+        std::atomic<float>* flRate = nullptr;
+        std::atomic<float>* flDepth = nullptr;
+        std::atomic<float>* flDelay = nullptr;
+        std::atomic<float>* flFeedback = nullptr;
+        std::atomic<float>* fmVowel = nullptr;
+        std::atomic<float>* fmShift = nullptr;
+        std::atomic<float>* fmSharp = nullptr;
+    };
+    struct LaneParams {
+        std::atomic<float>* volume = nullptr;
+        std::atomic<float>* pan = nullptr;
+        std::atomic<float>* output = nullptr;
+    };
+    struct PathParams {
+        std::array<LaneParams, moder::kNumLanes> lanes{};
+        std::array<InsertParams, moder::kInsertsPerPath> inserts{}; // by pool slot (point into fx_)
+    };
+    // The inserts' own store (not host parameters): per path and pool slot its values, lane and order.
+    struct InsertStore {
+        std::array<std::atomic<float>, params::kNumInsertFields> v{};
+        std::atomic<int> lane{-1}; // -1 = unused
+        std::atomic<int> order{0};
+    };
+    std::array<std::array<InsertStore, moder::kInsertsPerPath>, moder::kNumPaths> fx_{};
+    std::vector<std::unique_ptr<juce::RangedAudioParameter>> fieldTemplates_;
+    void renumberLane(int path, int lane, int skipSlot, int insertSlot, int insertAt);
+    void clearInserts();
+    void saveInsertsToState();
+    void loadInsertsFromState();
+
+    // Automation slots: the parameters, and what each drives (packed path * 1024 + slot * 32 + field, -1 none)
+    class AutomationParameter;
+    std::array<AutomationParameter*, params::kNumAutomationSlots> autoParams_{};
+    std::array<std::atomic<int>, params::kNumAutomationSlots> autoTarget_{};
+    void applyAutomation() noexcept; // audio thread: host values into the store
+    void refreshAutomationNames();
+    void loadAutomationFromState();
+    std::array<PathParams, moder::kNumPaths> paths_{};
+
+    struct BusParams {
+        std::atomic<float>* volume = nullptr;
+        std::atomic<float>* pan = nullptr;
+    };
+    std::array<BusParams, params::kNumFxBuses> buses_{};
+    // The bus effects' own store (not host parameters): per pool slot its values, bus and place in the chain.
+    struct BusFxStore {
+        std::array<std::atomic<float>, params::kNumBusFxKeys> v{};
+        std::atomic<int> bus{-1}; // -1 = unused
+        std::atomic<int> order{0};
+    };
+    std::array<BusFxStore, params::kBusFxPool> busFx_{};
+    moderfx::FxPool busFxPool_{params::kBusFxPool};
+    std::array<moderfx::FxSlotSettings, params::kBusFxPool> busFxSettings_{}; // audio thread
+    juce::AudioBuffer<float> busBuffer_{2 * params::kNumBuses, 1}, mainBuffer_{2, 1};
+    std::array<float, 2 * params::kNumBuses> busGain_{};
+    bool busGainPrimed_ = false;
+    std::array<float, 2> mainGain_{};
+    bool mainGainPrimed_ = false;
+    void processBusFx(int bus, juce::AudioBuffer<float>& audio); // audio thread
+    void resetBusFxSlot(int pool, int type);   // defaults of `type`, switched on (type None: off)
+    void renumberBus(int bus, int skipPool, int insertPool, int insertAt);
+    void clearBusFxAutomation(int pool);
+    void clearBusFx();
+    void saveBusFxToState();
+    void loadBusFxFromState();
+
+    void readPath(int path, moder::PathParameters& out) const;
+
+    // Shaper curves for the audio thread: the message thread writes the points here (and to the state);
+    // a block that reads them mid-update gets a mix of old and new points for one block at most.
+    struct CurveMirror {
+        std::array<std::atomic<float>, 2 * moder::kMaxCurvePoints> xy{};
+        std::atomic<int> count{0};
+    };
+    std::array<CurveMirror, moder::kNumPaths * moder::kInsertsPerPath> curves_{};
+    void loadCurvesFromState();
+
+    // Matrix destinations for the audio thread (packed moder::ModTarget, 0 = none), set with the property.
+    std::array<std::atomic<std::int32_t>, moder::kMaxModRoutes> modTargets_{};
+    void loadModFromState();
+    struct ModSlotParams {
+        std::atomic<float>* source = nullptr;
+        std::atomic<float>* amount = nullptr;
+        std::atomic<float>* bipolar = nullptr;
+        std::atomic<float>* on = nullptr;
+    };
+    std::array<ModSlotParams, moder::kMaxModRoutes> modSlots_{};
+    struct LfoParams {
+        std::atomic<float>* shape = nullptr;
+        std::atomic<float>* rate = nullptr;
+        std::atomic<float>* sync = nullptr;
+        std::atomic<float>* division = nullptr;
+        std::atomic<float>* trigger = nullptr;
+        std::atomic<float>* phase = nullptr;
+        std::atomic<float>* delay = nullptr;
+        std::atomic<float>* fade = nullptr;
+        std::atomic<float>* smooth = nullptr;
+        std::atomic<float>* amount = nullptr;
+    };
+    std::array<LfoParams, moder::kNumLfos> lfos_{};
+    struct SeqParams {
+        std::atomic<float>* pattern = nullptr; // 1..kSeqPatterns
+        std::atomic<float>* cc = nullptr;      // 0 = off
+        std::atomic<float>* length = nullptr;
+        std::atomic<float>* rate = nullptr;
+        std::atomic<float>* sync = nullptr;
+        std::atomic<float>* division = nullptr;
+        std::atomic<float>* trigger = nullptr;
+        std::atomic<float>* swing = nullptr;
+        std::atomic<float>* glide = nullptr;
+        std::atomic<float>* amount = nullptr;
+    };
+    std::array<SeqParams, moder::kNumSeqs> seqs_{};
+    std::array<juce::RangedAudioParameter*, moder::kNumSeqs> seqPatternParams_{};
+    std::array<std::array<std::array<std::atomic<float>, moder::kSeqMaxSteps>, params::kSeqPatterns>, moder::kNumSeqs>
+        seqPatterns_{}; // audio-thread copy of the state properties
+    SeqPattern seqPatternFromState(int seq, int pattern) const;
+    SeqPattern playingSeqSteps(int seq) const;            // the steps of the selected pattern
+    void selectSeqPatternFromMidi(int seq, int pattern); // audio thread
+    void loadSeqPatternsFromState();
+    std::array<std::array<std::atomic<float>, moder::kLfoPullPoints>, moder::kNumLfos> lfoPull_{}; // audio-thread copy
+    void loadLfoPullsFromState();
+
+    moder::SynthParameters synthParams_; // filled by pullParameters (a member: it is large)
+
+    struct EnvParams {
+        std::atomic<float>* attack = nullptr;
+        std::atomic<float>* hold = nullptr;
+        std::atomic<float>* decay = nullptr;
+        std::atomic<float>* sustain = nullptr;
+        std::atomic<float>* release = nullptr;
+        std::atomic<float>* attackCurve = nullptr;
+        std::atomic<float>* decayCurve = nullptr;
+        std::atomic<float>* releaseCurve = nullptr;
+        std::atomic<float>* amount = nullptr;
+        moder::AhdsrEnvelope::Parameters read() const;
+    };
+    std::array<EnvParams, moder::kNumEnvelopes> envs_{};
     std::atomic<float>* masterDb_ = nullptr;
+    std::atomic<float>* voiceMode_ = nullptr;
+    std::atomic<float>* glideTime_ = nullptr;
+    std::atomic<float>* glideAlways_ = nullptr;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(ModerProcessor)
 };

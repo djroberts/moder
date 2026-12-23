@@ -2,11 +2,14 @@
 
 #include <juce_core/juce_core.h>
 
+#include <utility>
+#include <vector>
+
 // Parameter IDs. Choice orders are saved in state: append only.
 namespace params {
 
-inline const juce::StringArray generatorTypes{"Off", "Basic", "Waveform", "Wavetable", "Custom", "Noise"};
-enum GeneratorType { TypeOff = 0, TypeBasic, TypeWaveform, TypeWavetable, TypeCustom, TypeNoise };
+inline const juce::StringArray generatorTypes{"Off", "Basic", "Waveform", "Wavetable", "Custom", "Noise", "FM"};
+enum GeneratorType { TypeOff = 0, TypeBasic, TypeWaveform, TypeWavetable, TypeCustom, TypeNoise, TypeFm };
 
 // moder::NoiseType order (append only).
 inline const juce::StringArray noiseTypes{"White", "Pink", "Arcade", "Brown", "Blue", "Dust", "Metallic"};
@@ -77,5 +80,296 @@ inline juce::Identifier slotCycleProperty(int osc, int slot) { return slotId(osc
 inline juce::Identifier slotFramesProperty(int osc, int slot) { return slotId(osc, slot, "custom_frames"); }  // count + int16 frames
 
 inline const juce::String masterLevel{"master_level"};
+
+// Voicing (global): Poly / Mono / Legato, glide time (ms), glide on every note
+inline const juce::String voiceMode{"voice_mode"};
+inline const juce::String glideTime{"voice_glide"};
+inline const juce::String glideAlways{"voice_glide_always"};
+
+// ---------------------------------------------------------------------------------------------
+// Oscillators. Oscillators are numbered 1..kNumOscs in ids (osc1_*, osc2_* ...). Generator slots are
+// addressed by a flat key across all oscillators: key = (osc - 1) * 8 + slot. The processor's slot
+// APIs (sources, custom waves, displays) take keys.
+inline constexpr int kNumOscs = 8;
+inline constexpr int kSlotsPerOsc = 8;
+inline constexpr int kNumSlotKeys = kNumOscs * kSlotsPerOsc;
+inline int slotKey(int osc, int slot) { return (osc - 1) * kSlotsPerOsc + slot; }
+inline int keyOsc(int key) { return key / kSlotsPerOsc + 1; }
+inline int keySlot(int key) { return key % kSlotsPerOsc; }
+
+inline juce::String keyId(int key, const char* name) { return slotId(keyOsc(key), keySlot(key), name); }
+inline juce::String warpModeId(int key, int stage) { return warpModeId(keyOsc(key), keySlot(key), stage); }
+inline juce::String warpSecondId(int key, int stage) { return warpSecondId(keyOsc(key), keySlot(key), stage); }
+inline juce::String warpSourceId(int key, int stage) { return warpSourceId(keyOsc(key), keySlot(key), stage); }
+inline juce::String warpAmountId(int key, int stage) { return warpAmountId(keyOsc(key), keySlot(key), stage); }
+inline juce::String moodId(int key, int mood) { return moodId(keyOsc(key), keySlot(key), mood); }
+inline juce::Identifier slotPathProperty(int key, bool wavetable) { return slotPathProperty(keyOsc(key), keySlot(key), wavetable); }
+inline juce::Identifier slotCycleProperty(int key) { return slotCycleProperty(keyOsc(key), keySlot(key)); }
+inline juce::Identifier slotFramesProperty(int key) { return slotFramesProperty(keyOsc(key), keySlot(key)); }
+
+// ---------------------------------------------------------------------------------------------
+// FM slots (type FM): six operators. Only FM Amount and Feedback are host parameters (osc1_s1_fm_amount,
+// osc1_s1_fm_feedback). The routing matrix and the operators' settings live in the processor's FM store, saved in
+// the state (an FM child); operator levels are matrix destinations with ids osc1_s1_fmop2_level.
+inline constexpr int kNumFmOps = 6;
+inline constexpr int kNumFmAlgorithms = 32; // routing presets
+inline constexpr int kFmOut = kNumFmOps;    // the "from" index of a routing's output column
+// An operator's settings, in store order (append only).
+enum FmField {
+    FmCoarse = 0, FmFine, FmDetune, FmFixed, FmFixedHz, FmLevel, FmVelocity, FmKeyScale,
+    FmAttack, FmHold, FmDecay, FmSustain, FmRelease, kNumFmFields
+};
+inline const char* const fmFieldNames[kNumFmFields] = {
+    "coarse", "fine", "detune", "fixed", "hz", "level", "velocity", "keyscale",
+    "attack", "hold", "decay", "sustain", "release"};
+inline int fmFieldIndex(const juce::String& name) {
+    for (int f = 0; f < kNumFmFields; ++f)
+        if (name == fmFieldNames[f])
+            return f;
+    return -1;
+}
+// The frequency ratio of a coarse / fine pair: coarse 0 = 0.5, else coarse; fine adds up to +99 % of it.
+inline float fmRatio(float coarse, float fine) {
+    const int c = juce::roundToInt(coarse);
+    return (c <= 0 ? 0.5f : static_cast<float>(c)) * (1.0f + fine);
+}
+inline juce::String fmOpId(int key, int op, const char* field) { // op 0..5
+    return keyId(key, ("fmop" + juce::String(op + 1) + "_" + field).toRawUTF8());
+}
+// Parses an operator id ("osc1_s2_fmop3_level") into slot key, operator and field; false if it is not one.
+inline bool parseFmOpId(const juce::String& id, int& key, int& op, int& field) {
+    const int at = id.indexOf("_fmop");
+    if (!id.startsWith("osc") || at < 0)
+        return false;
+    const auto head = id.substring(3, at); // "1_s2"
+    const int us = head.indexOf("_s");
+    if (us <= 0)
+        return false;
+    const int osc = head.substring(0, us).getIntValue(), slot = head.substring(us + 2).getIntValue() - 1;
+    const auto rest = id.substring(at + 5); // "3_level"
+    const int us2 = rest.indexOfChar('_');
+    if (osc < 1 || osc > kNumOscs || slot < 0 || slot >= kSlotsPerOsc || us2 <= 0)
+        return false;
+    key = slotKey(osc, slot);
+    op = rest.substring(0, us2).getIntValue() - 1;
+    field = fmFieldIndex(rest.substring(us2 + 1));
+    return op >= 0 && op < kNumFmOps && field >= 0 && fmOpId(key, op, fmFieldNames[field]) == id;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Paths: one per oscillator (path 0..7 = osc 1..8), then the voice path (kVoicePath). A path is four
+// lanes; every slot picks the lanes of its oscillator it feeds (osc1_s1_lanes, a bit mask), every
+// oscillator the voice lanes it feeds (osc1_lanes). A lane: volume, pan and output (the path's output or
+// a later lane) as parameters, and any number of inserts.
+// Inserts are not host parameters (there can be any number): they live in a pool of kInsertsPerPath per
+// path, kept by the processor and saved in the state; the host automates them through the automation
+// slots (auto1 .. auto16), each assigned to one insert setting. Insert ids name a pool slot:
+// osc1_fx7_cutoff, voice_fx1_kind. Lane ids: osc1_lane1_volume, osc1_lane1_out.
+inline constexpr int kNumPaths = kNumOscs + 1;
+inline constexpr int kVoicePath = kNumOscs;
+inline constexpr int kNumLanes = 4;
+inline constexpr int kInsertsPerPath = 32;
+inline constexpr int kNumAutomationSlots = 16;
+inline constexpr int kAllLanes = (1 << kNumLanes) - 1;
+
+// moder::InsertKind order (append only)
+inline const juce::StringArray insertKinds{"Off", "Filter", "Shaper", "Distortion", "Ring", "Resonator", "Flanger", "Formant"};
+enum InsertKindChoice { KindOff = 0, KindFilter, KindShaper, KindDistortion, KindRing, KindResonator, KindFlanger, KindFormant };
+// A lane's output: 0 = the path's output (the voice path's: main), n = lane n (only a later lane counts;
+// others mean the output), kLaneOutBus1 + b = bus b + 1 (voice lanes only; elsewhere it is the output).
+inline const juce::StringArray laneOutputs{"Main", "Lane 1", "Lane 2", "Lane 3", "Lane 4", "Bus 1", "Bus 2", "Bus 3"};
+inline constexpr int kLaneOutBus1 = 5;
+// The engine's LaneParameters::output for a choice index.
+inline int laneOutputValue(int choice) { return choice >= kLaneOutBus1 ? -2 - (choice - kLaneOutBus1) : choice - 1; }
+
+// ---------------------------------------------------------------------------------------------
+// Buses: global, after all voices. Voice lanes go to main or bus 1..3; each bus runs its effects (aptum's
+// FX, any number in series), then its volume and pan, and joins main; main runs its own effects (and then
+// its volume and pan) last. Bus index 0..2 = bus 1..3, kMainBus = main. Ids: bus1_volume, main_pan.
+// The effects are not host parameters: they sit in one pool of kBusFxPool slots shared by all buses (a slot
+// keeps its identity, automation and tail while it moves). Their settings, in store order (append only):
+inline constexpr int kNumBuses = 3;
+inline constexpr int kMainBus = kNumBuses;
+inline constexpr int kNumFxBuses = kNumBuses + 1;
+inline constexpr int kBusFxPool = 64;
+enum BusFxKey { BusFxType = 0, BusFxOn, BusFxMode, BusFxMix, BusFxP1, kNumBusFxKeys = BusFxP1 + 5 };
+inline const juce::StringArray busFxKeys{"type", "on", "mode", "mix", "p1", "p2", "p3", "p4", "p5"};
+inline constexpr int kBusFxMaxMode = 4;
+// A pool slot's setting as an automation destination: "busfx12_p3".
+inline juce::String busFxDestId(int pool, int key) { return "busfx" + juce::String(pool + 1) + "_" + busFxKeys[key]; }
+inline bool parseBusFxId(const juce::String& id, int& pool, int& key) {
+    if (!id.startsWith("busfx"))
+        return false;
+    const auto rest = id.substring(5);
+    const int us = rest.indexOfChar('_');
+    if (us <= 0)
+        return false;
+    pool = rest.substring(0, us).getIntValue() - 1;
+    key = busFxKeys.indexOf(rest.substring(us + 1));
+    return pool >= 0 && pool < kBusFxPool && key > BusFxType;
+}
+// Host values (0..1) of a setting and back.
+inline float busFxToNorm(int key, float v) { return key == BusFxMode ? v / static_cast<float>(kBusFxMaxMode) : v; }
+inline float busFxFromNorm(int key, float n) {
+    n = juce::jlimit(0.0f, 1.0f, n);
+    if (key == BusFxMode) return static_cast<float>(juce::roundToInt(n * static_cast<float>(kBusFxMaxMode)));
+    if (key == BusFxOn) return n > 0.5f ? 1.0f : 0.0f;
+    return n;
+}
+inline juce::String busPrefix(int bus) { return bus == kMainBus ? juce::String("main_") : "bus" + juce::String(bus + 1) + "_"; }
+inline juce::String busName(int bus) { return bus == kMainBus ? juce::String("Main") : "Bus " + juce::String(bus + 1); }
+inline juce::String busId(int bus, const char* name) { return busPrefix(bus) + name; }
+// Bus effects were host parameters before (four per bus): their ids, read when loading an older state.
+inline juce::String legacyBusFxId(int bus, int slot, const juce::String& key) { return busPrefix(bus) + "fx" + juce::String(slot + 1) + "_" + key; }
+inline juce::String laneMaskText(int mask) {
+    juce::StringArray on;
+    for (int l = 0; l < kNumLanes; ++l)
+        if ((mask >> l & 1) != 0)
+            on.add(juce::String(l + 1));
+    return on.isEmpty() ? juce::String("None") : on.joinIntoString(" + ");
+}
+inline const juce::StringArray shaperModes{"Raw", "DC Block"};
+// moder::DistortionMode / RingMode order (append only)
+inline const juce::StringArray distortionModes{"Soft", "Hard", "Fold", "Sine", "Rectify", "Asym", "Crush"};
+inline const juce::StringArray ringModes{"Ring", "AM", "Shift Up", "Shift Down"};
+inline const juce::StringArray ringTracks{"Key", "Fixed"};
+// moder::ResonatorMode order (append only)
+inline const juce::StringArray resonatorModes{"Harmonic", "Odd", "Bar", "Bell"};
+
+// The formant's vowel (0..4 = A..U) as text: "A", or "A>E 40 %" between two.
+inline juce::String vowelText(float v) {
+    static const char* const letters[] = {"A", "E", "I", "O", "U"};
+    v = juce::jlimit(0.0f, 4.0f, v);
+    const int i = juce::jmin(3, static_cast<int>(v));
+    const float t = v - static_cast<float>(i);
+    if (t < 0.05f) return letters[i];
+    if (t > 0.95f) return letters[i + 1];
+    return juce::String(letters[i]) + ">" + letters[i + 1] + " " + juce::String(juce::roundToInt(t * 100.0f)) + " %";
+}
+
+// moder::FilterType order (append only). Grouped in the UI, see filterGroups().
+inline const juce::StringArray filterTypes{
+    "JN LP", "JN HP", "LP 12", "LP 18", "LP 24", "BP 12", "BP 18", "BP 24", "HP 12", "HP 18", "HP 24",
+    "JP-4 LP", "JP-6 LP", "JP-6 BP", "JP-6 HP", "JP-8 LP 12", "JP-8 LP 24",
+    "SM LP", "SM BP", "SM Notch", "SM HP", "MS LP", "MS HP",
+    "MG LP 24", "MG LP 12", "MG BP", "MG HP",
+    "SP LP", "SP BP", "SP HP",
+    "Disperser", "Comb +", "Comb -", "Comb FF", "Dist Comb", "Notch", "Dual BP", "Dual Notch",
+    "Formant A", "Formant I", "Formant U", "Samp Hold"};
+// aptum's FilterCard grouping: plain LP/BP/HP slopes, the analog-modelled filters, everything from Disperser on.
+inline std::vector<std::pair<juce::String, std::vector<int>>> filterGroups()
+{
+    std::vector<int> standard, vintage, misc;
+    for (int t = 0; t < filterTypes.size(); ++t)
+        (t >= 30 ? misc : t >= 2 && t <= 10 ? standard : vintage).push_back (t);
+    return { { "Standard", standard }, { "Vintage", vintage }, { "Misc", misc } };
+}
+inline constexpr int kDefaultFilterType = 4; // LP 24
+
+inline juce::String pathPrefix(int path) { return path == kVoicePath ? juce::String("voice_") : "osc" + juce::String(path + 1) + "_"; }
+inline juce::String pathName(int path) { return path == kVoicePath ? juce::String("Voice") : "Osc " + juce::String(path + 1); }
+inline juce::String laneId(int path, int lane, const char* name) { return pathPrefix(path) + "lane" + juce::String(lane + 1) + "_" + name; }
+inline juce::String fxPrefix(int path, int slot) { return pathPrefix(path) + "fx" + juce::String(slot + 1) + "_"; }
+inline juce::String fxId(int path, int slot, const char* name) { return fxPrefix(path, slot) + name; }
+// An insert's settings, in store order (append only).
+enum InsertField {
+    FieldKind = 0, FieldMix, FieldFilter, FieldCutoff, FieldRes, FieldDrive, FieldKeyTrack,
+    FieldShaperMode, FieldSmooth, FieldFloor, FieldPre, FieldPost,
+    FieldDistMode, FieldDistDrive, FieldDistShape, FieldDistOut,
+    FieldRingMode, FieldRingTrack, FieldRingRatio, FieldRingHz,
+    FieldResMode, FieldResTune, FieldResDecay, FieldResBright,
+    FieldFlRate, FieldFlDepth, FieldFlDelay, FieldFlFeedback,
+    FieldFmVowel, FieldFmShift, FieldFmSharp, kNumInsertFields
+};
+inline const char* const insertFieldNames[kNumInsertFields] = {
+    "kind", "mix", "filter", "cutoff", "res", "drive", "keytrack",
+    "shaper_mode", "smooth", "floor", "pre", "post",
+    "dist_mode", "dist_drive", "dist_shape", "dist_out",
+    "ring_mode", "ring_track", "ring_ratio", "ring_hz",
+    "rs_mode", "rs_tune", "rs_decay", "rs_bright",
+    "fl_rate", "fl_depth", "fl_delay", "fl_feedback",
+    "fm_vowel", "fm_shift", "fm_sharp"};
+inline int insertFieldIndex(const juce::String& name) {
+    for (int f = 0; f < kNumInsertFields; ++f)
+        if (name == insertFieldNames[f])
+            return f;
+    return -1;
+}
+// Whether a setting belongs to an insert kind (Mix belongs to all).
+inline bool fieldBelongsTo(int field, int kind) {
+    if (field == FieldKind || field == FieldMix)
+        return true;
+    if (kind == KindFilter) return field >= FieldFilter && field <= FieldKeyTrack;
+    if (kind == KindShaper) return field >= FieldShaperMode && field <= FieldPost;
+    if (kind == KindDistortion) return field >= FieldDistMode && field <= FieldDistOut;
+    if (kind == KindRing) return field >= FieldRingMode && field <= FieldRingHz;
+    if (kind == KindResonator) return field >= FieldResMode && field <= FieldResBright;
+    if (kind == KindFlanger) return field >= FieldFlRate && field <= FieldFlFeedback;
+    if (kind == KindFormant) return field >= FieldFmVowel && field <= FieldFmSharp;
+    return false;
+}
+// Parses an insert id ("osc1_fx7_cutoff") into path, pool slot and field; false if it is not one.
+inline bool parseFxId(const juce::String& id, int& path, int& slot, int& field) {
+    const int fx = id.indexOf("fx");
+    if (fx < 0)
+        return false;
+    const auto prefix = id.substring(0, fx);
+    path = prefix == "voice_" ? kVoicePath : prefix.startsWith("osc") ? prefix.substring(3).getIntValue() - 1 : -1;
+    const auto rest = id.substring(fx + 2);
+    const int us = rest.indexOfChar('_');
+    if (path < 0 || path >= kNumPaths || us <= 0 || pathPrefix(path) != prefix)
+        return false;
+    slot = rest.substring(0, us).getIntValue() - 1;
+    field = insertFieldIndex(rest.substring(us + 1));
+    return slot >= 0 && slot < kInsertsPerPath && field >= 0;
+}
+inline juce::String autoId(int slot) { return "auto" + juce::String(slot + 1); }
+inline juce::Identifier autoDestProperty(int slot) { return autoId(slot) + "_dst"; }
+// The lanes a path's sources feed: a slot's mask (osc path) or an oscillator's (voice path).
+inline juce::String slotLanesId(int osc, int slot) { return slotId(osc, slot, "lanes"); }
+inline juce::String oscLanesId(int osc) { return oscId(osc, "lanes"); }
+// The envelope shaping an oscillator's volume (osc1_amp_env): Env 1..8, then None.
+inline juce::String oscAmpEnvId(int osc) { return oscId(osc, "amp_env"); }
+inline const juce::StringArray ampEnvChoices{"Env 1", "Env 2", "Env 3", "Env 4", "Env 5", "Env 6", "Env 7", "Env 8", "None"};
+inline constexpr int kAmpEnvNone = 8;
+// A source's send level into one lane (lane 0-based): osc1_s1_send1, osc1_send1.
+inline juce::String slotSendId(int osc, int slot, int lane) { return slotId(osc, slot, ("send" + juce::String(lane + 1)).toRawUTF8()); }
+inline juce::String oscSendId(int osc, int lane) { return oscId(osc, ("send" + juce::String(lane + 1)).toRawUTF8()); }
+// The shaper's drawn curve (ValueTree property): "x,y;x,y;..." in normalised level space.
+inline juce::Identifier insertCurveProperty(int path, int slot) { return fxId(path, slot, "curve"); }
+
+// ---------------------------------------------------------------------------------------------
+// Modulation: envelopes 2..8 (env2_* .. env8_*, as env1_*; each has an _amount), LFOs lfo1_* .. lfo8_* (plus a lfoN_pull state property), and the matrix.
+// A matrix slot is mod1_src / mod1_amt / mod1_bipolar / mod1_on; its destination is the parameter id of
+// the knob it moves (or a virtual id such as osc1_pitch), kept as a ValueTree property (mod1_dst).
+inline constexpr int kNumEnvs = 8;
+inline constexpr int kNumLfos = 8;
+inline constexpr int kNumModSlots = 32;
+inline juce::String lfoId(int lfo, const char* name) { return "lfo" + juce::String(lfo) + "_" + name; }
+inline const juce::StringArray lfoShapes{"Sine", "Triangle", "Saw Up", "Saw Down", "Square", "S&H", "Smooth Random"};
+inline const juce::StringArray lfoTriggers{"Free", "Retrigger", "One Shot"};
+inline juce::String modId(int slot, const char* name) { return "mod" + juce::String(slot + 1) + "_" + name; } // slot 0..
+inline juce::Identifier modDestProperty(int slot) { return modId(slot, "dst"); }
+// moder::ModSource order (append only)
+inline const juce::StringArray modSources{"None", "Env 1", "Env 2", "Env 3", "LFO 1", "LFO 2", "LFO 3",
+                                           "Velocity", "Note", "Mod Wheel", "Aftertouch", "Random",
+                                           "Env 4", "Env 5", "Env 6", "Env 7", "Env 8",
+                                           "LFO 4", "LFO 5", "LFO 6", "LFO 7", "LFO 8",
+                                           "Seq 1", "Seq 2", "Seq 3"};
+// Step sequencers seq1_* .. seq3_*: pattern (1..16), cc (0 = off, else the MIDI CC that picks the pattern),
+// length, rate, sync, division, trigger, swing, glide, amount. The step values of the 16 patterns are not
+// host parameters: they are state properties seq1_pat1 .. seq3_pat16 (32 values each; absent = default).
+inline constexpr int kNumSeqs = 3;
+inline constexpr int kSeqMaxSteps = 32;
+inline constexpr int kSeqPatterns = 16;
+inline constexpr int kSeqMaxCc = 119; // 120..127 are channel mode messages
+inline juce::String seqId(int seq, const char* name) { return "seq" + juce::String(seq) + "_" + name; } // seq 1..
+inline juce::Identifier seqPatternProperty(int seq, int pattern) { // seq 1.., pattern 0..
+    return "seq" + juce::String(seq) + "_pat" + juce::String(pattern + 1);
+}
+inline const juce::StringArray seqTriggers{"Free", "Retrigger"};
+// A CC value 0..127 -> pattern 0..15 (8 values each).
+inline int seqPatternFromCc(int value) { return juce::jlimit(0, kSeqPatterns - 1, value * kSeqPatterns / 128); }
+inline juce::String oscPitchId(int osc) { return oscId(osc, "pitch"); } // virtual destination: no parameter
 
 } // namespace params

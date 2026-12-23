@@ -7,7 +7,6 @@ namespace moder
 
 namespace
 {
-    constexpr int kOsc = 1;
     constexpr int titleHeight = 40;
     constexpr int kBrowseId = 1'000'000;
     constexpr int kClearId = 1'000'001;
@@ -105,45 +104,50 @@ SlotCard::SlotCard (ModerProcessor& p, int s)
     : processor (p),
       slot (s),
       accent (ui::slotAccent (s)),
-      type (p.state(), params::slotId (kOsc, s, "type"), ui::slotAccent (s), "Generator: off, basic shape, single-cycle waveform or wavetable"),
-      model (p.state(), params::slotId (kOsc, s, "model"), ui::slotAccent (s),
+      type (p.state(), params::keyId (s, "type"), ui::slotAccent (s), "Generator: off, basic shape, single-cycle waveform or wavetable"),
+      model (p.state(), params::keyId (s, "model"), ui::slotAccent (s),
              "Analog character: Ideal, or a model of a classic VCO / DCO (shape changes with pitch, like the hardware)"),
-      noiseKind (p.state(), params::slotId (kOsc, s, "noise_type"), ui::slotAccent (s),
+      noiseKind (p.state(), params::keyId (s, "noise_type"), ui::slotAccent (s),
                  "White / Pink / Brown / Blue: random points (Pink, Brown: darker; Blue: brighter). Arcade: C64 SID noise. "
                  "Dust: sparse clicks. Metallic: NES short-cycle noise, a harsh pitched buzz"),
-      shape (p.state(), params::slotId (kOsc, s, "shape"), ui::slotAccent (s)),
+      shape (p.state(), params::keyId (s, "shape"), ui::slotAccent (s)),
       source (ui::slotAccent (s)),
       preview (p, s),
       noiseWave (p, s, NoiseView::Mode::Wave),
       noiseSpectrum (p, s, NoiseView::Mode::Spectrum),
       sculpt (p, s, ui::slotAccent (s)),
-      level (p.state(), params::slotId (kOsc, s, "level"), "Level", ui::slotAccent (s)),
-      pan (p.state(), params::slotId (kOsc, s, "pan"), "Pan", ui::slotAccent (s)),
-      octave (p.state(), params::slotId (kOsc, s, "octave"), "Octave", ui::slotAccent (s)),
-      semitones (p.state(), params::slotId (kOsc, s, "semitones"), "Semi", ui::slotAccent (s)),
-      phase (p.state(), params::slotId (kOsc, s, "phase"), "Phase", ui::slotAccent (s)),
-      width (p.state(), params::slotId (kOsc, s, "width"), "Width", ui::slotAccent (s)),
-      index (p.state(), params::slotId (kOsc, s, "index"), "Index", ui::slotAccent (s)),
-      noiseTone (p.state(), params::slotId (kOsc, s, "noise_tone"), "Tone", ui::slotAccent (s)),
-      noiseKeyTrack (p.state(), params::slotId (kOsc, s, "noise_keytrack"), "Key Trk", ui::slotAccent (s)),
-      voices (p.state(), params::slotId (kOsc, s, "unison"), "Voices", theme::unison),
-      detune (p.state(), params::slotId (kOsc, s, "detune"), "Detune", theme::unison),
-      blend (p.state(), params::slotId (kOsc, s, "blend"), "Blend", theme::unison),
-      spread (p.state(), params::slotId (kOsc, s, "spread"), "Spread", theme::unison),
-      stack (p.state(), params::slotId (kOsc, s, "stack"), "Pitches", theme::unison),
-      unisonPhase (p.state(), params::slotId (kOsc, s, "unison_phase"), "Rand", theme::unison),
-      interval (p.state(), params::slotId (kOsc, s, "stack_interval"), theme::unison,
+      level (p.state(), params::keyId (s, "level"), "Level", ui::slotAccent (s)),
+      pan (p.state(), params::keyId (s, "pan"), "Pan", ui::slotAccent (s)),
+      octave (p.state(), params::keyId (s, "octave"), "Octave", ui::slotAccent (s)),
+      semitones (p.state(), params::keyId (s, "semitones"), "Semi", ui::slotAccent (s)),
+      phase (p.state(), params::keyId (s, "phase"), "Phase", ui::slotAccent (s)),
+      width (p.state(), params::keyId (s, "width"), "Width", ui::slotAccent (s)),
+      index (p.state(), params::keyId (s, "index"), "Index", ui::slotAccent (s)),
+      noiseTone (p.state(), params::keyId (s, "noise_tone"), "Tone", ui::slotAccent (s)),
+      noiseKeyTrack (p.state(), params::keyId (s, "noise_keytrack"), "Key Trk", ui::slotAccent (s)),
+      voices (p.state(), params::keyId (s, "unison"), "Voices", theme::unison),
+      detune (p.state(), params::keyId (s, "detune"), "Detune", theme::unison),
+      blend (p.state(), params::keyId (s, "blend"), "Blend", theme::unison),
+      spread (p.state(), params::keyId (s, "spread"), "Spread", theme::unison),
+      stack (p.state(), params::keyId (s, "stack"), "Pitches", theme::unison),
+      unisonPhase (p.state(), params::keyId (s, "unison_phase"), "Rand", theme::unison),
+      interval (p.state(), params::keyId (s, "stack_interval"), theme::unison,
                 "Stack pitches: octaves, octaves + fifths or a chord (root, then each stack step adds the next pitch)"),
-      direction (p.state(), params::slotId (kOsc, s, "stack_direction"), theme::unison,
+      direction (p.state(), params::keyId (s, "stack_direction"), theme::unison,
                  "Stack up from the note, down from it, or centred around it (each step adds a pitch above and below)"),
-      assign (p.state(), params::slotId (kOsc, s, "stack_assign"), theme::unison,
+      assign (p.state(), params::keyId (s, "stack_assign"), theme::unison,
               "Which voices get which stack pitch: Outward = centre root, outer voices highest; Alternate = cycle "
               "walking out from the centre; Low > High = pitch rises left to right; Scatter = fixed random deal"),
-      curve (p.state(), params::slotId (kOsc, s, "detune_curve"), theme::unison,
+      curve (p.state(), params::keyId (s, "detune_curve"), theme::unison,
              "Detune spacing: Linear; Super = inner voices close, outer far; Inverse = the opposite; Random = fixed random"),
+      fmPreset ([] { juce::StringArray a { "Init (1 alone)" }; for (int i = 1; i <= params::kNumFmAlgorithms; ++i) a.add ("Algorithm " + juce::String (i)); return a; }(),
+                ui::slotAccent (s), "Routing presets: fill the matrix with a classic six-operator algorithm, then edit it freely"),
+      fmAmount (p.state(), params::keyId (s, "fm_amount"), "Amount", ui::slotAccent (s)),
+      fmFeedback (p.state(), params::keyId (s, "fm_feedback"), "Feedback", ui::slotAccent (s)),
+      fmTabs (juce::StringArray { "OPERATOR", "UNISON" }, { ui::slotAccent (s), theme::unison }),
       groupTabs (juce::StringArray { "UNISON", "WARP" }, { theme::unison, ui::slotAccent (s) }),
       noiseTabs (juce::StringArray { "SPECTRUM", "WARP" }, { ui::slotAccent (s), ui::slotAccent (s) }),
-      oversample (p.state(), params::slotId (kOsc, s, "oversample"), ui::slotAccent (s),
+      oversample (p.state(), params::keyId (s, "oversample"), ui::slotAccent (s),
                   "Oversampling while a warp is on: higher = less aliasing, more CPU (every unison / stack voice of this slot). "
                   "Auto picks it from the pitch played: low notes need far less than high ones")
 {
@@ -161,6 +165,15 @@ SlotCard::SlotCard (ModerProcessor& p, int s)
     noiseTabs.onChange = [this] (int i) { showPage (i == 1); };
 
     addAndMakeVisible (type);
+    for (int l = 0; l < kNumLanes; ++l)
+    {
+        laneSends[(size_t) l] = std::make_unique<Knob> (p.state(), params::slotSendId (params::keyOsc (s), params::keySlot (s), l), "", laneColour (l));
+        laneSends[(size_t) l]->slider.setTooltip ("Send level of this slot into lane " + juce::String (l + 1) + " (LANES tab)");
+        addAndMakeVisible (*laneSends[(size_t) l]);
+    }
+    laneMask.setChipWidth (26.0f);
+    laneMask.setTooltip ("The lanes of this oscillator the slot feeds (LANES tab): click to toggle");
+    addAndMakeVisible (laneMask);   // after the knobs: the chips sit over their (empty) title rows
     addChildComponent (model);
     addChildComponent (noiseKind);
     addChildComponent (noiseTone);
@@ -181,10 +194,28 @@ SlotCard::SlotCard (ModerProcessor& p, int s)
     stackOn.setColour (juce::ToggleButton::tickColourId, theme::unison);
     stackOn.setTooltip ("Stack: add pitches (octaves / intervals / chords) on top of the note");
     stackOnAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (
-        p.state(), params::slotId (kOsc, s, "stack_on"), stackOn);
+        p.state(), params::keyId (s, "stack_on"), stackOn);
     addAndMakeVisible (stackOn);
     addChildComponent (width);
     addChildComponent (index);
+    addChildComponent (fmPreset);
+    addChildComponent (fmAmount);
+    addChildComponent (fmFeedback);
+    addChildComponent (fmTabs);
+    fmTabs.onChange = [this] (int i) { showFmPage (i == 1); };
+    fmPreset.setTextWhenNothingSelected ("Load...");
+    fmPreset.onChange = [this]
+    {
+        const int id = fmPreset.getSelectedId();
+        if (id <= 0)
+            return;
+        processor.applyFmPreset (slot, id - 2);   // id 1 = Init
+        fmPreset.setSelectedId (0, juce::dontSendNotification);
+        if (fmView != nullptr)
+            fmView->refresh();
+    };
+    fmAmount.slider.setTooltip ("FM amount: scales every modulator at once (overall brightness). Mod matrix destination, e.g. velocity or an envelope");
+    fmFeedback.slider.setTooltip ("Feedback: scales every self-feedback (the matrix diagonal): adds harmonics, towards a saw, then noise");
 
     source.onClick = [this] { showSourceMenu(); };
     pan.slider.setTooltip ("Stereo position of this slot (equal power); unison spread is applied around it");
@@ -206,11 +237,11 @@ SlotCard::SlotCard (ModerProcessor& p, int s)
 }
 
 SlotCard::WarpRow::WarpRow (juce::AudioProcessorValueTreeState& state, int slot, int stage, juce::Colour colour)
-    : mode (state, params::warpModeId (kOsc, slot, stage), colour,
+    : mode (state, params::warpModeId (slot, stage), colour,
             "Modifier " + juce::String (stage + 1) + ". Spectral modes rebuild the table (baked in the background), phase modes bend "
             "the phase before the table is read, amplitude modes shape the value that was read. Within each kind the stages "
             "apply in order; the kinds apply in that order too"),
-      source (state, params::warpSourceId (kOsc, slot, stage), colour,
+      source (state, params::warpSourceId (slot, stage), colour,
               "Source slot: its output drives this stage. It has to be an earlier slot; a slot at level 0 that is used as a "
               "source is silent but still modulates")
 {
@@ -224,13 +255,13 @@ SlotCard::WarpRow::WarpRow (juce::AudioProcessorValueTreeState& state, int slot,
     }
     amount.setTooltip ("Amount");
     second.setTooltip ("Second parameter: what it does depends on the mode (ratio, harmonic, asymmetry, mix, centre ...)");
-    amountAttachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (state, params::warpAmountId (kOsc, slot, stage), amount);
-    secondAttachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (state, params::warpSecondId (kOsc, slot, stage), second);
+    amountAttachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (state, params::warpAmountId (slot, stage), amount);
+    secondAttachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (state, params::warpSecondId (slot, stage), second);
 }
 
 int SlotCard::currentType() const
 {
-    return juce::roundToInt (raw (processor, params::slotId (kOsc, slot, "type")));
+    return juce::roundToInt (raw (processor, params::keyId (slot, "type")));
 }
 
 ModerProcessor::SourceKind SlotCard::currentKind() const
@@ -238,20 +269,44 @@ ModerProcessor::SourceKind SlotCard::currentKind() const
     return currentType() == params::TypeWavetable ? ModerProcessor::SourceKind::Wavetable : ModerProcessor::SourceKind::Waveform;
 }
 
+void SlotCard::ensureFm()
+{
+    if (fmView != nullptr)
+        return;
+    fmView = std::make_unique<FmMatrixView> (processor, slot, accent);
+    fmOps = std::make_unique<FmOperatorPanel> (processor, slot, accent);
+    fmView->onSelect = [this] (int op) { fmOps->setOperator (op); };
+    fmOps->onOperatorChanged = [this] (int op)
+    {
+        fmView->selected = op;
+        fmView->repaint();
+    };
+    addChildComponent (*fmView);
+    addChildComponent (*fmOps);
+    fmOps->sendLookAndFeelChange();   // built unparented: let its sliders pick up the editor's value boxes
+}
+
 void SlotCard::refresh()
 {
     const int t = currentType();
+    if (t == params::TypeFm)
+    {
+        ensureFm();
+        fmView->refresh();
+        fmOps->refresh();
+    }
     if (t != params::TypeCustom && sculpt.isVisible())   // the type was changed away from under the editor
         closeSculpt();
     const bool isFile = t == params::TypeWaveform || t == params::TypeWavetable;
-    const int sh = juce::roundToInt (raw (processor, params::slotId (kOsc, slot, "shape")));
-    const bool uni = juce::roundToInt (raw (processor, params::slotId (kOsc, slot, "unison"))) > 1;
-    const bool stk = raw (processor, params::slotId (kOsc, slot, "stack_on")) > 0.5f;
+    const int sh = juce::roundToInt (raw (processor, params::keyId (slot, "shape")));
+    const bool uni = juce::roundToInt (raw (processor, params::keyId (slot, "unison"))) > 1;
+    const bool stk = raw (processor, params::keyId (slot, "stack_on")) > 0.5f;
     int wm = 0;   // which stages are on, as a bit set (also what the controls' enabled state depends on)
     for (int w = 0; w < kNumWarpStages; ++w)
-        if (juce::roundToInt (raw (processor, params::warpModeId (kOsc, slot, w))) != 0)
+        if (juce::roundToInt (raw (processor, params::warpModeId (slot, w))) != 0)
             wm |= 1 << w;
     groupTabs.setBadge (0, warpPage && (uni || stk), theme::unison);
+    fmTabs.setBadge (1, ! fmUnisonPage && (uni || stk), theme::unison);
     groupTabs.setBadge (1, ! warpPage && wm != 0, accent);
     noiseTabs.setBadge (1, ! warpPage && wm != 0, accent);
 
@@ -269,16 +324,22 @@ void SlotCard::refresh()
         oversample.setEnabled (wm != 0);
         oversample.setAlpha (wm != 0 ? 1.0f : theme::disabledAlpha);
         const bool isNoise = t == params::TypeNoise;
+        const bool isFm = t == params::TypeFm;
         applyNoiseLayout();
         shape.setVisible (t == params::TypeBasic);
         model.setVisible (t == params::TypeBasic);
         noiseKind.setVisible (isNoise);
         noiseTone.setVisible (isNoise);
         noiseKeyTrack.setVisible (isNoise);
-        phase.setVisible (! isNoise);
+        fmPreset.setVisible (isFm);
+        fmAmount.setVisible (isFm);
+        fmFeedback.setVisible (isFm);
+        phase.setVisible (! isNoise && ! isFm);
         octave.slider.setTooltip (isNoise ? "Noise rate in octaves, on top of Key Track (plain steps, no phase lock: noise has its own clock)"
+                                  : isFm  ? "Octave of the FM slot: every operator's ratio is relative to this pitch"
                                           : "Slot octave: plays at 2^octave times the oscillator pitch, locked to the shared phase");
         semitones.slider.setTooltip (isNoise ? "Noise rate in semitones, on top of the octave"
+                                     : isFm  ? "Semitones of the FM slot above the octave (just intonation), the operators follow"
                                              : "Slot semitones above the octave, in just intonation (exact ratios, so the slot stays phase-locked to the others)");
         source.setVisible (isFile);
         width.setVisible (t == params::TypeBasic && sh == params::ShapePulse);
@@ -307,8 +368,17 @@ void SlotCard::refresh()
         repaint();
     }
 
+    const int lanesOn = laneMask.mask();   // a lane that is off keeps its send but dims it
+    const int lanesKey = lanesOn | (t == params::TypeOff ? 1 << 16 : 0);
+    if (lanesKey != shownLanes)
+    {
+        shownLanes = lanesKey;
+        for (int l = 0; l < kNumLanes; ++l)
+            laneSends[(size_t) l]->setAlpha ((lanesOn >> l & 1) != 0 && t != params::TypeOff ? 1.0f : theme::disabledAlpha);
+    }
+
     for (int w = 0; w < kNumWarpStages; ++w)   // a stage switched to another mode: show its matching controls
-        if (juce::roundToInt (raw (processor, params::warpModeId (kOsc, slot, w))) != warpRows[(size_t) w]->shownMode)
+        if (juce::roundToInt (raw (processor, params::warpModeId (slot, w))) != warpRows[(size_t) w]->shownMode)
             layoutWarpRow (w);
 
     juce::String text;
@@ -338,7 +408,7 @@ void SlotCard::refresh()
     }
     else if (t == params::TypeBasic)
     {
-        const int m = juce::roundToInt (raw (processor, params::slotId (kOsc, slot, "model")));
+        const int m = juce::roundToInt (raw (processor, params::keyId (slot, "model")));
         text = m == 0 ? "Band-limited, alias-free up to 20 kHz"
                       : params::analogModels[m] + " character - the shape follows the pitch, alias-free";
     }
@@ -355,10 +425,13 @@ void SlotCard::refresh()
             "Dust: sparse random clicks; a higher rate makes them denser.",
             "Metallic: NES short-cycle noise, a buzz tuned to the note at Key Trk 100 %."
         };
-        const int nt = juce::jlimit (0, (int) std::size (blurbs) - 1, juce::roundToInt (raw (processor, params::slotId (kOsc, slot, "noise_type"))));
+        const int nt = juce::jlimit (0, (int) std::size (blurbs) - 1, juce::roundToInt (raw (processor, params::keyId (slot, "noise_type"))));
         text = juce::String (blurbs[nt]) + " Octave / Semi set the rate; Key Trk 0 keeps every note the same."
                + (warpPage ? " Warp: amplitude stages only." : "");
     }
+    else if (t == params::TypeFm)
+        text = "Six operators, any routing: drag a matrix cell, OUT is heard, the diagonal is feedback. "
+               "Click a row number to edit it.";
     else
         text = "Pick a generator to switch this slot on";
 
@@ -381,12 +454,22 @@ void SlotCard::paint (juce::Graphics& g)
     g.setColour (on ? accent.withAlpha (0.35f) : theme::panelBorder);
     g.drawRoundedRectangle (b, 12.0f, 1.2f);
 
+    // LANES group: an inset panel holding the lane chips and their send knobs
+    if (! lanesPanel.isEmpty())
+    {
+        const auto lp = lanesPanel.toFloat().reduced (0.5f);
+        g.setColour (juce::Colours::white.withAlpha (on ? 0.55f : 0.35f));
+        g.fillRoundedRectangle (lp, 8.0f);
+        g.setColour (on ? accent.withAlpha (0.22f) : theme::panelBorder);
+        g.drawRoundedRectangle (lp, 8.0f, 1.0f);
+    }
+
     // Header: icon + name
     auto header = b.reduced (12.0f, 0.0f).removeFromTop (38.0f);
     auto icon = header.removeFromLeft (24.0f).withSizeKeepingCentre (22.0f, 13.0f);
     g.setColour (on ? accent : theme::textMuted);
     if (shownType == params::TypeBasic)
-        ui::drawShapeIcon (g, (Waveform) juce::roundToInt (raw (processor, params::slotId (kOsc, slot, "shape"))), icon);
+        ui::drawShapeIcon (g, (Waveform) juce::roundToInt (raw (processor, params::keyId (slot, "shape"))), icon);
     else if (shownType == params::TypeWavetable)
         ui::drawWavetableIcon (g, icon.expanded (2.0f, 4.0f), on ? accent : theme::textMuted);
     else
@@ -395,20 +478,20 @@ void SlotCard::paint (juce::Graphics& g)
     header.removeFromLeft (8.0f);
     g.setColour (on ? theme::textStrong : theme::textMuted);
     g.setFont (theme::font (13.0f, true));
-    g.drawText ("SLOT " + juce::String (slot + 1), header, juce::Justification::centredLeft);
+    g.drawText ("SLOT " + juce::String (params::keySlot (slot) + 1), header, juce::Justification::centredLeft);
 
-    if (model.isVisible() || noiseKind.isVisible())
+    if (model.isVisible() || noiseKind.isVisible() || fmPreset.isVisible())
     {
         g.setColour (theme::textMuted);
         g.setFont (theme::font (11.0f, true));
-        g.drawText (noiseKind.isVisible() ? "NOISE" : "MODEL", modelLabelArea, juce::Justification::centredRight);
+        g.drawText (noiseKind.isVisible() ? "NOISE" : fmPreset.isVisible() ? "ROUTING" : "MODEL", modelLabelArea, juce::Justification::centredRight);
     }
 
     g.setFont (theme::font (11.0f));
     g.setColour (statusIsError ? juce::Colour (0xffe5484d) : theme::textMuted);
     g.drawFittedText (statusText, statusArea, juce::Justification::topLeft, 2, 0.9f);
 
-    if (isNoiseSlot() && ! warpPage)
+    if ((isNoiseSlot() && ! warpPage) || (isFmSlot() && ! fmUnisonPage))
         return;
 
     // Unison and stack groups: tinted wells with a title, brighter when active
@@ -429,7 +512,7 @@ void SlotCard::paint (juce::Graphics& g)
         g.setFont (theme::font (10.5f));
         g.drawText (hint, t, juce::Justification::centredLeft);
     };
-    if (warpPage)
+    if (warpPage && ! isFmSlot())
     {
         const bool active = on && shownWarp != 0;
         const auto f = warpArea.toFloat();
@@ -475,18 +558,20 @@ void SlotCard::resized()
 {
     auto b = getLocalBounds().reduced (12, 0);
     auto header = b.removeFromTop (38);
-    groupTabs.setBounds (header.withTrimmedLeft (112).withWidth (150).withSizeKeepingCentre (150, 24));
+    groupTabs.setBounds (header.withTrimmedLeft (112).withWidth (132).withSizeKeepingCentre (132, 24));
     noiseTabs.setBounds (groupTabs.getBounds().withWidth (170));
-    type.setBounds (header.removeFromRight (124).withSizeKeepingCentre (124, 24));
-    header.removeFromRight (12);
-    model.setBounds (header.removeFromRight (136).withSizeKeepingCentre (136, 24));
-    noiseKind.setBounds (model.getBounds());
+    fmTabs.setBounds (groupTabs.getBounds().withWidth (170));
+    type.setBounds (header.removeFromRight (110).withSizeKeepingCentre (110, 24));
     header.removeFromRight (8);
-    modelLabelArea = header.removeFromRight (52);
+    model.setBounds (header.removeFromRight (92).withSizeKeepingCentre (92, 24));
+    noiseKind.setBounds (model.getBounds());
+    fmPreset.setBounds (model.getBounds());
+    header.removeFromRight (6);
+    modelLabelArea = header.removeFromRight (isFmSlot() ? 60 : 50);
     b.removeFromBottom (10);
 
     // Bottom: UNISON panel (left) and STACK panel (right), each with a title row
-    auto groups = b.removeFromBottom (isNoiseSlot() ? juce::jmin (150, b.getHeight() * 11 / 20) : juce::jmin (124, b.getHeight() / 3));
+    auto groups = b.removeFromBottom (isNoiseSlot() || isFmSlot() ? juce::jmin (150, b.getHeight() * 11 / 20) : juce::jmin (124, b.getHeight() / 3));
     b.removeFromBottom (10);
     stackArea = groups.removeFromRight (juce::jmin (250, groups.getWidth() * 2 / 5));
     groups.removeFromRight (8);
@@ -543,9 +628,27 @@ void SlotCard::resized()
     // Above: controls on the left (shapes / source, status, then the slot knobs), preview on the right
     auto left = b.removeFromLeft (juce::jmin (370, b.getWidth() * 3 / 5));
     b.removeFromLeft (12);
+    {
+        // LANES panel under the preview, level with the slot knobs: a chip (on / off) over each send knob
+        const int h = juce::jmin (92, left.getHeight() / 2);
+        lanesPanel = b.removeFromBottom (h);
+        b.removeFromBottom (4);
+        auto inner = lanesPanel.reduced (6, 4);
+        const int kw = juce::jmin (56, inner.getWidth() / kNumLanes);
+        inner = inner.withSizeKeepingCentre (kw * kNumLanes, inner.getHeight());
+        laneMask.setBounds (inner.getX(), inner.getY() - 1, inner.getWidth(), 16);
+        auto knobs = inner;
+        for (auto& k : laneSends)
+            k->setBounds (knobs.removeFromLeft (kw).reduced (1, 0));
+    }
     preview.setBounds (b);
     noiseWave.setBounds (b);
     noiseSpectrum.setBounds (warpArea);
+    if (fmView != nullptr)
+    {
+        fmView->setBounds (b);
+        fmOps->setBounds (warpArea);
+    }
     sculpt.setBounds (getLocalBounds().reduced (12, 0).withTrimmedTop (38).withTrimmedBottom (10));   // covers the whole card body
 
     auto knobs = left.removeFromBottom (juce::jmin (92, left.getHeight() / 2));
@@ -554,10 +657,12 @@ void SlotCard::resized()
     for (auto* k : { &level, &pan, &octave, &semitones, &phase })
         k->setBounds (knobs.removeFromLeft (knobW));
     noiseTone.setBounds (phase.getBounds());
+    fmAmount.setBounds (phase.getBounds());
     const auto fifth = knobs.removeFromLeft (knobW);
     width.setBounds (fifth);
     index.setBounds (fifth);
     noiseKeyTrack.setBounds (fifth);
+    fmFeedback.setBounds (fifth);
 
     if (shape.isVisible())
     {
@@ -577,7 +682,7 @@ void SlotCard::resized()
 void SlotCard::layoutWarpRow (int stage)
 {
     auto& row = *warpRows[(size_t) stage];
-    const int m = juce::roundToInt (raw (processor, params::warpModeId (kOsc, slot, stage)));
+    const int m = juce::roundToInt (raw (processor, params::warpModeId (slot, stage)));
     const auto mode = (WarpMode) juce::jlimit (0, kNumWarpModes - 1, m);
     const bool on = mode != WarpMode::Off && (! isNoiseSlot() || warpWorksOnNoise (mode));   // a noise slot only runs some stages
     const bool useSource = warpUsesSource (mode);
@@ -620,8 +725,8 @@ void SlotCard::showPage (bool warp)
     noiseTabs.setSelected (warp ? 1 : 0);
     for (auto* c : std::initializer_list<juce::Component*> { &voices, &detune, &blend, &spread, &unisonPhase, &curve,
                                                               &stack, &stackOn, &interval, &direction, &assign })
-        c->setVisible (! warp && ! isNoiseSlot());
-    oversample.setVisible (warp && ! isNoiseSlot() && params::kOversampleUserSelectable);
+        c->setVisible (unisonShown());
+    oversample.setVisible (warp && ! isNoiseSlot() && ! isFmSlot() && params::kOversampleUserSelectable);
     noiseSpectrum.setVisible (isNoiseSlot() && ! warp);
     for (int w = 0; w < kNumWarpStages; ++w)
     {
@@ -635,18 +740,46 @@ void SlotCard::showPage (bool warp)
 
 // A noise slot has no unison or stack, and only some warp stages (the amplitude ones). Its bottom band is SPECTRUM | WARP:
 // the preview shows the noise, the spectrum panel its spectrum.
+// An FM slot has no warp: its bottom band is OPERATOR (the operator editor) | UNISON, the matrix takes the preview's place.
+bool SlotCard::unisonShown() const
+{
+    return ! isNoiseSlot() && (isFmSlot() ? fmUnisonPage : ! warpPage);
+}
+
+void SlotCard::showFmPage (bool unison)
+{
+    fmUnisonPage = unison;
+    fmTabs.setSelected (unison ? 1 : 0);
+    applyNoiseLayout();
+    refresh();
+    repaint();
+}
+
 void SlotCard::applyNoiseLayout()
 {
     const bool noise = isNoiseSlot();
-    groupTabs.setVisible (! noise);
+    const bool fm = isFmSlot();
+    if (fm && warpPage)
+    {
+        warpPage = false;   // no warp page for FM (switching back shows the unison page)
+        groupTabs.setSelected (0);
+        noiseTabs.setSelected (0);
+    }
+    groupTabs.setVisible (! noise && ! fm);
+    fmTabs.setVisible (fm);
     noiseTabs.setVisible (noise);
-    preview.setVisible (! noise);
+    preview.setVisible (! noise && ! fm);
     noiseWave.setVisible (noise);
     noiseSpectrum.setVisible (noise && ! warpPage);
+    if (fmView != nullptr)
+    {
+        fmView->setVisible (fm);
+        fmOps->setVisible (fm && ! fmUnisonPage);
+    }
     for (auto* c : std::initializer_list<juce::Component*> { &voices, &detune, &blend, &spread, &unisonPhase, &curve,
                                                               &stack, &stackOn, &interval, &direction, &assign })
-        c->setVisible (! noise && ! warpPage);
-    oversample.setVisible (! noise && warpPage && params::kOversampleUserSelectable);
+        c->setVisible (unisonShown());
+    oversample.setVisible (! noise && ! fm && warpPage && params::kOversampleUserSelectable);
     for (int w = 0; w < kNumWarpStages; ++w)
     {
         auto& mode = warpRows[(size_t) w]->mode;
@@ -716,23 +849,41 @@ void SlotCard::browse (ModerProcessor::SourceKind kind)
 }
 
 //==============================================================================
-OscPanel::OscPanel (ModerProcessor& p)
+OscPanel::OscPanel (ModerProcessor& p, int o)
     : processor (p),
-      display (p),
+      osc (o),
+      display (p, o),
       stage(),
-      tabs ([] { juce::StringArray l; for (int s = 1; s <= kNumGeneratorSlots; ++s) l.add (juce::String (s)); return l; }(),
-            [] { std::vector<juce::Colour> c; for (int s = 0; s < kNumGeneratorSlots; ++s) c.push_back (ui::slotAccent (s)); return c; }()),
-      octave (p.state(), params::oscId (kOsc, "octave"), "Octave", theme::pitch),
-      semi   (p.state(), params::oscId (kOsc, "semi"),   "Step",   theme::pitch),
-      fine   (p.state(), params::oscId (kOsc, "fine"),   "Fine",   theme::pitch),
-      master (p.state(), params::masterLevel,             "Master", theme::master)
+      tabs ([] { juce::StringArray l; for (int s = 1; s <= kNumGeneratorSlots; ++s) l.add (juce::String (s)); l.add ("LANES"); return l; }(),
+            [] { std::vector<juce::Colour> c; for (int s = 0; s < kNumGeneratorSlots; ++s) c.push_back (ui::slotAccent (s)); c.push_back (theme::filter1); return c; }()),
+      lanes (p, o - 1, theme::filter1, "LANES"),
+      octave (p.state(), params::oscId (o, "octave"), "Octave", theme::pitch),
+      semi   (p.state(), params::oscId (o, "semi"),   "Step",   theme::pitch),
+      fine   (p.state(), params::oscId (o, "fine"),   "Fine",   theme::pitch),
+      level  (p.state(), params::oscId (o, "level"),  "Level",  theme::pitch),
+      master (p.state(), params::masterLevel,          "Master", theme::master)
 {
     addAndMakeVisible (display);
+    for (int l = 0; l < kNumLanes; ++l)
+    {
+        voiceSends[(size_t) l] = std::make_unique<Knob> (p.state(), params::oscSendId (o, l), "", laneColour (l));
+        voiceSends[(size_t) l]->slider.setTooltip ("Send level of this oscillator into voice lane " + juce::String (l + 1));
+        addAndMakeVisible (*voiceSends[(size_t) l]);
+    }
+    voiceLanes.setChipWidth (26.0f);
+    voiceLanes.setTooltip ("The voice lanes this oscillator feeds: click to toggle");
+    addAndMakeVisible (voiceLanes);   // after the knobs: the chips sit over their (empty) title rows
+    voiceLanesLabel.setFont (theme::font (10.5f, true));
+    voiceLanesLabel.setColour (juce::Label::textColourId, theme::textMuted);
+    voiceLanesLabel.setJustificationType (juce::Justification::centred);
+    addAndMakeVisible (voiceLanesLabel);
     addChildComponent (stage);
     addAndMakeVisible (tabs);
+    addChildComponent (lanes);
+    level.slider.setTooltip ("Level of this oscillator (after its lanes) into the voice");
     for (int s = 0; s < kNumGeneratorSlots; ++s)
     {
-        cards.push_back (std::make_unique<SlotCard> (p, s));
+        cards.push_back (std::make_unique<SlotCard> (p, params::slotKey (o, s)));
         addChildComponent (*cards.back());
         cards.back()->onSculptChanged = [this, s] (bool on)
         {
@@ -746,7 +897,7 @@ OscPanel::OscPanel (ModerProcessor& p)
             resized();
         };
     }
-    for (auto* k : { &octave, &semi, &fine, &master })
+    for (auto* k : { &octave, &semi, &fine, &level, &master })
         addAndMakeVisible (k);
 
     tabs.onChange = [this] (int i) { showSlot (i); };
@@ -759,18 +910,36 @@ void OscPanel::showSlot (int s)
 {
     for (int i = 0; i < (int) cards.size(); ++i)
         cards[(size_t) i]->setVisible (i == s);
-    cards[(size_t) s]->refresh();
+    lanes.setVisible (s == kLanesTab);
+    if (s < (int) cards.size())
+        cards[(size_t) s]->refresh();
 }
 
 void OscPanel::timerCallback()
 {
-    // Dot on tabs whose slot is switched on
+    // Dot on tabs whose slot is switched on (and on LANES when an insert is)
     for (int s = 0; s < kNumGeneratorSlots; ++s)
     {
-        const bool on = juce::roundToInt (raw (processor, params::slotId (kOsc, s, "type"))) != params::TypeOff;
+        const bool on = juce::roundToInt (raw (processor, params::keyId (params::slotKey (osc, s), "type"))) != params::TypeOff;
         tabs.setBadge (s, on, ui::slotAccent (s));
     }
-    cards[(size_t) tabs.getSelected()]->refresh();
+    tabs.setBadge (kLanesTab, LanePanel::anyActive (processor, osc - 1), theme::filter1);
+    if (voiceLanes.mask() != shownVoiceLanes)   // a lane that is off keeps its send but dims it
+    {
+        shownVoiceLanes = voiceLanes.mask();
+        for (int l = 0; l < kNumLanes; ++l)
+            voiceSends[(size_t) l]->setAlpha ((shownVoiceLanes >> l & 1) != 0 ? 1.0f : theme::disabledAlpha);
+    }
+    if (tabs.getSelected() < (int) cards.size())
+        cards[(size_t) tabs.getSelected()]->refresh();
+}
+
+bool OscPanel::anySlotOn (ModerProcessor& p, int osc)
+{
+    for (int s = 0; s < kNumGeneratorSlots; ++s)
+        if (juce::roundToInt (raw (p, params::keyId (params::slotKey (osc, s), "type"))) != params::TypeOff)
+            return true;
+    return false;
 }
 
 void OscPanel::resized()
@@ -779,7 +948,7 @@ void OscPanel::resized()
     b.removeFromTop (titleHeight);
     b.removeFromBottom (14);
 
-    auto knobRow = b.removeFromBottom (96);
+    auto knobRow = b.removeFromBottom (112);
     b.removeFromBottom (14);
 
     // While sculpting, the stage takes the room the (covered) slot card does not need
@@ -794,11 +963,36 @@ void OscPanel::resized()
     b.removeFromTop (10);
     for (auto& c : cards)
         c->setBounds (b);
+    lanes.setBounds (b);
 
-    const int knobW = 84;
-    for (auto* k : { &octave, &semi, &fine })
+    // Knobs grow with the panel width, leaving room for the voice-lanes group (four slightly smaller knobs)
+    const int knobW = juce::jlimit (78, 104, (knobRow.getWidth() - 24) / 9);
+    for (auto* k : { &octave, &semi, &fine, &level })
         k->setBounds (knobRow.removeFromLeft (knobW).reduced (2, 0));
     master.setBounds (knobRow.removeFromRight (knobW).reduced (2, 0));
+    {
+        knobRow.reduce (10, 0);
+        const int laneW = juce::jmin (knobW - 12, knobRow.getWidth() / kNumLanes - 4);
+        voicePanel = knobRow.withSizeKeepingCentre (laneW * kNumLanes + 16, knobRow.getHeight());
+        auto inner = voicePanel.reduced (8, 0);
+        voiceLanesLabel.setBounds (inner.removeFromTop (16).translated (0, -1));
+        inner.removeFromBottom (2);
+        voiceLanes.setBounds (inner.getX(), inner.getY(), inner.getWidth(), 16);
+        for (auto& k : voiceSends)
+            k->setBounds (inner.removeFromLeft (laneW));
+    }
+}
+
+void OscPanel::paint (juce::Graphics& g)
+{
+    // VOICE LANES group: an inset panel behind the lane chips and their send knobs
+    if (voicePanel.isEmpty())
+        return;
+    const auto lp = voicePanel.toFloat().reduced (0.5f);
+    g.setColour (theme::grid.withAlpha (0.35f));
+    g.fillRoundedRectangle (lp, 10.0f);
+    g.setColour (theme::panelBorder);
+    g.drawRoundedRectangle (lp, 10.0f, 1.0f);
 }
 
 } // namespace moder

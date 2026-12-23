@@ -8,7 +8,7 @@
 namespace moder
 {
 
-namespace { constexpr int kOsc = 1; constexpr int kN = moder::kCustomCycleSize; constexpr int kTableFrames = 16; }
+namespace { constexpr int kN = moder::kCustomCycleSize; constexpr int kTableFrames = 16; }
 
 SculptEditor::SculptEditor (ModerProcessor& p, int s, juce::Colour c) : processor (p), slot (s), accent (c)
 {
@@ -63,7 +63,7 @@ SculptEditor::SculptEditor (ModerProcessor& p, int s, juce::Colour c) : processo
     frameSlider.setTooltip ("Which frame of the table you are editing (it is also the Index knob)");
     addChildComponent (frameSlider);
     frameAttachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (
-        processor.state(), params::slotId (kOsc, slot, "index"), frameSlider);
+        processor.state(), params::keyId (slot, "index"), frameSlider);
 
     wild.setSliderStyle (juce::Slider::LinearHorizontal);
     wild.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
@@ -87,7 +87,7 @@ SculptEditor::SculptEditor (ModerProcessor& p, int s, juce::Colour c) : processo
         sl.onDragEnd = [this] { rollKids (false); repaint(); };
         addAndMakeVisible (sl);
         moodAttachments[(size_t) i] = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (
-            processor.state(), params::moodId (kOsc, slot, i), sl);
+            processor.state(), params::moodId (slot, i), sl);
     }
 }
 
@@ -146,7 +146,7 @@ int SculptEditor::frameFromIndex() const
     const int n = (int) frames.size();
     if (n <= 1)
         return 0;
-    const float idx = processor.state().getRawParameterValue (params::slotId (kOsc, slot, "index"))->load();
+    const float idx = processor.state().getRawParameterValue (params::keyId (slot, "index"))->load();
     return juce::jlimit (0, n - 1, juce::roundToInt (idx * (float) (n - 1)));
 }
 
@@ -324,7 +324,7 @@ void SculptEditor::buildTable()
     // corners A > B > C > D become the keyframes of a 16-frame table
     bakeMoods();
     adoptFrames (moder::morphPath ({ corner[0], corner[1], corner[2], corner[3] }, kTableFrames));
-    if (auto* p = processor.state().getParameter (params::slotId (kOsc, slot, "index")))
+    if (auto* p = processor.state().getParameter (params::keyId (slot, "index")))
         p->setValueNotifyingHost (0.0f);
     scopeAll = true;
     scopeAllButton.setToggleState (true, juce::dontSendNotification);
@@ -609,7 +609,7 @@ void SculptEditor::paint (juce::Graphics& g)
 
     g.setColour (theme::textStrong);
     g.setFont (theme::font (12.0f, true));
-    g.drawText ("SCULPT  SLOT " + juce::String (slot + 1), titleArea, juce::Justification::centredLeft);
+    g.drawText ("SCULPT  OSC " + juce::String (params::keyOsc (slot)) + "  SLOT " + juce::String (params::keySlot (slot) + 1), titleArea, juce::Justification::centredLeft);
     g.setColour (theme::textMuted);
     g.setFont (theme::font (10.0f, true));
     g.drawText ("WILD", wildLabel, juce::Justification::centredRight);

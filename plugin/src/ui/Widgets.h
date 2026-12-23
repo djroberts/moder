@@ -6,6 +6,7 @@
 
 #include "Theme.h"
 #include "moder/AnalogModels.h"
+#include "moder/Warp.h"
 #include "moder/Wavetable.h"
 
 #include <array>
@@ -20,7 +21,7 @@ namespace ui
     {
         const juce::Colour colours[] = { theme::saw, theme::pulse, theme::sine, theme::tri,
                                          theme::sub1, theme::unison, theme::pitch, theme::drift };
-        return colours[juce::jlimit (0, 7, slot)];
+        return colours[((slot % 8) + 8) % 8];   // (a slot index or a slot key)
     }
 
     /** Sample of a wavetable (full-band level) at a morph index 0..1 and phase 0..1. */
@@ -160,6 +161,49 @@ public:
         setColour (juce::ComboBox::focusedOutlineColourId, accent);
         setTooltip (tooltip);
         attachment = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (state, paramID, *this);
+        param = state.getParameter (paramID);
+    }
+
+    /** Unbound (the owner binds it, see InsertBinding.h): item id = choice index + 1. */
+    Selector (const juce::StringArray& items, juce::Colour accent, const juce::String& tooltip = {})
+    {
+        choices = items;
+        addItemList (choices, 1);
+        setColour (juce::ComboBox::focusedOutlineColourId, accent);
+        setTooltip (tooltip);
+    }
+
+    ~Selector() override { idAttachment.reset(); }
+
+    std::shared_ptr<void> binding;
+
+    /** Replaces the list with one submenu per group of choice indices (aptum's ModelSelector::setGroups).
+        Groups need not be contiguous, so the stock attachment (which maps by flattened position) is swapped
+        for one that maps by item id = choice index + 1. */
+    void setGroups (const std::vector<std::pair<juce::String, std::vector<int>>>& groups)
+    {
+        attachment.reset();
+        clear (juce::dontSendNotification);
+        auto* root = getRootMenu();
+        for (const auto& g : groups)
+        {
+            juce::PopupMenu sub;
+            for (int idx : g.second)
+                sub.addItem (idx + 1, choices[idx]);
+            root->addSubMenu (g.first, std::move (sub));
+        }
+        if (param == nullptr)
+            return;
+        idAttachment = std::make_unique<juce::ParameterAttachment> (*param, [this] (float v)
+        {
+            setSelectedId (juce::roundToInt (v) + 1, juce::dontSendNotification);
+        });
+        onChange = [this]
+        {
+            if (idAttachment != nullptr && getSelectedId() > 0)
+                idAttachment->setValueAsCompleteGesture ((float) (getSelectedId() - 1));
+        };
+        idAttachment->sendInitialUpdate();
     }
 
     /** Groups the choices into submenus: each pair is (index of the first choice in the group, title);
@@ -190,6 +234,8 @@ public:
 
 private:
     juce::StringArray choices;
+    juce::RangedAudioParameter* param = nullptr;
+    std::unique_ptr<juce::ParameterAttachment> idAttachment;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> attachment;
 };
 

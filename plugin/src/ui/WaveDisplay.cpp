@@ -8,7 +8,6 @@ namespace moder
 
 namespace
 {
-    constexpr int kOsc = 1;
 
     float raw (ModerProcessor& p, const juce::String& id)
     {
@@ -45,22 +44,22 @@ namespace
 SlotView readSlot (ModerProcessor& p, int slot)
 {
     SlotView v;
-    v.type = juce::roundToInt (raw (p, params::slotId (kOsc, slot, "type")));
-    v.index = raw (p, params::slotId (kOsc, slot, "index"));
-    v.level = raw (p, params::slotId (kOsc, slot, "level"));
+    v.type = juce::roundToInt (raw (p, params::keyId (slot, "type")));
+    v.index = raw (p, params::keyId (slot, "index"));
+    v.level = raw (p, params::keyId (slot, "level"));
     v.table = p.slotTableForDisplay (slot);
     v.analog = p.slotAnalogForDisplay (slot);
-    v.pan = raw (p, params::slotId (kOsc, slot, "pan"));
-    v.octave = juce::roundToInt (raw (p, params::slotId (kOsc, slot, "octave")));
-    v.phase = raw (p, params::slotId (kOsc, slot, "phase"));
-    if (v.type == params::TypeBasic && juce::roundToInt (raw (p, params::slotId (kOsc, slot, "shape"))) == params::ShapePulse)
-        v.pulseWidth = raw (p, params::slotId (kOsc, slot, "width"));
+    v.pan = raw (p, params::keyId (slot, "pan"));
+    v.octave = juce::roundToInt (raw (p, params::keyId (slot, "octave")));
+    v.phase = raw (p, params::keyId (slot, "phase"));
+    if (v.type == params::TypeBasic && juce::roundToInt (raw (p, params::keyId (slot, "shape"))) == params::ShapePulse)
+        v.pulseWidth = raw (p, params::keyId (slot, "width"));
     for (int w = 0; w < kNumWarpStages; ++w)
     {
-        v.warp.mode[(size_t) w] = (WarpMode) juce::jlimit (0, kNumWarpModes - 1, juce::roundToInt (raw (p, params::warpModeId (kOsc, slot, w))));
-        v.warp.amount[(size_t) w] = raw (p, params::warpAmountId (kOsc, slot, w));
-        v.warp.second[(size_t) w] = raw (p, params::warpSecondId (kOsc, slot, w));
-        v.warp.src[(size_t) w] = juce::roundToInt (raw (p, params::warpSourceId (kOsc, slot, w)));
+        v.warp.mode[(size_t) w] = (WarpMode) juce::jlimit (0, kNumWarpModes - 1, juce::roundToInt (raw (p, params::warpModeId (slot, w))));
+        v.warp.amount[(size_t) w] = raw (p, params::warpAmountId (slot, w));
+        v.warp.second[(size_t) w] = raw (p, params::warpSecondId (slot, w));
+        v.warp.src[(size_t) w] = juce::roundToInt (raw (p, params::warpSourceId (slot, w)));
     }
     if (auto baked = p.slotBakedForDisplay (slot))   // spectral stages: show the baked table (the pulse is baked in)
     {
@@ -68,21 +67,71 @@ SlotView readSlot (ModerProcessor& p, int slot)
         v.analog = nullptr;
         v.pulseWidth = 0.0f;
     }
-    v.unison = juce::roundToInt (raw (p, params::slotId (kOsc, slot, "unison")));
-    v.detune = raw (p, params::slotId (kOsc, slot, "detune"));
-    v.blend = raw (p, params::slotId (kOsc, slot, "blend"));
-    v.spread = raw (p, params::slotId (kOsc, slot, "spread"));
-    v.stack = raw (p, params::slotId (kOsc, slot, "stack_on")) > 0.5f
-                  ? juce::roundToInt (raw (p, params::slotId (kOsc, slot, "stack"))) : 0;
-    v.interval = juce::roundToInt (raw (p, params::slotId (kOsc, slot, "stack_interval")));
-    v.direction = juce::roundToInt (raw (p, params::slotId (kOsc, slot, "stack_direction")));
-    v.assign = juce::roundToInt (raw (p, params::slotId (kOsc, slot, "stack_assign")));
-    v.curve = juce::roundToInt (raw (p, params::slotId (kOsc, slot, "detune_curve")));
+    v.unison = juce::roundToInt (raw (p, params::keyId (slot, "unison")));
+    v.detune = raw (p, params::keyId (slot, "detune"));
+    v.blend = raw (p, params::keyId (slot, "blend"));
+    v.spread = raw (p, params::keyId (slot, "spread"));
+    v.stack = raw (p, params::keyId (slot, "stack_on")) > 0.5f
+                  ? juce::roundToInt (raw (p, params::keyId (slot, "stack"))) : 0;
+    v.interval = juce::roundToInt (raw (p, params::keyId (slot, "stack_interval")));
+    v.direction = juce::roundToInt (raw (p, params::keyId (slot, "stack_direction")));
+    v.assign = juce::roundToInt (raw (p, params::keyId (slot, "stack_assign")));
+    v.curve = juce::roundToInt (raw (p, params::keyId (slot, "detune_curve")));
+    if (v.type == params::TypeFm)
+    {
+        v.fm = true;
+        v.fmSet = p.fmSettings (slot);
+        v.table = nullptr;
+        v.analog = nullptr;
+        v.pulseWidth = 0.0f;
+        v.phase = 0.0f;
+        v.unison = 1;
+        v.stack = 0;
+        v.warp = {};
+    }
     return v;
+}
+
+// An FM slot's value with every operator at the top of its envelope. Feedback is the loop's settled value
+// (a few passes through the operators), so the picture is close to what plays once the note has started.
+static float fmValueAt (const FmSettings& fs, double ph, double displayHz)
+{
+    std::array<float, kNumFmOps> out {}, prev {};
+    float y = 0.0f;
+    for (int pass = 0; pass < 4; ++pass)
+    {
+        y = 0.0f;
+        for (int k = kNumFmOps - 1; k >= 0; --k)
+        {
+            const auto& op = fs.ops[(size_t) k];
+            const auto ks = (size_t) k;
+            if (op.level <= 0.0f)
+            {
+                out[ks] = 0.0f;
+                continue;
+            }
+            const double ratio = (op.fixed ? (double) op.fixedHz / displayHz : (double) op.ratio) * std::exp2 ((double) op.detuneCents / 1200.0);
+            float m = 0.0f;
+            for (size_t q = 0; q < out.size(); ++q)
+                if (q != ks)
+                    m += out[q] * fs.mod[ks][q];
+            double pm = (double) m * kFmIndexTurns * (double) fs.amount;
+            pm += (double) (out[ks] + prev[ks]) * kFmFeedbackTurns * 0.5 * (double) fs.feedback * (double) fs.mod[ks][ks];
+            prev[ks] = out[ks];
+            out[ks] = sinTurns (ph * ratio + pm) * op.level;
+            y += out[ks] * fs.out[ks];
+        }
+    }
+    return y;
 }
 
 float SlotView::valueAt (double t, double extraPhase) const
 {
+    if (fm)
+    {
+        const double ph = t * std::exp2 ((double) octave) + extraPhase;
+        return fmValueAt (fmSet, ph, displayHz());
+    }
     if (table == nullptr)
         return 0.0f;
     double ph = t * std::exp2 ((double) octave) + (double) phase + extraPhase;
@@ -91,7 +140,7 @@ float SlotView::valueAt (double t, double extraPhase) const
 }
 
 //==============================================================================
-WaveDisplay::WaveDisplay (ModerProcessor& p) : processor (p)
+WaveDisplay::WaveDisplay (ModerProcessor& p, int o) : processor (p), osc (o)
 {
     update();
     startTimerHz (30);
@@ -102,15 +151,15 @@ void WaveDisplay::update()
     bool changed = false;
     for (int s = 0; s < kNumGeneratorSlots; ++s)
     {
-        auto v = readSlot (processor, s);
+        auto v = readSlot (processor, params::slotKey (osc, s));
         if (! (v == slots[(size_t) s]))
         {
             slots[(size_t) s] = std::move (v);
             changed = true;
         }
     }
-    const std::array<float, 3> t { raw (processor, params::oscId (kOsc, "octave")), raw (processor, params::oscId (kOsc, "semi")),
-                                   raw (processor, params::oscId (kOsc, "fine")) };
+    const std::array<float, 3> t { raw (processor, params::oscId (osc, "octave")), raw (processor, params::oscId (osc, "semi")),
+                                   raw (processor, params::oscId (osc, "fine")) };
     changed = changed || t != tuning;
     tuning = t;
 
