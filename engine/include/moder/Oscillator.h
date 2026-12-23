@@ -76,6 +76,7 @@ struct GeneratorSlot {
     // the pitch from there (glide, bends). Volume comes from the oscillator's envelope. Unison and stack play
     // detuned / stacked copies of the regions (each with its own playhead); phase, pulse width and warps do not apply.
     const Multisample* multisample = nullptr;
+    SamplePlayheads* playheads = nullptr; // optional: where the regions play (for the zone editor)
     std::uint8_t lanes = 1;     // the oscillator lanes this slot feeds (bit l = lane l; 0 = none)
     std::array<float, kNumLanes> laneGain{1.0f, 1.0f, 1.0f, 1.0f}; // send level into each lane it feeds
 };
@@ -112,6 +113,7 @@ struct SlotRamp {
     float fmAmount = 1.0f, fmFeedback = 0.0f;   // (the modulation matrix moves them; ramped by the oscillator)
     std::array<float, kNumFmOps> fmLevel{};
     const Multisample* multisample = nullptr; // as GeneratorSlot::multisample
+    SamplePlayheads* playheads = nullptr;
     std::uint8_t lanes = 1; // as GeneratorSlot::lanes
     std::array<float, kNumLanes> laneGain{1.0f, 1.0f, 1.0f, 1.0f}; // as GeneratorSlot::laneGain
 
@@ -666,7 +668,7 @@ public:
 private:
     // A multisample slot's playing regions.
     struct SamplePlayer {
-        const SampleRegion* region = nullptr;
+        size_t index = 0; // of its region in the Multisample
         std::array<double, kMaxUnison> pos{}; // frames into the sample, per unison / stack voice
         std::array<bool, kMaxUnison> done{};
         float gainL = 1.0f, gainR = 1.0f;
@@ -674,11 +676,19 @@ private:
     struct SampleState {
         std::array<SamplePlayer, kMaxSampleLayers> player{};
         int count = 0;
-        const Multisample* set = nullptr; // what the players point into (a new set restarts them)
+        const Multisample* set = nullptr; // what the players point into (a new set restarts them, unless it has as many regions)
+        size_t regionCount = 0;
         bool start = true;                // a note started: pick the regions at the next chunk
         bool released = false;
         int voices = 0;                   // unison / stack voices the playheads are set up for
     };
+
+    void setSampleGains(SamplePlayer& p, const SampleRegion& r) const noexcept {
+        const float v = static_cast<float>(std::clamp(static_cast<int>(std::lround(velocity_ * 127.0f)), 1, 127)) / 127.0f;
+        const float g = r.gain * (1.0f - r.velTrack + r.velTrack * v * v);
+        p.gainL = g * std::sqrt(1.0f - r.pan);
+        p.gainR = g * std::sqrt(1.0f + r.pan);
+    }
 
     // Adds a multisample slot's output (see GeneratorSlot::multisample) to left / right; with `source`, its unpanned output to mono_.
     void renderMultisample(size_t si, const SlotRamp& s, float* left, float* right, int n, bool source) noexcept {
@@ -692,24 +702,40 @@ private:
 
         std::array<UnisonVoice, kMaxUnison> layout;
         const int voices = layoutUnison(s.unisonSettings(), layout);
+        if (!st.start && st.set != &ms && st.set != nullptr && st.regionCount == ms.regions.size()) {
+            // The same map edited (a zone editor change): keep the notes playing, re-read their regions
+            st.set = &ms;
+            st.regionCount = ms.regions.size();
+            int kept = 0;
+            for (int k = 0; k < st.count; ++k) {
+                auto p = st.player[static_cast<size_t>(k)];
+                const auto& r = ms.regions[p.index];
+                if (r.sample < 0)
+                    continue;
+                for (auto& x : p.pos)
+                    x = std::clamp(x, static_cast<double>(r.start), static_cast<double>(r.end) + 1.0);
+                setSampleGains(p, r);
+                st.player[static_cast<size_t>(kept++)] = p;
+            }
+            st.count = kept;
+        }
         if (st.start || st.set != &ms) {
             st.start = false;
+            st.regionCount = ms.regions.size();
             st.voices = voices;
             st.set = &ms;
             st.count = 0;
             const int key = std::clamp(static_cast<int>(std::lround(played)), 0, 127);
             const int vel = std::clamp(static_cast<int>(std::lround(velocity_ * 127.0f)), 1, 127);
-            const float v = static_cast<float>(vel) / 127.0f;
-            for (const auto& r : ms.regions) {
-                if (!r.matches(key, vel) || st.count >= kMaxSampleLayers)
+            for (size_t ri = 0; ri < ms.regions.size(); ++ri) {
+                const auto& r = ms.regions[ri];
+                if (r.sample < 0 || !r.matches(key, vel) || st.count >= kMaxSampleLayers)
                     continue;
                 auto& p = st.player[static_cast<size_t>(st.count++)];
-                p.region = &r;
+                p.index = ri;
                 p.pos.fill(static_cast<double>(r.start));
                 p.done.fill(false);
-                const float g = r.gain * (1.0f - r.velTrack + r.velTrack * v * v);
-                p.gainL = g * std::sqrt(1.0f - r.pan);
-                p.gainR = g * std::sqrt(1.0f + r.pan);
+                setSampleGains(p, r);
             }
         }
 
@@ -741,8 +767,10 @@ private:
             auto& pos = p.pos[static_cast<size_t>(vi)];
             if (p.done[static_cast<size_t>(vi)])
                 continue;
-            const auto& r = *p.region;
-            const auto& b = ms.samples[static_cast<size_t>(r.sample)];
+            if (p.index >= ms.regions.size() || ms.regions[p.index].sample < 0)
+                continue;
+            const auto& r = ms.regions[p.index]; // by index: never a region of a freed set
+            const auto& b = *ms.samples[static_cast<size_t>(r.sample)];
             const double semis = (played - static_cast<double>(r.keyCenter)) * static_cast<double>(r.keyTrack) + static_cast<double>(r.tuneCents) / 100.0;
             const double rate = std::exp2(semis / 12.0) * voice.rate * b.sampleRate / sampleRate_;
             const bool looping = r.loops() && !(r.loop == SampleLoop::Sustain && st.released);
@@ -794,6 +822,13 @@ private:
                 if (source)
                     mono_[si][static_cast<size_t>(i)] += 0.5f * (l + rr);
                 pos += rate;
+            }
+            if (s.playheads != nullptr && vi == 0 && !p.done[0]) {
+                double shown = pos; // wrapped the way the next chunk will play it
+                if (looping)
+                    while (shown >= static_cast<double>(r.loopEnd) + 1.0)
+                        shown -= loopLen;
+                s.playheads->report(r.sample, shown, rate * sampleRate_);
             }
         }
     }

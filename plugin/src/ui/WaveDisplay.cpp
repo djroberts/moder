@@ -1,6 +1,7 @@
 #include "WaveDisplay.h"
 #include "Theme.h"
 #include "Widgets.h"
+#include "ZoneEditor.h"
 #include "../Parameters.h"
 
 namespace moder
@@ -216,13 +217,40 @@ void WaveDisplay::paint (juce::Graphics& g)
         g.strokePath (p, juce::PathStrokeType (1.4f));
     }
 
+    // Multisample slots have no single cycle to draw: name them instead (in their slot colour)
+    struct SampleTag { juce::String text; juce::Colour colour; };
+    std::vector<SampleTag> samples;
+    for (int s = 0; s < kNumGeneratorSlots; ++s)
+    {
+        const auto& v = slots[(size_t) s];
+        if (v.type == params::TypeMultisample && v.level > 0.0f && v.multisample != nullptr && ! v.multisample->regions.empty())
+            samples.push_back ({ juce::String (s + 1) + "  " + juce::String (v.multisample->name).toUpperCase(), ui::slotAccent (s) });
+    }
+
     if (! any)
     {
+        if (samples.empty())
+        {
+            g.setColour (theme::textMuted);
+            g.setFont (theme::font (13.0f, true));
+            g.drawText ("ALL SLOTS OFF", area, juce::Justification::centred);
+            return;
+        }
+        // Samples only: one centred line per multisample slot
+        const float lineH = 20.0f;
+        auto rows = area.withSizeKeepingCentre (area.getWidth(), lineH * (float) (samples.size() + 1));
         g.setColour (theme::textMuted);
-        g.setFont (theme::font (13.0f, true));
-        g.drawText ("ALL SLOTS OFF", area, juce::Justification::centred);
+        g.setFont (theme::font (11.0f, true));
+        g.drawText ("MULTISAMPLE", rows.removeFromTop (lineH), juce::Justification::centred);
+        g.setFont (theme::font (14.0f, true));
+        for (const auto& t : samples)
+        {
+            g.setColour (t.colour);
+            g.drawText (t.text, rows.removeFromTop (lineH), juce::Justification::centred);
+        }
         return;
     }
+
 
     float peak = 0.0f;
     for (auto v : mix)
@@ -267,6 +295,18 @@ void WaveDisplay::paint (juce::Graphics& g)
         const float w = juce::GlyphArrangement::getStringWidth (theme::font (11.0f, true), text) + 22.0f;
         drawBadge (g, area.reduced (10.0f).removeFromTop (20.0f).removeFromRight (w), text, theme::pitch);
     }
+
+    // Multisample slots alongside the drawn wave: small badges bottom-left
+    auto strip = area.reduced (10.0f).removeFromBottom (20.0f);
+    for (const auto& t : samples)
+    {
+        const auto text = juce::String ("+ ") + t.text;
+        const float w = juce::GlyphArrangement::getStringWidth (theme::font (11.0f, true), text) + 22.0f;
+        if (w > strip.getWidth())
+            break;
+        drawBadge (g, strip.removeFromLeft (w), text, t.colour);
+        strip.removeFromLeft (6.0f);
+    }
 }
 
 //==============================================================================
@@ -291,11 +331,14 @@ void SlotPreview::mouseDown (const juce::MouseEvent& e)
 {
     if (hasSculpt() && sculptButton().contains (e.position) && onSculpt)
         onSculpt();
+    else if (isMultisample())
+        showZoneEditor (*this, processor, slot);
 }
 
 void SlotPreview::mouseMove (const juce::MouseEvent& e)
 {
-    setMouseCursor (hasSculpt() && sculptButton().contains (e.position) ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor);
+    setMouseCursor ((hasSculpt() && sculptButton().contains (e.position)) || isMultisample() ? juce::MouseCursor::PointingHandCursor
+                                                                                            : juce::MouseCursor::NormalCursor);
 }
 
 void SlotPreview::paint (juce::Graphics& g)

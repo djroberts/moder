@@ -8,6 +8,7 @@
 #include "../plugin/src/ui/FmPanel.h"
 #include "../plugin/src/ui/SculptEditor.h"
 #include "../plugin/src/ui/TabBar.h"
+#include "../plugin/src/ui/ZoneEditor.h"
 
 #include <juce_events/juce_events.h>
 
@@ -188,10 +189,79 @@ int main() {
         peak = play(m, 40, 40); // key 40: both layers
         CHECK(peak > 0.01f, "multisample peak %g", double(peak));
 
-        m.setSlotSource(0, K::Multisample, strings.getChildFile("viola.sfz")); // keys 24..107
+        m.setSlotSource(0, K::Multisample, strings.getChildFile("humana.sfz")); // keys 24..107
         CHECK(waitFor(m, 0, K::Multisample), "%s", m.slotStatus(0, K::Multisample).error.c_str());
         CHECK(play(m, 20, 60) > 0.01f, "mapped key sounds");
         CHECK(play(m, 20, 12) == 0.0f, "unmapped key is silent");
+
+        // A held note reports where it is in its sample (humana: key 60 plays sample 3), moving forward
+        {
+            juce::AudioBuffer<float> buffer(2, kBlock);
+            juce::MidiBuffer on;
+            on.addEvent(juce::MidiMessage::noteOn(1, 60, 1.0f), 0);
+            m.processBlock(buffer, on);
+            const auto first = m.playheads(0).positions(3);
+            juce::MidiBuffer none;
+            m.processBlock(buffer, none);
+            const auto second = m.playheads(0).positions(3);
+            CHECK(!first.empty() && !second.empty() && second[0] > first[0] && m.playheads(0).positions(0).empty(),
+                  "playheads %zu -> %zu", first.size(), second.size());
+            juce::MidiBuffer off;
+            off.addEvent(juce::MidiMessage::allNotesOff(1), 0);
+            m.processBlock(buffer, off);
+            for (int b = 0; b < 400; ++b)
+                m.processBlock(buffer, none);
+        }
+
+        // Zone map edits: the SFZ was read into a map; moving its zones up an octave moves what sounds
+        {
+            auto map = m.zoneMap(0);
+            CHECK(map && map->zones.size() == 7 && map->samples.size() == 7, "zone map from the sfz");
+            if (map) {
+                for (auto& z : map->zones) {
+                    z.keyLo += 12;
+                    z.keyHi = std::min(127, z.keyHi + 12);
+                    z.root += 12;
+                }
+                m.setZoneMap(0, *map);
+                CHECK(waitFor(m, 0, K::Multisample), "%s", m.slotStatus(0, K::Multisample).error.c_str());
+                for (int i = 0; i < 50 && m.zoneMap(0)->zones[0].keyLo != 36; ++i)
+                    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+                CHECK(m.zoneMap(0)->zones[0].keyLo == 36, "edit stored");
+                // the rebuild is asynchronous: wait until key 24 (now unmapped) goes silent
+                float low = 1.0f;
+                for (int i = 0; i < 100 && low > 0.0f; ++i)
+                    low = play(m, 5, 24);
+                CHECK(low == 0.0f && play(m, 20, 40) > 0.01f, "moved zones: key 24 %g", double(low));
+
+                // A missing sample leaves its zone silent but the rest plays
+                auto broken = *m.zoneMap(0);
+                broken.samples[3].path = "/nonexistent/x.flac";
+                m.setZoneMap(0, broken);
+                CHECK(waitFor(m, 0, K::Multisample), "missing sample is not an error: %s", m.slotStatus(0, K::Multisample).error.c_str());
+                const auto st2 = m.slotStatus(0, K::Multisample);
+                CHECK(std::any_of(st2.warnings.begin(), st2.warnings.end(), [](const std::string& w) { return w.find("x.flac") != std::string::npos; }),
+                      "missing sample warned");
+                m.setZoneMap(0, *map);
+                CHECK(waitFor(m, 0, K::Multisample), "restored map");
+            }
+        }
+
+        // The zone editor opens on the slot and draws (map and sample view)
+        {
+            moder::ZoneEditorPanel panel(m, 0);
+            panel.setSize(1700, 1040);
+            juce::Image img(juce::Image::RGB, 1700, 1040, true);
+            {
+                juce::Graphics g(img);
+                panel.paintEntireComponent(g, true);
+            }
+            if (const char* snap = std::getenv("MODER_ZONE_SNAPSHOT")) {
+                juce::File(snap).deleteFile();
+                juce::FileOutputStream os{juce::File(snap)};
+                juce::PNGImageFormat().writeImageToStream(img, os);
+            }
+        }
 
         juce::MemoryBlock ms;
         m.getStateInformation(ms);
@@ -199,9 +269,11 @@ int main() {
         r.setRateAndBufferSizeDetails(48000.0, kBlock);
         r.prepareToPlay(48000.0, kBlock);
         r.setStateInformation(ms.getData(), static_cast<int>(ms.getSize()));
-        CHECK(r.slotSource(0, K::Multisample) == strings.getChildFile("viola.sfz"), "path %s",
+        CHECK(r.slotSource(0, K::Multisample) == strings.getChildFile("humana.sfz"), "path %s",
               r.slotSource(0, K::Multisample).getFullPathName().toRawUTF8());
-        CHECK(waitFor(r, 0, K::Multisample) && play(r, 20, 60) > 0.01f, "restored multisample plays");
+        CHECK(waitFor(r, 0, K::Multisample), "restored: %s", r.slotStatus(0, K::Multisample).error.c_str());
+        CHECK(r.zoneMap(0).has_value() && r.zoneMap(0)->zones.size() == 7 && r.zoneMap(0)->zones[0].keyLo == 36, "restored zone map with the edit");
+        CHECK(play(r, 20, 60) > 0.01f, "restored multisample plays");
 
         // Every converted instrument in the presets loads
         for (const auto& f : strings.findChildFiles(juce::File::findFiles, false, "*.sfz")) {

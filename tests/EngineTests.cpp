@@ -2803,6 +2803,21 @@ moder::SampleBuffer dcSample(float value, int frames, double rate = 48000.0) {
     return b;
 }
 
+// Builds a multisample from SFZ text; samples are looked up by path in `buffers` (a single buffer serves every path).
+std::shared_ptr<const moder::Multisample> buildSfz(const char* text, const std::map<std::string, moder::SampleBuffer>& buffers) {
+    const auto f = moder::parseSfz(text);
+    if (!f)
+        return nullptr;
+    return moder::buildMultisample(moder::sfzToMap(*f), [&](const std::string& path, std::string& e) -> std::shared_ptr<const moder::SampleBuffer> {
+        if (auto it = buffers.find(path); it != buffers.end())
+            return std::make_shared<moder::SampleBuffer>(it->second);
+        if (buffers.size() == 1)
+            return std::make_shared<moder::SampleBuffer>(buffers.begin()->second);
+        e = "not found";
+        return nullptr;
+    });
+}
+
 void testMultisample() {
     std::puts("multisample");
     using moder::parseSfzNote;
@@ -2846,19 +2861,15 @@ comment */ lokey=c4 hikey=c5
 
     // Regions: defaults, clamping, loop modes, layers and velocity zones
     {
-        moder::Multisample ms;
-        ms.samples = {dcSample(0.25f, 100), dcSample(0.5f, 100), dcSample(0.125f, 100)};
-        const auto f = moder::parseSfz(R"(
+        const auto msp = buildSfz(R"(
 <group> lokey=0 hikey=127
 <region> sample=soft.wav hivel=63 loop_start=10 loop_end=89
 <region> sample=hard.wav lovel=64 offset=5 end=500 loop_mode=loop_sustain loop_start=20 loop_end=60
 <group> lokey=60 hikey=60
 <region> sample=pad.wav pan=-100 volume=-6.0206
-)");
-        CHECK(f.has_value(), "parse");
-        const std::map<std::string, int> idx{{"soft.wav", 0}, {"hard.wav", 1}, {"pad.wav", 2}};
-        std::string err;
-        CHECK(f && moder::buildRegions(*f, ms, [&](const std::string& s) { return idx.contains(s) ? idx.at(s) : -1; }, &err), "build: %s", err.c_str());
+)", {{"soft.wav", dcSample(0.25f, 100)}, {"hard.wav", dcSample(0.5f, 100)}, {"pad.wav", dcSample(0.125f, 100)}});
+        CHECK(msp != nullptr && msp->samples.size() == 3, "build");
+        const auto& ms = *msp;
         if (ms.regions.size() == 3) {
             const auto& soft = ms.regions[0];
             CHECK(soft.loop == moder::SampleLoop::Continuous && soft.loopStart == 10 && soft.loopEnd == 89 && soft.end == 99,
@@ -2891,20 +2902,18 @@ comment */ lokey=c4 hikey=c5
 
         // Unison: an octave stack plays a second copy at twice the rate; the voices share the slot's power
         {
-            moder::Multisample tone;
             moder::SampleBuffer sine;
             sine.sampleRate = 48000.0;
             for (int i = 0; i < 4800; ++i)
                 sine.left.push_back(static_cast<float>(std::sin(2.0 * std::numbers::pi * 440.0 * i / 48000.0)));
-            tone.samples = {sine};
-            moder::buildRegions(*moder::parseSfz("<region> sample=s.wav pitch_keycenter=69"), tone, [](const std::string&) { return 0; });
+            const auto tone = buildSfz("<region> sample=s.wav pitch_keycenter=69", {{"s.wav", sine}});
             auto renderTone = [&](int stack) {
                 moder::SlotOscillator osc;
                 osc.prepare(48000.0, 2048);
                 osc.setFrequency(440.0);
                 osc.noteOn(1.0f);
                 moder::SlotRamps slots{};
-                slots[0] = multisampleSlot(&tone);
+                slots[0] = multisampleSlot(tone.get());
                 slots[0].stack = stack;
                 std::vector<float> l(2048, 0.0f), r(2048, 0.0f);
                 osc.render(l.data(), r.data(), 2048, slots);
@@ -2925,24 +2934,19 @@ comment */ lokey=c4 hikey=c5
 
     // Pitch: at the key centre the sample plays as is, an octave up at twice the rate; loops and ends.
     {
-        moder::Multisample ms;
+        std::shared_ptr<const moder::Multisample> msp;
         moder::SampleBuffer ramp;
         ramp.sampleRate = 48000.0;
         for (int i = 0; i < 400; ++i)
             ramp.left.push_back(static_cast<float>(i) / 400.0f);
-        ms.samples = {ramp};
-        auto regions = [&](const char* text) {
-            ms.regions.clear();
-            const auto f = moder::parseSfz(text);
-            moder::buildRegions(*f, ms, [](const std::string&) { return 0; });
-        };
+        auto regions = [&](const char* text) { msp = buildSfz(text, {{"r.wav", ramp}}); };
         auto render = [&](double hz, int n, int releaseAt = -1) {
             moder::SlotOscillator osc;
             osc.prepare(48000.0, n);
             osc.setFrequency(hz);
             osc.noteOn(1.0f);
             moder::SlotRamps slots{};
-            slots[0] = multisampleSlot(&ms);
+            slots[0] = multisampleSlot(msp.get());
             std::vector<float> l(static_cast<size_t>(n), 0.0f), r(static_cast<size_t>(n), 0.0f);
             const int first = releaseAt > 0 ? releaseAt : n;
             osc.render(l.data(), r.data(), first, slots);
@@ -2975,17 +2979,63 @@ comment */ lokey=c4 hikey=c5
         };
         CHECK(maxStep(looped, 150, 900) > 0.2f, "seam jump without crossfade %g", double(maxStep(looped, 150, 900)));
         regions("<region> sample=r.wav pitch_keycenter=69 loop_mode=loop_continuous loop_start=100 loop_end=199 loop_crossfade=0.00104167");
-        CHECK(ms.regions[0].crossfade == 50, "crossfade %d frames", ms.regions[0].crossfade);
+        CHECK(msp->regions[0].crossfade == 50, "crossfade %d frames", msp->regions[0].crossfade);
         auto faded = render(440.0, 1000);
         CHECK(maxStep(faded, 150, 900) < 0.02f, "seam step with crossfade %g", double(maxStep(faded, 150, 900)));
         CHECK(std::abs(faded[120] - 120.0f / 400.0f) < 1e-5f, "first pass before the fade untouched %g", double(faded[120]));
         regions("<region> sample=r.wav pitch_keycenter=69 loop_mode=loop_continuous loop_start=20 loop_end=199 loop_crossfade=1");
-        CHECK(ms.regions[0].crossfade == 20, "crossfade limited to the audio before the loop: %d", ms.regions[0].crossfade);
+        CHECK(msp->regions[0].crossfade == 20, "crossfade limited to the audio before the loop: %d", msp->regions[0].crossfade);
         regions("<region> sample=r.wav pitch_keycenter=69 loop_mode=loop_sustain loop_start=100 loop_end=199");
         auto sustain = render(440.0, 1200, 550); // released at 550 = 150 in the loop: plays 150..399 and stops
         CHECK(std::abs(sustain[500] - 100.0f / 400.0f) < 1e-5f, "sustain loops while held %g", double(sustain[500]));
         CHECK(std::abs(sustain[700] - 300.0f / 400.0f) < 1e-5f && sustain[850] == 0.0f, "released: plays out %g %g",
               double(sustain[700]), double(sustain[850]));
+    }
+
+    // Maps: samples shared by regions with the same points, split when the points differ; missing samples go silent;
+    // an edited map with as many zones keeps the playing note's playhead.
+    {
+        const auto f = moder::parseSfz("<region> sample=a.wav lokey=0 hikey=59\n<region> sample=a.wav lokey=60\n"
+                                       "<region> sample=a.wav loop_start=5 loop_end=50 key=70\n<region> sample=gone.wav key=80");
+        auto map = moder::sfzToMap(*f);
+        CHECK(map.samples.size() == 3 && map.zones.size() == 4 && map.zones[0].sample == 0 && map.zones[1].sample == 0 &&
+                  map.zones[2].sample == 1 && map.samples[1].loop == moder::SampleLoop::Continuous,
+              "map samples %zu", map.samples.size());
+        moder::SampleBuffer ramp;
+        ramp.sampleRate = 48000.0;
+        for (int i = 0; i < 400; ++i)
+            ramp.left.push_back(static_cast<float>(i) / 400.0f);
+        auto source = [&](const std::string& path, std::string& e) -> std::shared_ptr<const moder::SampleBuffer> {
+            if (path != "a.wav") {
+                e = "not found";
+                return nullptr;
+            }
+            return std::make_shared<moder::SampleBuffer>(ramp);
+        };
+        std::string err;
+        const auto ms = moder::buildMultisample(map, source, &err);
+        CHECK(ms && ms->regions.size() == 4 && ms->regions[3].sample == -1 && ms->samples[2] == nullptr &&
+                  std::any_of(ms->warnings.begin(), ms->warnings.end(), [](const std::string& w) { return w.find("gone.wav") != std::string::npos; }),
+              "missing sample silent");
+        CHECK(ms && ms->samples[0] == ms->samples[1], "one buffer per file");
+        CHECK(!moder::buildMultisample(map, source, &err, true) && err.find("gone.wav") != std::string::npos, "requireAll: %s", err.c_str());
+
+        // Live edit: zone 1 (key 60..) plays; halve its level mid-note: the playhead carries on
+        map.zones[1].root = 69;
+        auto before = moder::buildMultisample(map, source);
+        map.zones[1].gainDb = -6.0206f;
+        auto after = moder::buildMultisample(map, source);
+        moder::SlotOscillator osc;
+        osc.prepare(48000.0, 100);
+        osc.setFrequency(440.0);
+        osc.noteOn(1.0f);
+        moder::SlotRamps slots{};
+        slots[0] = multisampleSlot(before.get());
+        std::vector<float> l(200, 0.0f), r(200, 0.0f);
+        osc.render(l.data(), r.data(), 100, slots);
+        slots[0] = multisampleSlot(after.get());
+        osc.render(l.data() + 100, r.data() + 100, 100, slots);
+        CHECK(std::abs(l[150] - 0.5f * 150.0f / 400.0f) < 1e-4f, "edited zone plays on at the new level: %g", double(l[150]));
     }
 
     // Loading: an SFZ file next to its WAV, a sample used twice is decoded once.
@@ -3008,9 +3058,9 @@ comment */ lokey=c4 hikey=c5
         }
         std::string err;
         const auto ms = moder::loadMultisample(dir / "inst.sfz", moder::readWavDecoder(), &err);
-        CHECK(ms && ms->samples.size() == 1 && ms->regions.size() == 2, "load: %s", err.c_str());
+        CHECK(ms && ms->samples.size() == 1 && ms->samples[0] && ms->regions.size() == 2, "load: %s", err.c_str());
         if (ms)
-            CHECK(ms->name == "inst" && ms->samples[0].sampleRate == 44100.0 && std::abs(ms->samples[0].left[0] - 0.5f) < 1e-4f, "sample data");
+            CHECK(ms->name == "inst" && ms->samples[0]->sampleRate == 44100.0 && std::abs(ms->samples[0]->left[0] - 0.5f) < 1e-4f, "sample data");
         std::FILE* bad = std::fopen((dir / "bad.sfz").string().c_str(), "wb");
         std::fputs("<region> sample=missing.wav\n", bad);
         std::fclose(bad);

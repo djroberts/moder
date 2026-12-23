@@ -132,6 +132,7 @@ private:
     void paintContent (juce::Graphics&);
     void paintKeyMap (juce::Graphics&);                 // a Multisample slot: its regions over keys and velocities
     bool hasSculpt() const { return view.type != params::TypeMultisample; }
+    bool isMultisample() const { return view.type == params::TypeMultisample; }   // a click opens the zone editor
     juce::Rectangle<float> sculptButton() const { return { 16.0f, 16.0f, 68.0f, 24.0f }; }
 
     ModerProcessor& processor;

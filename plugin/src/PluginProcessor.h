@@ -86,6 +86,26 @@ public:
     std::shared_ptr<const moder::Wavetable> slotTableForDisplay(int slot) const;
     // The slot's loaded multisample (null unless it's a Multisample slot with one loaded).
     std::shared_ptr<const moder::Multisample> slotMultisampleForDisplay(int slot) const;
+
+    // Multisample slots: the zone map the slot plays, saved in the state (an .sfz is only read into one). Sample paths
+    // are as stored ("@presets/..." or absolute; see storedPath / resolveStoredPath). nullopt: the slot has none.
+    std::optional<moder::SampleMap> zoneMap(int slot) const;
+    // Message thread. Replaces the slot's map and rebuilds what it plays (playing notes carry on if the zone count stays).
+    void setZoneMap(int slot, const moder::SampleMap& map);
+    // A file as the state stores it: "@presets/<relative>" inside presetRoot(), else its full path.
+    static juce::String storedPath(const juce::File& file);
+    static juce::File resolveStoredPath(const juce::String& stored);
+
+    // A map sample's audio (stored path), decoded once and shared with the slots. Message thread; null if unreadable.
+    std::shared_ptr<const moder::SampleBuffer> sampleBuffer(const juce::String& stored, std::string& error);
+    // The velocity a key is held at (MIDI input and the editor's audition), 0 when it's up. Any thread.
+    int heldVelocity(int key) const noexcept { return heldVelocity_[static_cast<size_t>(key & 127)].load(std::memory_order_relaxed); }
+
+    // Where a Multisample slot's voices are in their samples (see moder::SamplePlayheads::positions). Any thread.
+    const moder::SamplePlayheads& playheads(int slot) const noexcept { return playheads_[static_cast<size_t>(slot)]; }
+
+    // Notes played from the editor (zone editor audition) join the MIDI input; it also tracks held keys.
+    juce::MidiKeyboardState& keyboardState() noexcept { return keyboardState_; }
     // The analog model table a Basic slot plays (nullptr = ideal / not a Basic slot). Message thread.
     const moder::AnalogTable* slotAnalogForDisplay(int slot) const;
 
@@ -342,6 +362,13 @@ private:
     void pullParameters();
     void handleMidi(const juce::MidiMessage& msg);
     void reloadAllSources();
+    juce::ValueTree zoneMapTree(int slot) const;
+    void requestZoneMap(int slot);
+    // Reads an .sfz into the slot's zone map (nullopt + error if it can't be read).
+    std::optional<moder::SampleMap> importSfz(const juce::File& sfz, std::string& error) const;
+    juce::MidiKeyboardState keyboardState_;
+    std::array<std::atomic<int>, 128> heldVelocity_{};
+    std::array<moder::SamplePlayheads, SourceManager::kNumSlots> playheads_{};
 
     juce::AudioProcessorValueTreeState apvts_;
     juce::NamedValueSet viewState_; // message thread only

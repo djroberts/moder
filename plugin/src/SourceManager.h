@@ -16,6 +16,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
 #include <vector>
@@ -47,8 +48,12 @@ public:
     SourceManager();
     ~SourceManager();
 
-    // Any thread except audio. Empty path clears the slot.
+    // Any thread except audio. Empty path clears the slot. Not for Kind::Multisample (see requestMultisample).
     void request(int slot, Kind kind, std::filesystem::path path);
+
+    // Any thread except audio. Decodes the map's samples (absolute paths; each file once, shared with other slots)
+    // and publishes the slot's multisample. No map clears it; `error` is reported in the status.
+    void requestMultisample(int slot, std::optional<moder::SampleMap> map, std::string error = {});
 
     // Any thread except audio. Bakes `source` with the spectral stages of `stack` in the background and publishes
     // it as the slot's Warped table; a null source clears it.
@@ -73,6 +78,9 @@ public:
     std::shared_ptr<const moder::Wavetable> current(int slot, Kind kind) const;
     std::shared_ptr<const moder::Multisample> currentMultisample(int slot) const;
 
+    // Any thread except audio: a decoded audio file (absolute path), shared with every slot using it; null + error.
+    std::shared_ptr<const moder::SampleBuffer> sample(const std::string& path, std::string& error) { return loadSampleCached(path, error); }
+
 private:
     struct Job {
         int slot;
@@ -83,6 +91,8 @@ private:
         float index = 0.0f, pulseWidth = 0.0f;
         moder::WarpStack stack;
         std::vector<moder::Harmonics> frames; // Custom jobs
+        std::optional<moder::SampleMap> map;  // Multisample jobs
+        std::string error;
     };
     struct Retired {
         std::shared_ptr<const void> table; // a Wavetable or a Multisample
@@ -97,7 +107,7 @@ private:
 
     void run();
     std::shared_ptr<const moder::Wavetable> loadCached(Kind kind, const std::filesystem::path& path, std::string& error);
-    std::shared_ptr<const moder::Multisample> loadMultisampleCached(const std::filesystem::path& path, std::string& error);
+    std::shared_ptr<const moder::SampleBuffer> loadSampleCached(const std::string& path, std::string& error);
     void publish(const Job& job, std::shared_ptr<const moder::Wavetable> table, const std::string& error);
     void publishMultisample(const Job& job, std::shared_ptr<const moder::Multisample> ms, const std::string& error);
     void collectGarbage();
@@ -112,7 +122,7 @@ private:
     std::array<std::array<SlotState, kNumKinds>, kNumSlots> slots_;
     std::vector<Retired> retired_;
     std::map<std::string, std::weak_ptr<const moder::Wavetable>> cache_;
-    std::map<std::string, std::weak_ptr<const moder::Multisample>> multisampleCache_;
+    std::map<std::string, std::weak_ptr<const moder::SampleBuffer>> sampleCache_;
     bool quit_ = false;
     std::thread worker_;
 };

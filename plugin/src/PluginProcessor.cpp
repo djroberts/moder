@@ -965,6 +965,7 @@ void ModerProcessor::pullParameters() {
         case params::TypeMultisample:
             // As noise: the engine plays the samples; the table only marks the slot as active (none until loaded).
             slot.multisample = sources_.getMultisample(s);
+            slot.playheads = &playheads_[static_cast<size_t>(s)];
             slot.table = slot.multisample != nullptr ? &moder::builtinWavetable(moder::Waveform::Sine) : nullptr;
             break;
         default:
@@ -1075,14 +1076,18 @@ void ModerProcessor::handleMidi(const juce::MidiMessage& msg) {
     if (msg.isNoteOn()) {
         // Keys always play their voices; the arp sequencers only gate (and transpose) the envelopes routed to them.
         const int note = msg.getNoteNumber();
+        heldVelocity_[static_cast<size_t>(note)].store(msg.getVelocity(), std::memory_order_relaxed);
         arpSeqPlayer_.keyDown(note);
         synth_.noteOn(note, msg.getFloatVelocity());
     } else if (msg.isNoteOff()) {
         const int note = msg.getNoteNumber();
+        heldVelocity_[static_cast<size_t>(note)].store(0, std::memory_order_relaxed);
         arpSeqPlayer_.keyUp(note);
         synth_.noteOff(note);
     } else if (msg.isAllNotesOff() || msg.isAllSoundOff()) {
         arpSeqPlayer_.allKeysUp();
+        for (auto& v : heldVelocity_)
+            v.store(0, std::memory_order_relaxed);
         synth_.allNotesOff();
     } else if (msg.isController()) {
         const int cc = msg.getControllerNumber(), value = msg.getControllerValue();
@@ -1129,6 +1134,9 @@ void ModerProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBu
     auto* const* channels = mainBuffer_.getArrayOfWritePointers();
     auto* const* buses = busBuffer_.getArrayOfWritePointers();
 
+    for (auto& ph : playheads_)
+        ph.beginBlock();
+    keyboardState_.processNextMidiBuffer(midi, 0, numSamples, true); // adds the editor's audition notes
     // Render up to each MIDI event (and each arp sequencer note) so note timing is sample accurate.
     int pos = 0;
     for (const auto meta : midi) {
@@ -1545,19 +1553,36 @@ void ModerProcessor::setSlotSource(int slot, SourceKind kind, const juce::File& 
         }
     }
 
-    juce::String stored;
-    if (file != juce::File{}) {
-        const auto root = presetRoot();
-        stored = file.isAChildOf(root) ? kPresetPrefix + file.getRelativePathFrom(root).replaceCharacter('\\', '/')
-                                       : file.getFullPathName();
-    }
+    const juce::String stored = file != juce::File{} ? storedPath(file) : juce::String{};
     apvts_.state.setProperty(pathProperty(slot, kind), stored, nullptr);
+    if (kind == SourceKind::Multisample) {
+        // The SFZ is only read: the slot plays (and the zone editor edits) the map made from it
+        if (auto old = zoneMapTree(slot); old.isValid())
+            apvts_.state.removeChild(old, nullptr);
+        std::string error;
+        if (file == juce::File{})
+            sources_.requestMultisample(slot, std::nullopt);
+        else if (auto map = importSfz(file, error))
+            setZoneMap(slot, *map);
+        else
+            sources_.requestMultisample(slot, std::nullopt, error);
+        return;
+    }
     sources_.request(slot, kind, file == juce::File{} ? std::filesystem::path{}
                                                       : std::filesystem::path(file.getFullPathName().toStdString()));
 }
 
+juce::String ModerProcessor::storedPath(const juce::File& file) {
+    const auto root = presetRoot();
+    return file.isAChildOf(root) ? kPresetPrefix + file.getRelativePathFrom(root).replaceCharacter('\\', '/')
+                                 : file.getFullPathName();
+}
+
 juce::File ModerProcessor::slotSource(int slot, SourceKind kind) const {
-    const auto stored = apvts_.state.getProperty(pathProperty(slot, kind)).toString();
+    return resolveStoredPath(apvts_.state.getProperty(pathProperty(slot, kind)).toString());
+}
+
+juce::File ModerProcessor::resolveStoredPath(const juce::String& stored) {
     if (stored.isEmpty())
         return {};
     if (stored.startsWith(kPresetPrefix)) {
@@ -1571,12 +1596,152 @@ juce::File ModerProcessor::slotSource(int slot, SourceKind kind) const {
 }
 
 void ModerProcessor::reloadAllSources() {
-    for (int s = 0; s < params::kNumSlotKeys; ++s)
-        for (auto kind : {SourceKind::Waveform, SourceKind::Wavetable, SourceKind::Multisample}) {
+    for (int s = 0; s < params::kNumSlotKeys; ++s) {
+        if (zoneMapTree(s).isValid()) {
+            requestZoneMap(s);
+        } else if (const auto sfz = slotSource(s, SourceKind::Multisample); sfz != juce::File{}) {
+            std::string error; // a state from before zone maps: read its .sfz into one
+            if (auto map = importSfz(sfz, error))
+                setZoneMap(s, *map);
+            else
+                sources_.requestMultisample(s, std::nullopt, error);
+        } else {
+            sources_.requestMultisample(s, std::nullopt);
+        }
+        for (auto kind : {SourceKind::Waveform, SourceKind::Wavetable}) {
             const auto file = slotSource(s, kind);
             sources_.request(s, kind, file == juce::File{} ? std::filesystem::path{}
                                                            : std::filesystem::path(file.getFullPathName().toStdString()));
         }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Zone maps (multisample slots)
+
+namespace {
+
+const juce::Identifier kZoneMapType{"ZONEMAP"}, kSampleType{"SAMPLE"}, kZoneType{"ZONE"};
+
+juce::ValueTree zoneMapToTree(int slot, const moder::SampleMap& map) {
+    juce::ValueTree t{kZoneMapType};
+    t.setProperty("slot", slot, nullptr);
+    t.setProperty("name", juce::String(map.name), nullptr);
+    juce::StringArray warnings;
+    for (const auto& w : map.warnings)
+        warnings.add(juce::String(w));
+    t.setProperty("warnings", warnings.joinIntoString("\n"), nullptr);
+    for (const auto& s : map.samples) {
+        juce::ValueTree c{kSampleType};
+        c.setProperty("path", juce::String(s.path), nullptr);
+        c.setProperty("start", s.start, nullptr);
+        c.setProperty("end", s.end, nullptr);
+        c.setProperty("loop", static_cast<int>(s.loop), nullptr);
+        c.setProperty("loopStart", s.loopStart, nullptr);
+        c.setProperty("loopEnd", s.loopEnd, nullptr);
+        c.setProperty("crossfade", s.crossfade, nullptr);
+        t.appendChild(c, nullptr);
+    }
+    for (const auto& z : map.zones) {
+        juce::ValueTree c{kZoneType};
+        c.setProperty("sample", z.sample, nullptr);
+        c.setProperty("keyLo", z.keyLo, nullptr);
+        c.setProperty("keyHi", z.keyHi, nullptr);
+        c.setProperty("velLo", z.velLo, nullptr);
+        c.setProperty("velHi", z.velHi, nullptr);
+        c.setProperty("root", z.root, nullptr);
+        c.setProperty("keyTrack", z.keyTrack, nullptr);
+        c.setProperty("tune", z.tuneCents, nullptr);
+        c.setProperty("gain", z.gainDb, nullptr);
+        c.setProperty("pan", z.pan, nullptr);
+        c.setProperty("velTrack", z.velTrack, nullptr);
+        t.appendChild(c, nullptr);
+    }
+    return t;
+}
+
+moder::SampleMap zoneMapFromTree(const juce::ValueTree& t) {
+    moder::SampleMap map;
+    map.name = t.getProperty("name").toString().toStdString();
+    for (const auto& w : juce::StringArray::fromLines(t.getProperty("warnings").toString()))
+        if (w.isNotEmpty())
+            map.warnings.push_back(w.toStdString());
+    for (const auto& c : t) {
+        if (c.hasType(kSampleType)) {
+            moder::MapSample s;
+            s.path = c.getProperty("path").toString().toStdString();
+            s.start = c.getProperty("start", 0);
+            s.end = c.getProperty("end", -1);
+            s.loop = static_cast<moder::SampleLoop>(juce::jlimit(0, 3, static_cast<int>(c.getProperty("loop", 0))));
+            s.loopStart = c.getProperty("loopStart", 0);
+            s.loopEnd = c.getProperty("loopEnd", -1);
+            s.crossfade = static_cast<float>(static_cast<double>(c.getProperty("crossfade", 0.0)));
+            map.samples.push_back(std::move(s));
+        } else if (c.hasType(kZoneType)) {
+            moder::MapZone z;
+            z.sample = c.getProperty("sample", 0);
+            z.keyLo = c.getProperty("keyLo", 0);
+            z.keyHi = c.getProperty("keyHi", 127);
+            z.velLo = c.getProperty("velLo", 1);
+            z.velHi = c.getProperty("velHi", 127);
+            z.root = c.getProperty("root", 60);
+            z.keyTrack = static_cast<float>(static_cast<double>(c.getProperty("keyTrack", 1.0)));
+            z.tuneCents = static_cast<float>(static_cast<double>(c.getProperty("tune", 0.0)));
+            z.gainDb = static_cast<float>(static_cast<double>(c.getProperty("gain", 0.0)));
+            z.pan = static_cast<float>(static_cast<double>(c.getProperty("pan", 0.0)));
+            z.velTrack = static_cast<float>(static_cast<double>(c.getProperty("velTrack", 0.0)));
+            map.zones.push_back(z);
+        }
+    }
+    return map;
+}
+
+} // namespace
+
+juce::ValueTree ModerProcessor::zoneMapTree(int slot) const {
+    for (const auto& c : apvts_.state)
+        if (c.hasType(kZoneMapType) && static_cast<int>(c.getProperty("slot", -1)) == slot)
+            return c;
+    return {};
+}
+
+std::optional<moder::SampleMap> ModerProcessor::zoneMap(int slot) const {
+    const auto t = zoneMapTree(slot);
+    if (!t.isValid())
+        return std::nullopt;
+    return zoneMapFromTree(t);
+}
+
+void ModerProcessor::setZoneMap(int slot, const moder::SampleMap& map) {
+    auto fresh = zoneMapToTree(slot, map);
+    if (auto old = zoneMapTree(slot); old.isValid())
+        old.copyPropertiesAndChildrenFrom(fresh, nullptr);
+    else
+        apvts_.state.appendChild(fresh, nullptr);
+    requestZoneMap(slot);
+}
+
+void ModerProcessor::requestZoneMap(int slot) {
+    auto map = zoneMap(slot);
+    if (!map) {
+        sources_.requestMultisample(slot, std::nullopt);
+        return;
+    }
+    for (auto& s : map->samples)
+        s.path = resolveStoredPath(juce::String(s.path)).getFullPathName().toStdString();
+    sources_.requestMultisample(slot, std::move(map));
+}
+
+std::shared_ptr<const moder::SampleBuffer> ModerProcessor::sampleBuffer(const juce::String& stored, std::string& error) {
+    return sources_.sample(resolveStoredPath(stored).getFullPathName().toStdString(), error);
+}
+
+std::optional<moder::SampleMap> ModerProcessor::importSfz(const juce::File& sfz, std::string& error) const {
+    auto map = moder::readSfz(sfz.getFullPathName().toStdString(), &error);
+    if (map)
+        for (auto& s : map->samples)
+            s.path = storedPath(juce::File(juce::String(s.path))).toStdString();
+    return map;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1589,13 +1754,24 @@ void ModerProcessor::getStateInformation(juce::MemoryBlock& destData) {
     saveInsertsToState();
     saveBusFxToState();
     saveFmToState();
-    if (auto xml = apvts_.copyState().createXml())
+    if (auto xml = apvts_.copyState().createXml()) {
+        // Editor view state (window size, selected tabs) travels with the session, not the preset
+        auto* view = xml->createNewChildElement("VIEW");
+        for (const auto& nv : viewState_)
+            view->setAttribute(nv.name, nv.value.toString());
         copyXmlToBinary(*xml, destData);
+    }
 }
 
 void ModerProcessor::setStateInformation(const void* data, int sizeInBytes) {
     if (auto xml = getXmlFromBinary(data, sizeInBytes))
         if (xml->hasTagName(apvts_.state.getType())) {
+            if (auto* view = xml->getChildByName("VIEW")) {
+                viewState_.clear();
+                for (int i = 0; i < view->getNumAttributes(); ++i)
+                    viewState_.set(view->getAttributeName(i), view->getAttributeValue(i).getIntValue());
+                xml->removeChildElement(view, true);
+            }
             apvts_.replaceState(juce::ValueTree::fromXml(*xml));
             reloadAllSources();
             loadInsertsFromState();

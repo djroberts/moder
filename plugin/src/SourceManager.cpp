@@ -65,6 +65,21 @@ void SourceManager::request(int slot, Kind kind, std::filesystem::path path) {
     wake_.notify_all();
 }
 
+void SourceManager::requestMultisample(int slot, std::optional<moder::SampleMap> map, std::string error) {
+    if (slot < 0 || slot >= kNumSlots)
+        return;
+    {
+        std::lock_guard lock(mutex_);
+        auto& s = slots_[static_cast<size_t>(slot)][static_cast<size_t>(Kind::Multisample)];
+        s.status.loading = map.has_value();
+        Job job{.slot = slot, .kind = Kind::Multisample, .generation = ++s.latestGeneration};
+        job.map = std::move(map);
+        job.error = std::move(error);
+        jobs_.push_back(std::move(job));
+    }
+    wake_.notify_all();
+}
+
 void SourceManager::requestWarp(int slot, std::shared_ptr<const moder::Wavetable> source, float index, float pulseWidth,
                                 const moder::WarpStack& stack) {
     if (slot < 0 || slot >= kNumSlots)
@@ -127,9 +142,10 @@ void SourceManager::run() {
             std::string error;
             if (job.kind == Kind::Multisample) {
                 std::shared_ptr<const moder::Multisample> ms;
-                if (!job.path.empty()) {
+                error = job.error;
+                if (job.map) {
                     lock.unlock();
-                    ms = loadMultisampleCached(job.path, error);
+                    ms = moder::buildMultisample(*job.map, [this](const std::string& path, std::string& e) { return loadSampleCached(path, e); });
                     lock.lock();
                 }
                 publishMultisample(job, std::move(ms), error);
@@ -179,25 +195,26 @@ std::shared_ptr<const moder::Wavetable> SourceManager::loadCached(Kind kind, con
     return table;
 }
 
-std::shared_ptr<const moder::Multisample> SourceManager::loadMultisampleCached(const std::filesystem::path& path, std::string& error) {
-    const std::string key = path.string();
+std::shared_ptr<const moder::SampleBuffer> SourceManager::loadSampleCached(const std::string& path, std::string& error) {
     {
         std::lock_guard lock(mutex_);
-        if (auto it = multisampleCache_.find(key); it != multisampleCache_.end())
+        if (auto it = sampleCache_.find(path); it != sampleCache_.end())
             if (auto hit = it->second.lock())
                 return hit;
     }
-    std::shared_ptr<const moder::Multisample> ms;
+    auto buf = std::make_shared<moder::SampleBuffer>();
     try {
-        ms = moder::loadMultisample(path, decodeWithJuce, &error);
+        if (!decodeWithJuce(path, *buf, error))
+            return nullptr;
     } catch (const std::exception& e) {
-        error = path.filename().string() + ": " + e.what();
+        error = e.what();
+        return nullptr;
     }
-    if (ms) {
-        std::lock_guard lock(mutex_);
-        multisampleCache_[key] = ms;
-    }
-    return ms;
+    buf->name = std::filesystem::path(path).filename().string();
+    std::shared_ptr<const moder::SampleBuffer> shared = std::move(buf);
+    std::lock_guard lock(mutex_);
+    sampleCache_[path] = shared;
+    return shared;
 }
 
 void SourceManager::publishMultisample(const Job& job, std::shared_ptr<const moder::Multisample> ms, const std::string& error) {
@@ -237,5 +254,5 @@ void SourceManager::collectGarbage() {
     const auto now = blocksFinished_.load(std::memory_order_acquire);
     std::erase_if(retired_, [now](const Retired& r) { return now >= r.blockStamp + 2; });
     std::erase_if(cache_, [](const auto& entry) { return entry.second.expired(); });
-    std::erase_if(multisampleCache_, [](const auto& entry) { return entry.second.expired(); });
+    std::erase_if(sampleCache_, [](const auto& entry) { return entry.second.expired(); });
 }

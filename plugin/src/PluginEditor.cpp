@@ -190,6 +190,7 @@ ModerEditor::ModerEditor(ModerProcessor& p)
 ModerEditor::~ModerEditor() {
     stopTimer();
     overlay_.reset();
+    view_.reset();
     closing_.reset();
     settings_.reset();
     ampEnv_.reset();
@@ -237,7 +238,29 @@ void ModerEditor::showOverlay(std::unique_ptr<moder::Overlay> o) {
     overlay_->content().opened();
 }
 
+void ModerEditor::showView(std::unique_ptr<moder::OverlayContent> v) {
+    closeOverlay();
+    if (v == nullptr)
+        return;
+    view_ = std::move(v);
+    addAndMakeVisible(*view_);
+    view_->sendLookAndFeelChange();
+    view_->setBounds(cardsArea_);
+    view_->setTransform(designTransform());
+    view_->toFront(true);
+    view_->opened();
+}
+
 void ModerEditor::closeOverlay() {
+    if (view_ != nullptr) {
+        removeChildComponent(view_.get());
+        closingView_ = std::move(view_);
+        juce::Component::SafePointer<ModerEditor> safe(this);
+        juce::MessageManager::callAsync([safe] {
+            if (safe != nullptr)
+                safe->closingView_.reset();
+        });
+    }
     if (overlay_ == nullptr)
         return;
     removeChildComponent(overlay_.get());
@@ -767,12 +790,17 @@ void ModerEditor::resized() {
         q->setBounds(modSeqs_[0]->getBounds());
     for (auto& q : envSeqPatterns_)
         q->setBounds(modSeqPatterns_[0]->getBounds());
+    cardsArea_ = oscArea_.getUnion(modSeqArea_).getUnion(lfoArea_);
+    if (view_ != nullptr) {
+        view_->setBounds(cardsArea_);
+        view_->setTransform(designTransform());
+    }
     if (overlay_ != nullptr)
         overlay_->setBounds(designBounds());
     // Children are laid out in design coordinates and scaled; the wire overlay works in editor coordinates
     const auto t = designTransform();
     for (auto* c : getChildren())
-        if (c != &wires_ && c != &tooltips_)
+        if (c != &wires_ && c != &tooltips_ && c != resizableCorner.get()) // JUCE places the corner in editor coordinates
             c->setTransform(t);
     wires_.setBounds(getLocalBounds());
 }

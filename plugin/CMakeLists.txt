@@ -25,6 +25,7 @@ target_sources(Moder PRIVATE
     src/ui/VoicingPanel.cpp
     src/ui/EnvelopeDisplay.cpp
     src/ui/WaveDisplay.cpp
+    src/ui/ZoneEditor.cpp
     src/ui/NoiseView.cpp
     src/ui/SculptEditor.cpp
     src/ui/OscPanel.cpp

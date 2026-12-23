@@ -692,6 +692,37 @@ void SlotCard::resized()
         }
     }
 
+    if (isMultisampleSlot())
+    {
+        // Multisample: the loader sits in the header beside the slot name, the key map gets the full width,
+        // a one-line status under it, then the slot knobs (left) level with the LANES panel (right).
+        source.setBounds (header.withTrimmedLeft (100).withSizeKeepingCentre (header.getWidth() - 100, 26));
+        auto bottom = b.removeFromBottom (juce::jmin (92, b.getHeight() / 2));
+        b.removeFromBottom (6);
+        statusArea = b.removeFromBottom (16).withTrimmedLeft (2);
+        b.removeFromBottom (4);
+        preview.setBounds (b);
+
+        auto knobs = bottom.removeFromLeft (juce::jmin (370, bottom.getWidth() * 3 / 5));
+        bottom.removeFromLeft (12);
+        lanesPanel = bottom;
+        auto inner = lanesPanel.reduced (6, 4);
+        lanesTitle = inner.removeFromTop (14).withTrimmedLeft (4);
+        const int kw = juce::jmin (46, inner.getWidth() / kNumLanes);
+        inner = inner.withSizeKeepingCentre (kw * kNumLanes, inner.getHeight());
+        laneMask.setBounds (inner.getX(), inner.getY() - 1, inner.getWidth(), 16);
+        auto lk = inner;
+        for (auto& k : laneSends)
+            k->setBounds (lk.removeFromLeft (kw).reduced (1, 0));
+
+        const int knobW = knobs.getWidth() / 6;
+        for (auto* k : { &level, &pan, &octave, &semitones, &phase })
+            k->setBounds (knobs.removeFromLeft (knobW));
+        width.setBounds (knobs.removeFromLeft (knobW));
+        sculpt.setBounds (getLocalBounds().reduced (12, 0).withTrimmedTop (38).withTrimmedBottom (10));
+        return;
+    }
+
     // Above: controls on the left (shapes / source, status, then the slot knobs), preview on the right
     auto left = b.removeFromLeft (juce::jmin (370, b.getWidth() * 3 / 5));
     b.removeFromLeft (12);

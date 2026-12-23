@@ -9,13 +9,16 @@ namespace moder
 {
 
 class Overlay;
+class OverlayContent;
 
 /** Implemented by the editor: one modal overlay (Settings, the DX7 browser) over everything else. */
 struct OverlayHost
 {
     virtual ~OverlayHost() = default;
     virtual void showOverlay (std::unique_ptr<Overlay>) = 0;
-    virtual void closeOverlay() = 0;   // deferred, so an overlay may call it from its own callbacks
+    virtual void closeOverlay() = 0;   // deferred, so an overlay may call it from its own callbacks (closes a view too)
+    /** A full view in place of the cards (the header stays): a card over all the others, not modal. */
+    virtual void showView (std::unique_ptr<OverlayContent>) = 0;
 };
 
 /** What an overlay shows. Esc, a click outside or a close button dismiss it (dismissed() undoes previews). */

@@ -250,78 +250,96 @@ std::optional<SfzFile> parseSfz(std::string_view text, std::string* error) {
     return file;
 }
 
-bool buildRegions(const SfzFile& file, Multisample& ms, const std::function<int(const std::string&)>& sampleIndex,
-                  std::string* error) {
-    ms.regions.clear();
+SampleMap sfzToMap(const SfzFile& file) {
+    SampleMap map;
+    map.warnings = file.warnings;
     for (const auto& def : file.regions) {
         const auto& op = def.opcodes;
-        SampleRegion r;
-        const int index = sampleIndex(file.defaultPath + op.at("sample"));
-        if (index < 0 || static_cast<size_t>(index) >= ms.samples.size())
-            return fail(error, "missing sample: " + op.at("sample"));
-        r.sample = index;
-        const auto& buf = ms.samples[static_cast<size_t>(index)];
-        const int last = std::max(0, buf.frames() - 1);
-
-        int key = -1;
-        if (parseKey(op, "key", key)) {
-            r.loKey = r.hiKey = r.keyCenter = key;
-        }
-        parseKey(op, "lokey", r.loKey);
-        parseKey(op, "hikey", r.hiKey);
-        parseKey(op, "pitch_keycenter", r.keyCenter);
-        parseInt(op, "lovel", r.loVel);
-        parseInt(op, "hivel", r.hiVel);
-        r.loVel = std::clamp(r.loVel, 1, 127);
-        r.hiVel = std::clamp(r.hiVel, 1, 127);
-        float f = 0.0f;
-        if (parseFloat(op, "pitch_keytrack", f))
-            r.keyTrack = f / 100.0f;
-        if (parseFloat(op, "tune", f))
-            r.tuneCents += f;
-        if (parseFloat(op, "transpose", f))
-            r.tuneCents += 100.0f * f;
-        if (parseFloat(op, "volume", f))
-            r.gain = std::pow(10.0f, f / 20.0f);
-        if (parseFloat(op, "pan", f))
-            r.pan = std::clamp(f / 100.0f, -1.0f, 1.0f);
-        if (parseFloat(op, "amp_veltrack", f))
-            r.velTrack = std::clamp(f / 100.0f, 0.0f, 1.0f);
-
-        parseInt(op, "offset", r.start);
-        r.end = last;
-        parseInt(op, "end", r.end);
-        r.start = std::clamp(r.start, 0, last);
-        r.end = std::clamp(r.end, r.start, last);
-
-        bool hasLoopStart = parseInt(op, "loop_start", r.loopStart) || parseInt(op, "loopstart", r.loopStart);
-        r.loopEnd = r.end;
-        const bool hasLoopEnd = parseInt(op, "loop_end", r.loopEnd) || parseInt(op, "loopend", r.loopEnd);
-        r.loopStart = std::clamp(r.loopStart, r.start, r.end);
-        r.loopEnd = std::clamp(r.loopEnd, r.loopStart, r.end);
+        MapSample smp;
+        smp.path = file.defaultPath + op.at("sample");
+        parseInt(op, "offset", smp.start);
+        smp.start = std::max(0, smp.start);
+        if (!parseInt(op, "end", smp.end))
+            smp.end = -1;
+        const bool hasLoopStart = parseInt(op, "loop_start", smp.loopStart) || parseInt(op, "loopstart", smp.loopStart);
+        const bool hasLoopEnd = parseInt(op, "loop_end", smp.loopEnd) || parseInt(op, "loopend", smp.loopEnd);
+        if (!hasLoopStart)
+            smp.loopStart = smp.start;
         std::string mode;
         if (auto it = op.find("loop_mode"); it != op.end())
             mode = it->second;
         else if (auto it2 = op.find("loopmode"); it2 != op.end())
             mode = it2->second;
         if (mode == "loop_continuous")
-            r.loop = SampleLoop::Continuous;
+            smp.loop = SampleLoop::Continuous;
         else if (mode == "loop_sustain")
-            r.loop = SampleLoop::Sustain;
+            smp.loop = SampleLoop::Sustain;
         else if (mode == "one_shot")
-            r.loop = SampleLoop::OneShot;
+            smp.loop = SampleLoop::OneShot;
         else if (mode.empty() && (hasLoopStart || hasLoopEnd))
-            r.loop = SampleLoop::Continuous; // loop points without a mode: loop
-        else
-            r.loop = SampleLoop::None;
-        if (r.loops() && r.loopEnd <= r.loopStart)
-            r.loop = SampleLoop::None; // a loop of one frame can't play
-        if (parseFloat(op, "loop_crossfade", f) && f > 0.0f && r.loops()) // needs audio before the loop to fade from
-            r.crossfade = std::clamp(static_cast<int>(std::lround(f * buf.sampleRate)), 0,
-                                     std::min(r.loopStart - r.start, r.loopEnd - r.loopStart + 1));
-        ms.regions.push_back(r);
-    }
+            smp.loop = SampleLoop::Continuous; // loop points without a mode: loop
+        float f = 0.0f;
+        if (parseFloat(op, "loop_crossfade", f) && f > 0.0f)
+            smp.crossfade = f;
 
+        MapZone z;
+        int key = -1;
+        if (parseKey(op, "key", key))
+            z.keyLo = z.keyHi = z.root = key;
+        parseKey(op, "lokey", z.keyLo);
+        parseKey(op, "hikey", z.keyHi);
+        parseKey(op, "pitch_keycenter", z.root);
+        parseInt(op, "lovel", z.velLo);
+        parseInt(op, "hivel", z.velHi);
+        z.velLo = std::clamp(z.velLo, 1, 127);
+        z.velHi = std::clamp(z.velHi, 1, 127);
+        if (parseFloat(op, "pitch_keytrack", f))
+            z.keyTrack = f / 100.0f;
+        if (parseFloat(op, "tune", f))
+            z.tuneCents += f;
+        if (parseFloat(op, "transpose", f))
+            z.tuneCents += 100.0f * f;
+        if (parseFloat(op, "volume", f))
+            z.gainDb = f;
+        if (parseFloat(op, "pan", f))
+            z.pan = std::clamp(f / 100.0f, -1.0f, 1.0f);
+        if (parseFloat(op, "amp_veltrack", f))
+            z.velTrack = std::clamp(f / 100.0f, 0.0f, 1.0f);
+
+        const auto it = std::find(map.samples.begin(), map.samples.end(), smp);
+        z.sample = static_cast<int>(it - map.samples.begin());
+        if (it == map.samples.end())
+            map.samples.push_back(smp);
+        map.zones.push_back(z);
+    }
+    return map;
+}
+
+std::optional<SampleMap> readSfz(const std::filesystem::path& sfz, std::string* error) {
+    std::ifstream in(sfz, std::ios::binary);
+    if (!in) {
+        fail(error, sfz.filename().string() + ": cannot open file");
+        return std::nullopt;
+    }
+    const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    std::string parseError;
+    auto file = parseSfz(text, &parseError);
+    if (!file) {
+        fail(error, sfz.filename().string() + ": " + parseError);
+        return std::nullopt;
+    }
+    if (file->regions.empty()) {
+        fail(error, sfz.filename().string() + ": no regions");
+        return std::nullopt;
+    }
+    auto map = sfzToMap(*file);
+    map.name = sfz.stem().string();
+    for (auto& s : map.samples)
+        s.path = (sfz.parent_path() / std::filesystem::path(s.path)).lexically_normal().string();
+    return map;
+}
+
+void countLayers(Multisample& ms) {
     // Layers: the most regions any key and velocity plays. Velocity zones: on the key with the most, the velocity
     // ranges over which the same regions sound.
     ms.layers = 0;
@@ -332,7 +350,7 @@ bool buildRegions(const SfzFile& file, Multisample& ms, const std::function<int(
         for (int vel = 1; vel <= 127; ++vel) {
             std::vector<size_t> sounding;
             for (size_t i = 0; i < ms.regions.size(); ++i)
-                if (ms.regions[i].matches(key, vel))
+                if (ms.regions[i].sample >= 0 && ms.regions[i].matches(key, vel))
                     sounding.push_back(i);
             ms.layers = std::max(ms.layers, static_cast<int>(sounding.size()));
             if (!sounding.empty() && (zones == 0 || sounding != previous))
@@ -341,8 +359,76 @@ bool buildRegions(const SfzFile& file, Multisample& ms, const std::function<int(
         }
         ms.velocityZones = std::max(ms.velocityZones, zones);
     }
-    ms.warnings = file.warnings;
-    return true;
+}
+
+std::shared_ptr<const Multisample> buildMultisample(const SampleMap& map, const SampleSource& source, std::string* error,
+                                                    bool requireAll) {
+    auto ms = std::make_shared<Multisample>();
+    ms->name = map.name;
+    ms->warnings = map.warnings;
+    std::map<std::string, std::shared_ptr<const SampleBuffer>> byPath;
+    std::set<std::string> failed;
+    for (const auto& s : map.samples) {
+        std::shared_ptr<const SampleBuffer> buf;
+        if (auto it = byPath.find(s.path); it != byPath.end()) {
+            buf = it->second;
+        } else if (!failed.contains(s.path)) {
+            std::string e;
+            buf = source ? source(s.path, e) : nullptr;
+            if (buf && (buf->left.empty() || buf->sampleRate <= 0.0)) {
+                buf = nullptr;
+                e = "empty or unreadable";
+            }
+            if (buf) {
+                byPath[s.path] = buf;
+            } else {
+                failed.insert(s.path);
+                const auto name = std::filesystem::path(s.path).filename().string();
+                const auto line = "missing sample: " + name + (e.empty() ? std::string{} : " (" + e + ")");
+                if (requireAll) {
+                    fail(error, line);
+                    return nullptr;
+                }
+                ms->warnings.push_back(line);
+            }
+        }
+        ms->samples.push_back(std::move(buf));
+    }
+
+    for (const auto& z : map.zones) {
+        SampleRegion r;
+        r.loKey = std::clamp(std::min(z.keyLo, z.keyHi), 0, 127);
+        r.hiKey = std::clamp(std::max(z.keyLo, z.keyHi), 0, 127);
+        r.loVel = std::clamp(std::min(z.velLo, z.velHi), 0, 127);
+        r.hiVel = std::clamp(std::max(z.velLo, z.velHi), 0, 127);
+        r.keyCenter = std::clamp(z.root, 0, 127);
+        r.keyTrack = z.keyTrack;
+        r.tuneCents = z.tuneCents;
+        r.gain = std::pow(10.0f, z.gainDb / 20.0f);
+        r.pan = std::clamp(z.pan, -1.0f, 1.0f);
+        r.velTrack = std::clamp(z.velTrack, 0.0f, 1.0f);
+        const bool valid = z.sample >= 0 && static_cast<size_t>(z.sample) < map.samples.size() &&
+                           ms->samples[static_cast<size_t>(z.sample)] != nullptr;
+        r.sample = valid ? z.sample : -1;
+        if (valid) {
+            const auto& s = map.samples[static_cast<size_t>(z.sample)];
+            const auto& buf = *ms->samples[static_cast<size_t>(z.sample)];
+            const int last = std::max(0, buf.frames() - 1);
+            r.start = std::clamp(s.start, 0, last);
+            r.end = s.end < 0 ? last : std::clamp(s.end, r.start, last);
+            r.loopStart = std::clamp(s.loopStart, r.start, r.end);
+            r.loopEnd = s.loopEnd < 0 ? r.end : std::clamp(s.loopEnd, r.loopStart, r.end);
+            r.loop = s.loop;
+            if (r.loops() && r.loopEnd <= r.loopStart)
+                r.loop = SampleLoop::None; // a loop of one frame can't play
+            if (s.crossfade > 0.0f && r.loops()) // needs audio before the loop to fade from
+                r.crossfade = std::clamp(static_cast<int>(std::lround(s.crossfade * buf.sampleRate)), 0,
+                                         std::min(r.loopStart - r.start, r.loopEnd - r.loopStart + 1));
+        }
+        ms->regions.push_back(r);
+    }
+    countLayers(*ms);
+    return ms;
 }
 
 SampleDecoder readWavDecoder() {
@@ -359,49 +445,22 @@ SampleDecoder readWavDecoder() {
 
 std::shared_ptr<const Multisample> loadMultisample(const std::filesystem::path& sfz, const SampleDecoder& decode,
                                                    std::string* error) {
-    std::ifstream in(sfz, std::ios::binary);
-    if (!in) {
-        fail(error, sfz.filename().string() + ": cannot open file");
+    std::string e;
+    auto map = readSfz(sfz, &e);
+    if (!map) {
+        fail(error, e);
         return nullptr;
     }
-    const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-    std::string parseError;
-    auto file = parseSfz(text, &parseError);
-    if (!file) {
-        fail(error, sfz.filename().string() + ": " + parseError);
-        return nullptr;
-    }
-    if (file->regions.empty()) {
-        fail(error, sfz.filename().string() + ": no regions");
-        return nullptr;
-    }
-
-    auto ms = std::make_shared<Multisample>();
-    ms->name = sfz.stem().string();
-    std::map<std::string, int> loaded;
-    std::string sampleError;
-    const auto dir = sfz.parent_path();
-    auto indexOf = [&](const std::string& rel) {
-        if (auto it = loaded.find(rel); it != loaded.end())
-            return it->second;
-        SampleBuffer buf;
-        const auto path = (dir / std::filesystem::path(rel)).lexically_normal();
-        std::string e;
-        if (!decode(path, buf, e) || buf.left.empty() || buf.sampleRate <= 0.0) {
-            sampleError = rel + ": " + (e.empty() ? "empty or unreadable" : e);
-            return -1;
-        }
-        buf.name = path.filename().string();
-        ms->samples.push_back(std::move(buf));
-        const int idx = static_cast<int>(ms->samples.size() - 1);
-        loaded[rel] = idx;
-        return idx;
+    auto source = [&](const std::string& path, std::string& err) -> std::shared_ptr<const SampleBuffer> {
+        auto buf = std::make_shared<SampleBuffer>();
+        if (!decode(path, *buf, err))
+            return nullptr;
+        buf->name = std::filesystem::path(path).filename().string();
+        return buf;
     };
-    std::string buildError;
-    if (!buildRegions(*file, *ms, indexOf, &buildError)) {
-        fail(error, sfz.filename().string() + ": " + (sampleError.empty() ? buildError : sampleError));
-        return nullptr;
-    }
+    auto ms = buildMultisample(*map, source, &e, true);
+    if (!ms)
+        fail(error, sfz.filename().string() + ": " + e);
     return ms;
 }
 

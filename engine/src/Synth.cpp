@@ -931,6 +931,7 @@ void Synth::render(float* const* channels, int numChannels, int startSample, int
                 r.noiseKeyTrack = slot.noiseKeyTrack;
                 r.fm = slot.fm ? &slot.fmSettings : nullptr;
                 r.multisample = slot.multisample;
+                r.playheads = slot.playheads;
                 r.fmAmount = slot.fmSettings.amount;
                 r.fmFeedback = slot.fmSettings.feedback;
                 for (size_t op_i = 0; op_i < r.fmLevel.size(); ++op_i)

@@ -36,6 +36,8 @@ public:
     // Settings, the DX7 browser: one modal overlay at a time (see moder::OverlayHost).
     void showOverlay(std::unique_ptr<moder::Overlay>) override;
     void closeOverlay() override;
+    void showView(std::unique_ptr<moder::OverlayContent>) override;
+    moder::OverlayContent* view() const { return view_.get(); } // for tests
     moder::Overlay* overlay() const { return overlay_.get(); } // for tests
 
     // For tests: show a modulation page (0..7 envelopes, 8..15 LFOs; 16, the matrix, is always shown).
@@ -107,6 +109,8 @@ private:
     void showStepPage(int page);
     moder::WireOverlay wires_;
     std::unique_ptr<moder::IconButton> settings_; // header, top right
+    std::unique_ptr<moder::OverlayContent> view_, closingView_; // a card covering the other cards (zone editor)
+    juce::Rectangle<int> cardsArea_;
     std::unique_ptr<moder::Overlay> overlay_, closing_; // closing_: removed, deleted after the callback that closed it
     int shownOsc_ = 1;
 
