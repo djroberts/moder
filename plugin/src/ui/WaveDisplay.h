@@ -5,6 +5,8 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 
 #include "../PluginProcessor.h"
+#include "GranularEditor.h"
+#include "WaveChainEditor.h"
 
 #include <array>
 #include <memory>
@@ -29,6 +31,9 @@ struct SlotView
     bool fm = false;                          // an FM slot: drawn from fmSet (operators at full envelope)
     FmSettings fmSet;
     std::shared_ptr<const Multisample> multisample;   // a Multisample slot's loaded instrument: the preview draws its key map
+    std::shared_ptr<const SpectralSource> spectral;   // a Spectral slot's analysed source: the preview draws its spectrogram
+    std::shared_ptr<const WaveChain> waveChain;       // a WaveChain slot's loaded sounds: the preview draws its steps
+    std::shared_ptr<const GranularSource> granular;   // a Granular slot's loaded sound: the preview draws its waveform and grains
 
     UnisonSettings unisonSettings() const noexcept
     {
@@ -69,7 +74,8 @@ struct SlotView
             && juce::exactlyEqual (detune, o.detune) && juce::exactlyEqual (blend, o.blend)
             && juce::exactlyEqual (spread, o.spread) && stack == o.stack && interval == o.interval
             && direction == o.direction && assign == o.assign && curve == o.curve && fm == o.fm && (! fm || sameFm (o))
-            && multisample == o.multisample;
+            && multisample == o.multisample && spectral == o.spectral && waveChain == o.waveChain
+            && granular == o.granular;
     }
 
 private:
@@ -131,13 +137,23 @@ private:
     void timerCallback() override { if (isShowing()) update(); }
     void paintContent (juce::Graphics&);
     void paintKeyMap (juce::Graphics&);                 // a Multisample slot: its regions over keys and velocities
-    bool hasSculpt() const { return view.type != params::TypeMultisample; }
+    void paintSpectral (juce::Graphics&);               // a Spectral slot: its spectrogram, lenses and scan heads
+    void paintWaveChain (juce::Graphics&);              // a WaveChain slot: its steps and playheads
+    void paintGranular (juce::Graphics&);               // a Granular slot: its waveform, loop, heads and grains
+    bool hasSculpt() const { return view.type != params::TypeMultisample && view.type != params::TypeSpectral && ! isWaveChain() && ! isGranular(); }
+    bool isSpectral() const { return view.type == params::TypeSpectral; }   // a click opens the spectral editor
+    bool isWaveChain() const { return view.type == params::TypeWaveChain; } // a click opens the chain editor
+    bool isGranular() const { return view.type == params::TypeGranular; }   // a click opens the granular editor
     bool isMultisample() const { return view.type == params::TypeMultisample; }   // a click opens the zone editor
     juce::Rectangle<float> sculptButton() const { return { 16.0f, 16.0f, 68.0f, 24.0f }; }
 
     ModerProcessor& processor;
     const int slot;
     SlotView view;
+    juce::Image spectralImage;                          // cached for view.spectral's first zone
+    const SpectralFrames* spectralImageOf = nullptr;
+    ChainThumbnails chainThumbs;
+    GrainPeaks grainPeaks;
 };
 
 } // namespace moder

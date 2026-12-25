@@ -2,6 +2,7 @@
 #include "TabBar.h"
 #include "Theme.h"
 
+#include <map>
 #include <unordered_map>
 
 namespace moder
@@ -460,6 +461,11 @@ public:
         audition.setToggleState (lib->auditionOnSelect(), juce::dontSendNotification);
         audition.onClick = [this] { lib->setAuditionOnSelect (audition.getToggleState()); };
         audition.setColour (juce::ToggleButton::tickColourId, dxAccent);
+        addAndMakeVisible (chooseSamples);
+        chooseSamples.onClick = [this] { chooseSampleFolder(); };
+        addAndMakeVisible (clearSamples);
+        clearSamples.onClick = [this] { lib->setSampleFolder ({}); };
+        clearSamples.setEnabled (lib->sampleFolder() != juce::File {});
         updateCounts();
         startTimerHz (10);
     }
@@ -482,15 +488,15 @@ public:
         g.drawRoundedRectangle (section, 12.0f, 1.0f);
         auto s = sectionArea.reduced (18, 14);
         auto head = s.removeFromTop (22);
-        drawChip (g, head.removeFromLeft (44).toFloat().withSizeKeepingCentre (40.0f, 18.0f), "DX7", dxAccent, true);
+        drawChip (g, head.removeFromLeft (44).toFloat().withSizeKeepingCentre (40.0f, 18.0f), "FM", dxAccent, true);
         head.removeFromLeft (8);
         g.setColour (theme::textStrong);
         g.setFont (theme::font (14.0f, true));
-        g.drawText ("Sysex library", head, juce::Justification::centredLeft);
+        g.drawText ("FM library", head, juce::Justification::centredLeft);
         s.removeFromTop (4);
         g.setColour (theme::textMuted);
         g.setFont (theme::font (12.0f));
-        g.drawFittedText ("Pick a folder of DX7 sysex files (.syx). Every bank in it and its sub-folders is indexed and cached, "
+        g.drawFittedText ("Pick a folder of FM patches (6-op .syx / .dx7 banks, 4-op .opm / .tfi / .vgi). Every file in it and its sub-folders is indexed and cached, "
                           "so any FM slot can browse, search and load its voices.",
                           s.removeFromTop (34), juce::Justification::topLeft, 2, 1.0f);
 
@@ -542,11 +548,42 @@ public:
         // option hints
         g.setColour (theme::textMuted);
         g.setFont (theme::font (11.5f));
-        g.drawFittedText ("Opens the oscillator's amp envelope (instant attack, full sustain, the voice's own release) so the DX7 "
-                          "envelopes shape the sound. Changes that envelope for every oscillator using it.",
+        g.drawFittedText ("Opens the oscillator's amp envelope (instant attack, full sustain, the voice's own release) so the voice's "
+                          "own envelopes shape the sound. Changes that envelope for every oscillator using it.",
                           fitHint, juce::Justification::topLeft, 2, 1.0f);
         g.drawFittedText ("Each voice you select in the browser plays right away; Cancel puts the slot back.",
                           auditionHint, juce::Justification::topLeft, 1, 1.0f);
+
+        // sample folder section
+        auto samplesSection = samplesArea.toFloat();
+        g.setColour (theme::well);
+        g.fillRoundedRectangle (samplesSection, 12.0f);
+        g.setColour (theme::panelBorder);
+        g.drawRoundedRectangle (samplesSection, 12.0f, 1.0f);
+        auto ss = samplesArea.reduced (18, 14);
+        auto sh = ss.removeFromTop (22);
+        drawChip (g, sh.removeFromLeft (44).toFloat().withSizeKeepingCentre (40.0f, 18.0f), "WAV", sampleAccent, true);
+        sh.removeFromLeft (8);
+        g.setColour (theme::textStrong);
+        g.setFont (theme::font (14.0f, true));
+        g.drawText ("Sample folder", sh, juce::Justification::centredLeft);
+        ss.removeFromTop (4);
+        g.setColour (theme::textMuted);
+        g.setFont (theme::font (12.0f));
+        g.drawFittedText ("An extra folder of samples (.wav / .aif / .flac / .ogg, and .sfz) listed in the Granular and Spectral load menus, "
+                          "next to the built-in samples. Sub-folders become sub-menus.",
+                          ss.removeFromTop (34), juce::Justification::topLeft, 2, 1.0f);
+        const auto sField = sampleFolderArea.toFloat();
+        g.setColour (theme::panel);
+        g.fillRoundedRectangle (sField, sField.getHeight() * 0.5f);
+        g.setColour (theme::panelBorder.darker (0.05f));
+        g.drawRoundedRectangle (sField, sField.getHeight() * 0.5f, 1.0f);
+        const auto sDir = lib->sampleFolder();
+        const bool none = sDir == juce::File {};
+        g.setColour (none ? theme::textMuted : sDir.isDirectory() ? theme::textStrong : juce::Colour (0xffe5484d));
+        g.setFont (theme::font (12.5f, ! none));
+        g.drawFittedText (none ? juce::String ("No folder chosen") : sDir.isDirectory() ? sDir.getFullPathName() : sDir.getFullPathName() + "  (not found)",
+                          sampleFolderArea.reduced (16, 0), juce::Justification::centredLeft, 1, 0.7f);
     }
 
     void resized() override
@@ -574,13 +611,39 @@ public:
         s.removeFromTop (4);
         audition.setBounds (s.removeFromTop (24));
         auditionHint = s.removeFromTop (18).withTrimmedLeft (28);
+
+        b.removeFromTop (14);
+        samplesArea = b.removeFromTop (118);
+        auto ss = samplesArea.reduced (18, 14);
+        ss.removeFromTop (22 + 4 + 34 + 4);
+        auto sRow = ss.removeFromTop (34);
+        clearSamples.setBounds (sRow.removeFromRight (96));
+        sRow.removeFromRight (8);
+        chooseSamples.setBounds (sRow.removeFromRight (120));
+        sRow.removeFromRight (10);
+        sampleFolderArea = sRow;
     }
 
 private:
     void changeListenerCallback (juce::ChangeBroadcaster*) override
     {
         updateCounts();
+        clearSamples.setEnabled (lib->sampleFolder() != juce::File {});
         repaint();
+    }
+    void chooseSampleFolder()
+    {
+        const auto current = lib->sampleFolder();
+        chooser = std::make_unique<juce::FileChooser> ("Choose a folder of samples", current.isDirectory() ? current
+                                                                                                          : juce::File::getSpecialLocation (juce::File::userMusicDirectory));
+        juce::Component::SafePointer<SettingsPanel> safe (this);
+        chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories, [safe] (const juce::FileChooser& fc)
+        {
+            if (safe == nullptr)
+                return;
+            if (const auto f = fc.getResult(); f.isDirectory())
+                safe->lib->setSampleFolder (f);
+        });
     }
     void timerCallback() override
     {
@@ -595,7 +658,7 @@ private:
     }
     void chooseFolder()
     {
-        chooser = std::make_unique<juce::FileChooser> ("Choose your DX7 sysex folder", lib->hasFolder() ? lib->folder()
+        chooser = std::make_unique<juce::FileChooser> ("Choose your FM library folder", lib->hasFolder() ? lib->folder()
                                                                                                          : juce::File::getSpecialLocation (juce::File::userDocumentsDirectory));
         juce::Component::SafePointer<SettingsPanel> safe (this);
         chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories, [safe] (const juce::FileChooser& fc)
@@ -612,10 +675,12 @@ private:
     juce::SharedResourcePointer<DxLibrary> lib;
     IconButton closeButton { IconButton::Icon::Close, "Close" };
     PillButton choose { "Choose...", dxAccent, true }, rescan { "Rescan", dxAccent, false };
+    const juce::Colour sampleAccent { 0xff2bb5a0 };
+    PillButton chooseSamples { "Choose...", sampleAccent, true }, clearSamples { "Clear", sampleAccent, false };
     juce::ToggleButton fit { "Fit the amp envelope when loading a voice" }, audition { "Audition voices as you browse" };
     std::unique_ptr<juce::FileChooser> chooser;
     std::array<int, DxLibrary::kNumCategories> counts {};
-    juce::Rectangle<int> sectionArea, folderArea, statusArea, chipsArea, fitHint, auditionHint;
+    juce::Rectangle<int> sectionArea, folderArea, statusArea, chipsArea, fitHint, auditionHint, samplesArea, sampleFolderArea;
 };
 
 //==============================================================================
@@ -666,7 +731,7 @@ public:
         addAndMakeVisible (fit);
         fit.setToggleState (lib->fitAmpEnvelope(), juce::dontSendNotification);
         fit.setColour (juce::ToggleButton::tickColourId, dxAccent);
-        fit.setTooltip ("Open the oscillator's amp envelope (instant attack, full sustain, the voice's release) so it doesn't cut the DX7 envelopes short");
+        fit.setTooltip ("Open the oscillator's amp envelope (instant attack, full sustain, the voice's release) so it doesn't cut the voice's envelopes short");
         fit.onClick = [this] { lib->setFitAmpEnvelope (fit.getToggleState()); auditioned = 0; auditionSelected(); };
         addAndMakeVisible (cancel);
         cancel.onClick = [this] { dismiss(); };
@@ -677,6 +742,9 @@ public:
         addAndMakeVisible (random);
         random.onClick = [this] { pickRandom(); };
         random.setTooltip ("A random voice from the list");
+        addAndMakeVisible (typeButton);
+        typeButton.setTooltip ("Only voices from one kind of file (6-op banks, 4-op patches, ...)");
+        typeButton.onClick = [this] { showTypeMenu(); };
 
         rebuild();
         // Start on the slot's current voice, when it came from the library (without reloading it)
@@ -713,7 +781,7 @@ public:
         // header
         auto h = headerArea;
         auto badge = h.removeFromLeft (52).toFloat().withSizeKeepingCentre (46.0f, 22.0f);
-        drawChip (g, badge, "DX7", dxAccent, true);
+        drawChip (g, badge, "FM", dxAccent, true);
         h.removeFromLeft (10);
         g.setColour (theme::textStrong);
         g.setFont (theme::font (19.0f, true));
@@ -746,9 +814,9 @@ public:
         {
             g.setColour (theme::textMuted);
             g.setFont (theme::font (14.0f));
-            const auto msg = ! lib->hasFolder()  ? juce::String ("No DX7 library yet: choose a sysex folder in Settings (gear, top right).")
+            const auto msg = ! lib->hasFolder()  ? juce::String ("No FM library yet: choose a folder in Settings (gear, top right).")
                              : lib->isScanning() ? juce::String ("Reading your library...")
-                             : all->empty()      ? juce::String ("No DX7 voices found in " + lib->folder().getFileName() + ".")
+                             : all->empty()      ? juce::String ("No FM voices found in " + lib->folder().getFileName() + ".")
                                                  : juce::String ("Nothing matches. Try fewer words, or All voices.");
             g.drawFittedText (msg, voices.getBounds().reduced (30), juce::Justification::centred, 3);
         }
@@ -797,6 +865,9 @@ public:
         random.setBounds (top.removeFromRight (76).withSizeKeepingCentre (76, 24));
         top.removeFromRight (6);
         sortTabs.setBounds (top.removeFromRight (196).withSizeKeepingCentre (196, 24));
+        top.removeFromRight (6);
+        typeButton.setBounds (top.removeFromRight (112).withSizeKeepingCentre (112, 24));
+        listTitle = listTitle.withRight (typeButton.getX() - 6);
         l.removeFromTop (4);
         voices.setBounds (l);
 
@@ -874,9 +945,58 @@ private:
         refilter (false);
     }
 
+    // The kind of file a voice came from, by extension: "syx" (6-op banks, .dx7 too), "opm", "tfi", "vgi", ...
+    static juce::String formatOf (const DxLibrary::Voice& v)
+    {
+        const auto ext = v.path.fromLastOccurrenceOf (".", false, false).toLowerCase();
+        return ext == "dx7" ? juce::String ("syx") : ext;
+    }
+    static juce::String formatLabel (const juce::String& f)
+    {
+        if (f == "syx") return "6-op banks (.syx)";
+        if (f == "opm") return "4-op arcade banks (.opm)";
+        if (f == "sbi") return "2-op PC patches (.sbi)";
+        if (f == "op2") return "2-op PC banks (.op2)";
+        if (f == "vgz") return "Register logs (.vgz)";
+        if (f == "vgm") return "Register logs (.vgm)";
+        if (f == "dmp") return "Tracker instruments (.dmp)";
+        return "4-op console patches (." + f + ")";
+    }
+
+    void showTypeMenu()
+    {
+        std::map<juce::String, int> counts;
+        for (const auto& v : *all)
+            ++counts[formatOf (v)];
+        juce::PopupMenu m;
+        m.addItem (1, "All types  (" + juce::String ((int) all->size()) + ")", true, typeFilter.isEmpty());
+        std::vector<juce::String> ids;
+        for (const auto& [f, n] : counts)
+        {
+            ids.push_back (f);
+            m.addItem ((int) ids.size() + 1, formatLabel (f) + "  (" + juce::String (n) + ")", true, typeFilter == f);
+        }
+        juce::Component::SafePointer<DxBrowserPanel> safe (this);
+        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&typeButton), [safe, ids] (int r)
+        {
+            if (safe == nullptr || r <= 0)
+                return;
+            safe->typeFilter = r == 1 ? juce::String() : ids[(size_t) (r - 2)];
+            safe->typeButton.setButtonText (r == 1 ? juce::String ("All types") : ("." + safe->typeFilter).toUpperCase());
+            safe->refilter (true);
+        });
+    }
+
     void refilter (bool keepSelection)
     {
         const auto keep = selectedHash;
+        // Rebuilding the rows must not audition whatever voice lands on the old selected row index (the list
+        // box keeps that index across updateContent): selection is settled below, then synced once.
+        const juce::ScopedValueSetter<bool> quiet (suppressAudition, true);
+        voices.deselectAllRows();
+        const bool scopeChanged = ! (filter == shownFilter) || typeFilter != shownType;
+        shownFilter = filter;
+        shownType = typeFilter;
         shown.clear();
         const auto terms = juce::StringArray::fromTokens (search.getText().toLowerCase(), " ", "\"");
         std::vector<std::uint64_t> recentList;
@@ -893,6 +1013,8 @@ private:
                 case FilterKind::Category: if (v.category != filter.category) continue; break;
                 case FilterKind::Bank: if (v.path != filter.path) continue; break;
             }
+            if (typeFilter.isNotEmpty() && formatOf (v) != typeFilter)
+                continue;
             bool match = true;
             for (const auto& t : terms)
                 if (t.isNotEmpty() && ! v.searchText.contains (t))
@@ -920,10 +1042,15 @@ private:
             for (size_t i = 0; i < shown.size(); ++i)
                 if ((*all)[(size_t) shown[i]].hash == keep)
                     row = (int) i;
+        if (scopeChanged || row < 0)
+            voices.getViewport()->setViewPosition (0, 0); // a new list starts at its top, not at the old scroll offset
         if (row >= 0)
             voices.selectRow (row, false, true);
         else
             voices.deselectAllRows();
+        selectionChanged(); // (quietly: the kept voice is the one already auditioned)
+        if (row < 0)
+            selectedHash = keep; // still remembered, so flipping back to a list that has it selects it again
         voices.repaint();
         repaint();
     }
@@ -952,8 +1079,16 @@ private:
         const auto* v = selectedVoice();
         if (v == nullptr || v->hash == auditioned)
             return;
-        processor.loadDxVoice (slot, v->data, sourceOf (*v), lib->fitAmpEnvelope());
+        loadVoice (*v);
         auditioned = v->hash;
+    }
+
+    void loadVoice (const DxLibrary::Voice& v)
+    {
+        if (v.isChip)
+            processor.loadChipVoice (slot, v.chip, sourceOf (v), lib->fitAmpEnvelope());
+        else
+            processor.loadDxVoice (slot, v.data, sourceOf (v), lib->fitAmpEnvelope());
     }
 
     static juce::String sourceOf (const DxLibrary::Voice& v) { return v.path + " #" + juce::String (v.index + 1); }
@@ -964,7 +1099,7 @@ private:
         if (v == nullptr)
             return;
         if (v->hash != auditioned)
-            processor.loadDxVoice (slot, v->data, sourceOf (*v), lib->fitAmpEnvelope());
+            loadVoice (*v);
         lib->addRecent (v->hash);
         close();
     }
@@ -1067,7 +1202,13 @@ private:
             const auto cat = DxLibrary::categoryName (v->category);
             const float w = chipWidth (cat);
             drawChip (g, r.removeFromLeft (w).withSizeKeepingCentre (w, 20.0f), cat, DxLibrary::categoryColour (v->category));
-            r.removeFromLeft (8.0f);
+            r.removeFromLeft (6.0f);
+            {
+                const auto m = params::fmModelShort[v->isChip ? (int) v->chip.model : 0];
+                const float mw = chipWidth (m);
+                drawChip (g, r.removeFromLeft (mw).withSizeKeepingCentre (mw, 20.0f), m, dxAccent, v->isChip);
+                r.removeFromLeft (8.0f);
+            }
             if (v->copies > 1)
             {
                 const auto t = juce::String::fromUTF8 ("\xc3\x97") + juce::String (v->copies);
@@ -1314,7 +1455,8 @@ private:
     std::shared_ptr<const DxLibrary::VoiceList> all;
     std::vector<SideRow> side;
     std::vector<int> shown;   // indices into *all
-    Filter filter;
+    Filter filter, shownFilter;
+    juce::String typeFilter, shownType;   // formatOf() of the voices shown ("" = all types)
     std::uint64_t selectedHash = 0, auditioned = 0;   // auditioned: what this browser last loaded into the slot (0 = nothing yet)
     bool suppressAudition = false;
 
@@ -1322,10 +1464,11 @@ private:
     VoiceModel voiceModel { *this };
     juce::ListBox sidebar, voices;
     SearchBox search;
-    IconButton closeButton { IconButton::Icon::Close, "Cancel (Esc)" }, settingsButton { IconButton::Icon::Gear, "Settings: the sysex folder" };
+    IconButton closeButton { IconButton::Icon::Close, "Cancel (Esc)" }, settingsButton { IconButton::Icon::Gear, "Settings: the FM library folder" };
     TabBar sortTabs { juce::StringArray { "BANK ORDER", "A - Z" }, { dxAccent, dxAccent } };
     juce::ToggleButton audition { "Audition on select" }, fit { "Fit amp envelope" };
-    PillButton cancel { "Cancel", dxAccent, false }, load { "Load", dxAccent, true }, random { "Random", dxAccent, false };
+    PillButton cancel { "Cancel", dxAccent, false }, load { "Load", dxAccent, true }, random { "Random", dxAccent, false },
+        typeButton { "All types", dxAccent, false };
     struct StarButton final : public juce::Button
     {
         StarButton() : juce::Button ("favourite") { setClickingTogglesState (false); setTooltip ("Favourite"); setMouseCursor (juce::MouseCursor::PointingHandCursor); }
@@ -1346,7 +1489,7 @@ void showSettings (juce::Component& from)
     if (host == nullptr)
         host = from.findParentComponentOfClass<OverlayHost>();
     if (host != nullptr)
-        host->showOverlay (std::make_unique<Overlay> (std::make_unique<SettingsPanel>(), 640, 430));
+        host->showOverlay (std::make_unique<Overlay> (std::make_unique<SettingsPanel>(), 640, 562));
 }
 
 void showDxBrowser (juce::Component& from, ModerProcessor& p, int slotKey)

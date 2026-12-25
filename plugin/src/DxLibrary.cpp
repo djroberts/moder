@@ -4,9 +4,10 @@
 
 namespace {
 
-constexpr juce::int64 kMaxFileSize = 4 * 1024 * 1024; // sysex banks are 4 KB; anything big is not one
+constexpr juce::int64 kMaxFileSize = 4 * 1024 * 1024; // banks are a few KB; anything big is not one
+constexpr juce::int64 kMaxLogSize = 16 * 1024 * 1024; // register logs (.vgm / .vgz)
 constexpr int kCacheMagic = 0x3758444d;               // "MDX7"
-constexpr int kCacheVersion = 1;
+constexpr int kCacheVersion = 2; // 2: native chip patches next to the voices
 constexpr int kMaxRecent = 40;
 
 const char* const kFolderKey = "dx7Folder";
@@ -14,6 +15,7 @@ const char* const kFitKey = "dx7FitAmpEnvelope";
 const char* const kAuditionKey = "dx7Audition";
 const char* const kFavouritesKey = "dx7Favourites";
 const char* const kRecentKey = "dx7Recent";
+const char* const kSampleFolderKey = "sampleFolder";
 
 juce::PropertiesFile::Options settingsOptions() {
     juce::PropertiesFile::Options o;
@@ -133,7 +135,7 @@ int DxLibrary::guessCategory(const juce::String& name, const juce::String& bank,
 }
 
 //==============================================================================
-DxLibrary::DxLibrary() : juce::Thread("Moder DX7 library") {
+DxLibrary::DxLibrary() : juce::Thread("Moder FM library") {
     // MODER_SETTINGS_DIR (tests) keeps the settings, favourites and cache away from the user's own
     const auto dir = juce::SystemStats::getEnvironmentVariable("MODER_SETTINGS_DIR", {});
     if (dir.isNotEmpty())
@@ -204,6 +206,16 @@ void DxLibrary::setAuditionOnSelect(bool b) {
     props_->saveIfNeeded();
 }
 
+juce::File DxLibrary::sampleFolder() const {
+    const auto path = props_->getValue(kSampleFolderKey);
+    return path.isEmpty() ? juce::File() : juce::File(path);
+}
+void DxLibrary::setSampleFolder(const juce::File& f) {
+    props_->setValue(kSampleFolderKey, f == juce::File() ? juce::String() : f.getFullPathName());
+    props_->saveIfNeeded();
+    sendChangeMessage();
+}
+
 std::shared_ptr<const DxLibrary::VoiceList> DxLibrary::voices() const {
     const juce::ScopedLock sl(lock_);
     return voices_;
@@ -246,14 +258,38 @@ void DxLibrary::addRecent(std::uint64_t hash) {
     props_->saveIfNeeded();
 }
 
-bool DxLibrary::readFile(const juce::File& f, std::vector<moder::dx7::VoiceData>& out) {
+bool DxLibrary::readFile(const juce::File& f, std::vector<moder::dx7::VoiceData>& out, std::vector<moder::fmimport::Packed>* chips) {
     out.clear();
-    if (!f.existsAsFile() || f.getSize() > kMaxFileSize)
+    if (chips != nullptr)
+        chips->clear();
+    auto ext = f.getFileExtension().toLowerCase().toStdString();
+    const bool log = ext == ".vgm" || ext == ".vgz";
+    if (!f.existsAsFile() || f.getSize() > (log ? kMaxLogSize : kMaxFileSize))
         return false;
     juce::MemoryBlock mb;
     if (!f.loadFileAsData(mb))
         return false;
-    out = moder::dx7::parseSysex(static_cast<const std::uint8_t*>(mb.getData()), mb.getSize());
+    if (ext == ".vgz" || (ext == ".vgm" && mb.getSize() > 2 && static_cast<const std::uint8_t*>(mb.getData())[0] == 0x1f)) {
+        juce::MemoryInputStream raw(mb, false);
+        juce::GZIPDecompressorInputStream gz(&raw, false, juce::GZIPDecompressorInputStream::gzipFormat);
+        juce::MemoryBlock plain;
+        juce::MemoryOutputStream o(plain, false);
+        o.writeFromInputStream(gz, kMaxLogSize * 4);
+        o.flush();
+        mb = plain;
+        ext = ".vgm";
+    }
+    const auto* bytes = static_cast<const std::uint8_t*>(mb.getData());
+    if (moder::fmimport::isPatchExtension(ext)) {
+        const auto base = f.getFileNameWithoutExtension().toUpperCase().toStdString();
+        for (const auto& p : moder::fmimport::parseFile(ext, bytes, mb.getSize(), log ? base.substr(0, 6) : base)) {
+            out.push_back(moder::fmimport::toClassic(p));
+            if (chips != nullptr)
+                chips->push_back(moder::fmimport::pack(p));
+        }
+    } else {
+        out = moder::dx7::parseSysex(bytes, mb.getSize());
+    }
     return true;
 }
 
@@ -288,6 +324,13 @@ void DxLibrary::loadCache() {
         for (auto& v : r.voices)
             if (in.read(v.data(), moder::dx7::kVoiceSize) != moder::dx7::kVoiceSize)
                 return;
+        const int chips = in.readInt();
+        if (chips != 0 && chips != count)
+            return;
+        r.chips.resize(static_cast<size_t>(chips));
+        for (auto& c : r.chips)
+            if (in.read(c.data(), moder::fmimport::kPackedSize) != moder::fmimport::kPackedSize)
+                return;
         files.push_back(std::move(r));
     }
     const juce::ScopedLock sl(lock_);
@@ -320,6 +363,9 @@ void DxLibrary::saveCache() {
             out.writeInt(static_cast<int>(r.voices.size()));
             for (const auto& v : r.voices)
                 out.write(v.data(), moder::dx7::kVoiceSize);
+            out.writeInt(static_cast<int>(r.chips.size()));
+            for (const auto& c : r.chips)
+                out.write(c.data(), moder::fmimport::kPackedSize);
         }
         out.flush();
         if (out.getStatus().failed())
@@ -347,7 +393,14 @@ void DxLibrary::publish() {
         const auto folderWords = folder.replaceCharacter('/', ' ').replaceCharacter('_', ' ');
         for (size_t i = 0; i < r.voices.size(); ++i) {
             const auto& d = r.voices[i];
-            const auto h = moder::dx7::voiceHash(d);
+            moder::fmimport::ChipPatch chip;
+            const bool isChip = i < r.chips.size() && moder::fmimport::unpack(r.chips[i], chip);
+            auto h = moder::dx7::voiceHash(d);
+            if (isChip) // (the chip data decides: patches can share a classic approximation)
+                for (auto b : r.chips[i]) {
+                    h ^= b;
+                    h *= 0x100000001b3ULL;
+                }
             if (auto it = seen.find(h); it != seen.end()) {
                 ++(*list)[it->second].copies;
                 ++duplicates;
@@ -356,6 +409,9 @@ void DxLibrary::publish() {
             Voice v;
             v.data = d;
             v.hash = h;
+            v.isChip = isChip;
+            if (isChip)
+                v.chip = chip;
             v.name = juce::String(moder::dx7::voiceName(d));
             if (v.name.isEmpty())
                 v.name = "(unnamed)";
@@ -397,7 +453,8 @@ void DxLibrary::run() {
 
     std::vector<FileRecord> files;
     if (dir.isDirectory()) {
-        auto found = dir.findChildFiles(juce::File::findFiles, true, "*.syx;*.dx7;*.SYX;*.DX7", juce::File::FollowSymlinks::noCycles);
+        auto found = dir.findChildFiles(juce::File::findFiles, true, "*.syx;*.dx7;*.opm;*.tfi;*.vgi;*.sbi;*.y12;*.dmp;*.op2;*.vgm;*.vgz;"
+                                                       "*.SYX;*.DX7;*.OPM;*.TFI;*.VGI;*.SBI;*.Y12;*.DMP;*.OP2;*.VGM;*.VGZ", juce::File::FollowSymlinks::noCycles);
         found.sort();
         for (int i = 0; i < found.size(); ++i) {
             if (threadShouldExit()) {
@@ -414,7 +471,7 @@ void DxLibrary::run() {
                 files.push_back(*it->second);
                 continue;
             }
-            readFile(f, r.voices);
+            readFile(f, r.voices, &r.chips);
             files.push_back(std::move(r));
             if (i % 64 == 63) { // show progress: publish what is known so far
                 {

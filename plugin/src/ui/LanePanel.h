@@ -72,12 +72,13 @@ public:
     void paint (juce::Graphics&) override;
 };
 
-/** A magnitude response on a log-frequency grid (20 Hz .. 20 kHz, -36 .. +18 dB), with optional
+/** A magnitude response on a log-frequency grid (20 Hz .. 20 kHz, dbBottom .. dbTop), with optional
     marker lines (the resonator's partials). */
 class ResponseView final : public juce::Component
 {
 public:
     juce::Colour colour;
+    float dbTop = 18.0f, dbBottom = -36.0f;
     std::function<float (float hz)> magnitude;  // linear out / in
     std::vector<float> markers;                 // Hz
     juce::String caption;

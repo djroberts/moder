@@ -37,6 +37,38 @@ struct FmOperator {
         std::uint8_t breakPoint = 39, leftDepth = 0, rightDepth = 0, leftCurve = 0, rightCurve = 0;
         std::int8_t detune = 0;
     } dx;
+
+    // Chip operator (used in voice mode with a chip model, see FmChipModel): the 4-op chips' register values.
+    //   ar / d1r / d2r 0..31, rr 0..15 (the 2-op/4-op PC model: ar / d1r / rr 0..15, d2r unused), sl 0..15 (3 dB steps),
+    //   tl 0..127 (0.75 dB steps; PC 0..63), ks 0..3 (rate key scaling; PC: 0 / 1 = KSR off / on), mul 0..15,
+    //   dt1 -3..3, dt2 0..3 (arcade), am (LFO tremolo on), ssg 0..15 (console looping envelope; bit 3 = on),
+    //   wave 0..7 (PC), ksl 0..3 (PC level key scaling), sustain (PC: hold at the sustain level), vib (PC vibrato).
+    struct Chip {
+        std::uint8_t ar = 31, d1r = 0, d2r = 0, rr = 15, sl = 0, tl = 0, ks = 0, mul = 1;
+        std::int8_t dt1 = 0;
+        std::uint8_t dt2 = 0, ssg = 0, wave = 0, ksl = 0;
+        bool am = false, sustain = true, vib = false;
+    } chip;
+};
+
+// Voice mode's engine model: what the operators' envelopes, levels, tables, LFO and waveforms behave like.
+enum class FmChipModel : std::uint8_t {
+    Classic6 = 0, // 6-operator classic (the dx fields)
+    Arcade4,      // 4-operator arcade chip: DT2, 4-wave LFO with noise, AMD / PMD
+    Console4,     // 4-operator console chip: looping (SSG) envelopes, 8-rate LFO, 9-bit ladder DAC
+    Pc,           // 2 / 4-operator PC chip: 8 waveforms, fixed tremolo / vibrato, coarse envelopes
+    kCount
+};
+
+// Chip voice settings (voice mode with a chip model).
+struct FmChipVoice {
+    std::uint8_t lfoFreq = 0;  // arcade 0..255; console 0..7 (rate index, 8 = off is lfoOn false)
+    bool lfoOn = true;
+    std::uint8_t amd = 0, pmd = 0; // arcade 0..127
+    std::uint8_t lfoWave = 2;  // arcade 0 saw, 1 square, 2 triangle, 3 noise
+    std::uint8_t ams = 0, pms = 0; // 0..3, 0..7
+    bool deepAm = false, deepVib = false; // PC
+    bool character = false;    // the chip's output: sum clipped, quantised (console: 9-bit ladder DAC)
 };
 
 // DX7 voice mode: the operators run the DX7's envelopes, level scaling and log levels, with its pitch
@@ -48,6 +80,8 @@ struct DxVoiceSettings {
     std::uint8_t lfoSpeed = 35, lfoDelay = 0, lfoPmd = 0, lfoAmd = 0, lfoWave = 0, pitchModSens = 3;
     bool lfoSync = true, oscSync = true;
     std::int8_t transpose = 0; // semitones (DX7 transpose - 24), equal tempered
+    FmChipModel model = FmChipModel::Classic6;
+    FmChipVoice chip;
 };
 
 using FmMatrix = std::array<std::array<float, kNumFmOps>, kNumFmOps>;

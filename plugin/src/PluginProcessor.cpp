@@ -237,6 +237,9 @@ ModerProcessor::ModerProcessor()
     fmTemplates_ = makeFmFieldTemplates();
     fmVoiceTemplates_ = makeFmVoiceTemplates();
     clearFm();
+    clearSpectral();
+    clearWaveChain();
+    clearGranular();
     clearInserts();
     clearBusFx();
     for (int i = 0; i < params::kNumAutomationSlots; ++i) {
@@ -455,7 +458,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout ModerProcessor::createLayout
                                                       params::ampEnvChoices, 0));
     for (int l = 0; l < params::kNumLanes; ++l)
         layout.add(std::make_unique<AudioParameterFloat>(ParameterID{params::oscSendId(kOsc, l), 3}, osc + "Voice Lane " + String(l + 1) + " Send",
-                                                         NormalisableRange<float>{0.0f, 1.0f}, 1.0f, percent));
+                                                         NormalisableRange<float>{0.0f, 1.0f}, 0.5f, percent));
 
     for (int s = 0; s < moder::kNumGeneratorSlots; ++s) {
         const String slot = osc + "Slot " + String(s + 1) + " ";
@@ -466,7 +469,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout ModerProcessor::createLayout
                                                        laneMask));
         for (int l = 0; l < params::kNumLanes; ++l)
             layout.add(std::make_unique<AudioParameterFloat>(ParameterID{params::slotSendId(kOsc, s, l), 3},
-                                                             slot + "Lane " + String(l + 1) + " Send", NormalisableRange<float>{0.0f, 1.0f}, 1.0f, percent));
+                                                             slot + "Lane " + String(l + 1) + " Send", NormalisableRange<float>{0.0f, 1.0f}, 0.5f, percent));
         layout.add(std::make_unique<AudioParameterChoice>(pid(params::slotId(kOsc, s, "shape")), slot + "Shape",
                                                           params::basicShapes, 1));
         layout.add(std::make_unique<AudioParameterFloat>(pid(params::slotId(kOsc, s, "index")), slot + "Index",
@@ -583,7 +586,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout ModerProcessor::createLayout
         for (int lane = 0; lane < params::kNumLanes; ++lane) {
             const String ln = name + "Lane " + String(lane + 1) + " ";
             layout.add(std::make_unique<AudioParameterFloat>(pid(params::laneId(path, lane, "volume")), ln + "Volume",
-                                                             NormalisableRange<float>{0.0f, 1.0f}, 1.0f, percent));
+                                                             NormalisableRange<float>{0.0f, 1.0f}, 0.5f, percent));
             layout.add(std::make_unique<AudioParameterFloat>(pid(params::laneId(path, lane, "pan")), ln + "Pan",
                                                              NormalisableRange<float>{-1.0f, 1.0f}, 0.0f,
                                                              Attr().withStringFromValueFunction([](float v, int) { return panText(v); })));
@@ -758,6 +761,8 @@ void ModerProcessor::prepareToPlay(double sampleRate, int samplesPerBlock) {
     busFxPool_.prepare(sampleRate);
     busBuffer_.setSize(2 * params::kNumBuses, juce::jmax(1, samplesPerBlock));
     mainBuffer_.setSize(2, juce::jmax(1, samplesPerBlock));
+    audition_->left.assign(static_cast<size_t>(juce::jmax(1, samplesPerBlock)), 0.0f);
+    audition_->right.assign(static_cast<size_t>(juce::jmax(1, samplesPerBlock)), 0.0f);
     busGainPrimed_ = false;
     mainGainPrimed_ = false;
 }
@@ -962,6 +967,40 @@ void ModerProcessor::pullParameters() {
             slot.fmSettings.amount = sp.fmAmount->load();
             slot.fmSettings.feedback = sp.fmFeedback->load();
             break;
+        case params::TypeSpectral:
+            // As noise: the engine resynthesises the analysed source; the table only marks the slot as active.
+            slot.spectral = sources_.getSpectral(s);
+            if (slot.spectral != nullptr) {
+                spectralLive_[static_cast<size_t>(s)] = spectralSettings(s); // (audio thread: the copy the engine reads this block)
+                slot.spectralSettings = &spectralLive_[static_cast<size_t>(s)];
+            }
+            slot.playheads = &playheads_[static_cast<size_t>(s)];
+            slot.table = slot.spectral != nullptr ? &moder::builtinWavetable(moder::Waveform::Sine) : nullptr;
+            break;
+        case params::TypeWaveChain:
+            // As noise: the engine plays the chain's steps; the table only marks the slot as active (none until loaded).
+            slot.waveChain = sources_.getWaveChain(s);
+            if (slot.waveChain != nullptr) {
+                auto& live = (*chainLive_)[static_cast<size_t>(s)]; // (audio thread: the copy the engine reads this block)
+                live = waveChainSettings(s);
+                live.bpm = synthParams_.bpm;
+                slot.waveChainSettings = &live;
+            }
+            slot.playheads = &playheads_[static_cast<size_t>(s)];
+            slot.table = slot.waveChain != nullptr ? &moder::builtinWavetable(moder::Waveform::Sine) : nullptr;
+            break;
+        case params::TypeGranular:
+            // As noise: the engine plays the grains; the table only marks the slot as active (none until loaded).
+            slot.granular = sources_.getGranular(s);
+            if (slot.granular != nullptr) {
+                auto& live = (*granularLive_)[static_cast<size_t>(s)]; // (audio thread: the copy the engine reads this block)
+                live = granularSettings(s);
+                live.bpm = synthParams_.bpm;
+                slot.granularSettings = &live;
+            }
+            slot.playheads = &playheads_[static_cast<size_t>(s)];
+            slot.table = slot.granular != nullptr ? &moder::builtinWavetable(moder::Waveform::Sine) : nullptr;
+            break;
         case params::TypeMultisample:
             // As noise: the engine plays the samples; the table only marks the slot as active (none until loaded).
             slot.multisample = sources_.getMultisample(s);
@@ -976,7 +1015,8 @@ void ModerProcessor::pullParameters() {
             slot.unison = 1;
             slot.stack = 0;
         }
-        if (slot.noise || slot.fm || slot.multisample != nullptr) {
+        if (slot.noise || slot.fm || slot.multisample != nullptr || slot.spectral != nullptr || slot.waveChain != nullptr
+            || slot.granular != nullptr) {
             slot.phase = 0.0f;
             slot.pulseWidth = 0.0f;
             slot.analog = nullptr;
@@ -989,6 +1029,8 @@ void ModerProcessor::pullParameters() {
         }
         if (slot.multisample != nullptr)
             slot.warp = moder::WarpStack{}; // warps don't apply to samples (yet)
+        if (slot.spectral != nullptr || slot.granular != nullptr || slot.waveChain != nullptr)
+            slot.warp.mode.fill(moder::WarpMode::Off); // no warps: the amounts are the spectral / granular / chain macros
         // Spectral stages play a baked copy of the source once it's ready (until then the plain source).
         if (slot.table != nullptr && slot.warp.anySpectral())
             if (const auto* baked = sources_.get(s, SourceKind::Warped)) {
@@ -1184,6 +1226,7 @@ void ModerProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBu
         mainView.applyGainRamp(1, 0, numSamples, mainGain_[1], gr);
         mainGain_ = {gl, gr};
     }
+    renderAudition(numSamples);
     for (int c = 0; c < numChannels; ++c) {
         if (numChannels == 1) {
             buffer.copyFrom(0, 0, mainBuffer_, 0, 0, numSamples);
@@ -1489,6 +1532,24 @@ std::shared_ptr<const moder::Multisample> ModerProcessor::slotMultisampleForDisp
     return sources_.currentMultisample(slot);
 }
 
+std::shared_ptr<const moder::SpectralSource> ModerProcessor::slotSpectralForDisplay(int slot) const {
+    if (static_cast<int>(slots_[static_cast<size_t>(slot)].type->load()) != params::TypeSpectral)
+        return nullptr;
+    return sources_.currentSpectral(slot);
+}
+
+std::shared_ptr<const moder::GranularSource> ModerProcessor::slotGranularForDisplay(int slot) const {
+    if (static_cast<int>(slots_[static_cast<size_t>(slot)].type->load()) != params::TypeGranular)
+        return nullptr;
+    return sources_.currentGranular(slot);
+}
+
+std::shared_ptr<const moder::WaveChain> ModerProcessor::slotWaveChainForDisplay(int slot) const {
+    if (static_cast<int>(slots_[static_cast<size_t>(slot)].type->load()) != params::TypeWaveChain)
+        return nullptr;
+    return sources_.currentWaveChain(slot);
+}
+
 const moder::AnalogTable* ModerProcessor::slotAnalogForDisplay(int slot) const {
     const auto& sp = slots_[static_cast<size_t>(slot)];
     if (static_cast<int>(sp.type->load()) != params::TypeBasic)
@@ -1511,6 +1572,10 @@ juce::File ModerProcessor::wavetableRoot() { return presetRoot().getChildFile("W
 juce::File ModerProcessor::multisampleRoot() { return presetRoot().getChildFile("Multisamples"); }
 
 juce::Identifier ModerProcessor::pathProperty(int slot, SourceKind kind) {
+    if (kind == SourceKind::Spectral)
+        return params::slotSpectralProperty(slot);
+    if (kind == SourceKind::Granular)
+        return params::slotGranularProperty(slot);
     return kind == SourceKind::Multisample ? params::slotMultisampleProperty(slot)
                                            : params::slotPathProperty(slot, kind == SourceKind::Wavetable);
 }
@@ -1555,6 +1620,14 @@ void ModerProcessor::setSlotSource(int slot, SourceKind kind, const juce::File& 
 
     const juce::String stored = file != juce::File{} ? storedPath(file) : juce::String{};
     apvts_.state.setProperty(pathProperty(slot, kind), stored, nullptr);
+    if (kind == SourceKind::Spectral) {
+        requestSpectralSource(slot);
+        return;
+    }
+    if (kind == SourceKind::Granular) {
+        requestGranularSource(slot);
+        return;
+    }
     if (kind == SourceKind::Multisample) {
         // The SFZ is only read: the slot plays (and the zone editor edits) the map made from it
         if (auto old = zoneMapTree(slot); old.isValid())
@@ -1595,8 +1668,61 @@ juce::File ModerProcessor::resolveStoredPath(const juce::String& stored) {
     return juce::File{stored};
 }
 
+void ModerProcessor::requestSpectralSource(int slot) {
+    const auto file = slotSource(slot, SourceKind::Spectral);
+    if (file == juce::File{}) {
+        sources_.requestSpectral(slot, std::nullopt, false);
+        return;
+    }
+    if (file.hasFileExtension("sfz")) {
+        // A multisample: every zone analysed, each note resynthesises its zone's sample from its root
+        std::string error;
+        auto map = moder::readSfz(file.getFullPathName().toStdString(), &error);
+        if (!map)
+            sources_.requestSpectral(slot, std::nullopt, false, error);
+        else
+            sources_.requestSpectral(slot, std::move(map), false);
+        return;
+    }
+    moder::SampleMap map;
+    map.name = file.getFileNameWithoutExtension().toStdString();
+    moder::MapSample sample;
+    sample.path = file.getFullPathName().toStdString();
+    map.samples.push_back(sample);
+    map.zones.push_back(moder::MapZone{});
+    sources_.requestSpectral(slot, std::move(map), true);
+}
+
+void ModerProcessor::requestGranularSource(int slot) {
+    const auto file = slotSource(slot, SourceKind::Granular);
+    if (file == juce::File{}) {
+        sources_.requestGranular(slot, std::nullopt, false);
+        return;
+    }
+    if (file.hasFileExtension("sfz")) {
+        // A multisample: each note plays grains from its zone, pitched from the zone's root
+        std::string error;
+        auto map = moder::readSfz(file.getFullPathName().toStdString(), &error);
+        if (!map)
+            sources_.requestGranular(slot, std::nullopt, false, error);
+        else
+            sources_.requestGranular(slot, std::move(map), false);
+        return;
+    }
+    moder::SampleMap map;
+    map.name = file.getFileNameWithoutExtension().toStdString();
+    moder::MapSample sample;
+    sample.path = file.getFullPathName().toStdString();
+    map.samples.push_back(sample);
+    map.zones.push_back(moder::MapZone{});
+    sources_.requestGranular(slot, std::move(map), true);
+}
+
 void ModerProcessor::reloadAllSources() {
     for (int s = 0; s < params::kNumSlotKeys; ++s) {
+        requestSpectralSource(s);
+        requestGranularSource(s);
+        requestWaveChainSources(s);
         if (zoneMapTree(s).isValid()) {
             requestZoneMap(s);
         } else if (const auto sfz = slotSource(s, SourceKind::Multisample); sfz != juce::File{}) {
@@ -1754,6 +1880,9 @@ void ModerProcessor::getStateInformation(juce::MemoryBlock& destData) {
     saveInsertsToState();
     saveBusFxToState();
     saveFmToState();
+    saveSpectralToState();
+    saveWaveChainToState();
+    saveGranularToState();
     if (auto xml = apvts_.copyState().createXml()) {
         // Editor view state (window size, selected tabs) travels with the session, not the preset
         auto* view = xml->createNewChildElement("VIEW");
@@ -1771,12 +1900,22 @@ void ModerProcessor::setStateInformation(const void* data, int sizeInBytes) {
                 for (int i = 0; i < view->getNumAttributes(); ++i)
                     viewState_.set(view->getAttributeName(i), view->getAttributeValue(i).getIntValue());
                 xml->removeChildElement(view, true);
+                // State can arrive while the editor is already open: apply the saved size to it
+                const int w = static_cast<int>(viewState_.getWithDefault("ui_width", 0));
+                if (auto* ed = getActiveEditor(); ed != nullptr && w > 0 && w != ed->getWidth())
+                    juce::MessageManager::callAsync([safe = juce::Component::SafePointer<juce::AudioProcessorEditor>(ed), w] {
+                        if (safe != nullptr)
+                            safe->setSize(w, juce::roundToInt(w * safe->getHeight() / static_cast<double>(safe->getWidth())));
+                    });
             }
             apvts_.replaceState(juce::ValueTree::fromXml(*xml));
             reloadAllSources();
             loadInsertsFromState();
             loadBusFxFromState();
             loadFmFromState();
+            loadSpectralFromState();
+            loadWaveChainFromState();
+            loadGranularFromState();
             loadCurvesFromState();
             loadModFromState();
             loadLfoPullsFromState();
@@ -2970,6 +3109,50 @@ std::vector<std::unique_ptr<juce::RangedAudioParameter>> ModerProcessor::makeFmF
                                                                 AudioParameterIntAttributes().withStringFromValueFunction([](int v, int) {
                                                                     return (v > 0 ? "+" : "") + String(v);
                                                                 })));
+    // Chip operator registers (raw chip values), used in voice mode with a chip model
+    put(params::FmChAr, dxInt("ch_ar", "Attack Rate", 0, 31, 31));
+    put(params::FmChD1r, dxInt("ch_d1r", "Decay 1 Rate", 0, 31, 0));
+    put(params::FmChD2r, dxInt("ch_d2r", "Decay 2 Rate", 0, 31, 0));
+    put(params::FmChRr, dxInt("ch_rr", "Release Rate", 0, 15, 15));
+    put(params::FmChSl, std::make_unique<AudioParameterInt>(ParameterID{"ch_sl", 1}, "Sustain Level", 0, 15, 0,
+                                                            AudioParameterIntAttributes().withStringFromValueFunction([](int v, int) {
+                                                                return v == 0 ? String("0 dB") : "-" + String(v == 15 ? 93 : v * 3) + " dB";
+                                                            })));
+    put(params::FmChTl, std::make_unique<AudioParameterInt>(ParameterID{"ch_tl", 1}, "Total Level", 0, 127, 0,
+                                                            AudioParameterIntAttributes().withStringFromValueFunction([](int v, int) {
+                                                                return v == 0 ? String("0 dB") : "-" + String(static_cast<float>(v) * 0.75f, 1) + " dB";
+                                                            })));
+    put(params::FmChKs, dxInt("ch_ks", "Key Scale Rate", 0, 3, 0));
+    put(params::FmChMul, std::make_unique<AudioParameterInt>(ParameterID{"ch_mul", 1}, "Multiple", 0, 15, 1,
+                                                             AudioParameterIntAttributes().withStringFromValueFunction([](int v, int) {
+                                                                 return v == 0 ? String("x0.5") : "x" + String(v);
+                                                             })));
+    put(params::FmChDt1, std::make_unique<AudioParameterInt>(ParameterID{"ch_dt1", 1}, "Detune 1", -3, 3, 0,
+                                                             AudioParameterIntAttributes().withStringFromValueFunction([](int v, int) {
+                                                                 return (v > 0 ? "+" : "") + String(v);
+                                                             })));
+    put(params::FmChDt2, std::make_unique<AudioParameterInt>(ParameterID{"ch_dt2", 1}, "Detune 2", 0, 3, 0,
+                                                             AudioParameterIntAttributes().withStringFromValueFunction([](int v, int) {
+                                                                 static const char* const t[] = {"x1", "x1.41", "x1.57", "x1.73"};
+                                                                 return String(t[jlimit(0, 3, v)]);
+                                                             })));
+    put(params::FmChAm, std::make_unique<AudioParameterBool>(ParameterID{"ch_am", 1}, "Tremolo", false));
+    put(params::FmChSsg, std::make_unique<AudioParameterInt>(ParameterID{"ch_ssg", 1}, "Looping Envelope", 0, 15, 0,
+                                                             AudioParameterIntAttributes().withStringFromValueFunction([](int v, int) {
+                                                                 if (v < 8)
+                                                                     return String("Off");
+                                                                 static const char* const t[] = {"Saw Down", "Down Hold", "Tri Down", "Down High",
+                                                                                                 "Saw Up", "Up High", "Tri Up", "Up Hold"};
+                                                                 return String(t[v & 7]);
+                                                             })));
+    put(params::FmChWave, std::make_unique<AudioParameterChoice>(ParameterID{"ch_wave", 1}, "Waveform", params::pcWaves, 0));
+    put(params::FmChKsl, std::make_unique<AudioParameterInt>(ParameterID{"ch_ksl", 1}, "Key Scale Level", 0, 3, 0,
+                                                             AudioParameterIntAttributes().withStringFromValueFunction([](int v, int) {
+                                                                 static const char* const t[] = {"0", "1.5 dB/oct", "3 dB/oct", "6 dB/oct"};
+                                                                 return String(t[jlimit(0, 3, v)]);
+                                                             })));
+    put(params::FmChSus, std::make_unique<AudioParameterBool>(ParameterID{"ch_sus", 1}, "Sustain", true));
+    put(params::FmChVib, std::make_unique<AudioParameterBool>(ParameterID{"ch_vib", 1}, "Vibrato", false));
     return out;
 }
 
@@ -2980,7 +3163,7 @@ std::vector<std::unique_ptr<juce::RangedAudioParameter>> ModerProcessor::makeFmV
     auto dxInt = [](int field, const char* name, int lo, int hi, int def) {
         return std::make_unique<AudioParameterInt>(ParameterID{params::fmVoiceFieldNames[field], 1}, name, lo, hi, def);
     };
-    put(params::FmvDx, std::make_unique<AudioParameterBool>(ParameterID{"dx", 1}, "DX7 Mode", false));
+    put(params::FmvDx, std::make_unique<AudioParameterBool>(ParameterID{"dx", 1}, "Voice Mode", false));
     for (int i = 0; i < 4; ++i) {
         put(params::FmvPitchR1 + i, dxInt(params::FmvPitchR1 + i, "Pitch Rate", 0, 99, 99));
         put(params::FmvPitchL1 + i, dxInt(params::FmvPitchL1 + i, "Pitch Level", 0, 99, 50));
@@ -2997,6 +3180,17 @@ std::vector<std::unique_ptr<juce::RangedAudioParameter>> ModerProcessor::makeFmV
                                                                   AudioParameterIntAttributes().withStringFromValueFunction([](int v, int) {
                                                                       return (v > 0 ? "+" : "") + String(v) + " st";
                                                                   })));
+    put(params::FmvModel, std::make_unique<AudioParameterChoice>(ParameterID{"model", 1}, "Engine Model", params::fmModels, 0));
+    put(params::FmvChLfoFreq, dxInt(params::FmvChLfoFreq, "Chip LFO Rate", 0, 255, 0));
+    put(params::FmvChLfoOn, std::make_unique<AudioParameterBool>(ParameterID{"ch_lfo_on", 1}, "Chip LFO On", true));
+    put(params::FmvChAmd, dxInt(params::FmvChAmd, "Chip AM Depth", 0, 127, 0));
+    put(params::FmvChPmd, dxInt(params::FmvChPmd, "Chip PM Depth", 0, 127, 0));
+    put(params::FmvChLfoWave, std::make_unique<AudioParameterChoice>(ParameterID{"ch_lfo_wave", 1}, "Chip LFO Wave", params::chipLfoWaves, 2));
+    put(params::FmvChAms, dxInt(params::FmvChAms, "Chip AM Sens", 0, 3, 0));
+    put(params::FmvChPms, dxInt(params::FmvChPms, "Chip PM Sens", 0, 7, 0));
+    put(params::FmvChDeepAm, std::make_unique<AudioParameterBool>(ParameterID{"ch_deep_am", 1}, "Deep Tremolo", false));
+    put(params::FmvChDeepVib, std::make_unique<AudioParameterBool>(ParameterID{"ch_deep_vib", 1}, "Deep Vibrato", false));
+    put(params::FmvChCharacter, std::make_unique<AudioParameterBool>(ParameterID{"ch_character", 1}, "Chip Character", false));
     return out;
 }
 
@@ -3054,7 +3248,15 @@ void ModerProcessor::loadDxVoice(int slot, const moder::dx7::VoiceData& voice, c
         setFmValue(slot, k, params::FmDxLeftCurve, d.leftCurve);
         setFmValue(slot, k, params::FmDxRightCurve, d.rightCurve);
         setFmValue(slot, k, params::FmDxDetune, d.detune);
+        // the same operator as chip registers, for switching the voice to a chip model
+        setChipFields(slot, k, moder::fmimport::chipFromClassic(d, juce::roundToInt(at(b + dx::OpCoarse)), moder::FmChipModel::Arcade4));
     }
+    for (int fld = params::FmvModel; fld < params::kNumFmVoiceFields; ++fld)
+        setFmVoiceValue(slot, fld, fmVoiceDefault(fld));
+    setFmVoiceValue(slot, params::FmvChAmd, static_cast<float>(f.dx.lfoAmd) * 127.0f / 99.0f);
+    setFmVoiceValue(slot, params::FmvChPmd, static_cast<float>(f.dx.lfoPmd) * 127.0f / 99.0f);
+    setFmVoiceValue(slot, params::FmvChLfoFreq, static_cast<float>(f.dx.lfoSpeed) * 255.0f / 99.0f);
+    setFmVoiceValue(slot, params::FmvChPms, f.dx.pitchModSens);
     const auto& x = f.dx;
     for (int i = 0; i < 4; ++i) {
         setFmVoiceValue(slot, params::FmvPitchR1 + i, x.pitchRate[static_cast<size_t>(i)]);
@@ -3106,6 +3308,86 @@ void ModerProcessor::leaveDxMode(int slot) {
         setFmValue(slot, k, params::FmLevel, std::pow(2.0f, (static_cast<float>(moder::dx7::scaleOutLevel(juce::roundToInt(fmValue(slot, k, params::FmDxOut)))) - 127.0f) / 8.0f));
     setFmVoiceValue(slot, params::FmvDx, 0.0f);
     fmNames_[static_cast<size_t>(slot)] = {};
+}
+
+void ModerProcessor::setChipFields(int slot, int k, const moder::FmOperator::Chip& c) {
+    setFmValue(slot, k, params::FmChAr, c.ar);
+    setFmValue(slot, k, params::FmChD1r, c.d1r);
+    setFmValue(slot, k, params::FmChD2r, c.d2r);
+    setFmValue(slot, k, params::FmChRr, c.rr);
+    setFmValue(slot, k, params::FmChSl, c.sl);
+    setFmValue(slot, k, params::FmChTl, c.tl);
+    setFmValue(slot, k, params::FmChKs, c.ks);
+    setFmValue(slot, k, params::FmChMul, c.mul);
+    setFmValue(slot, k, params::FmChDt1, c.dt1);
+    setFmValue(slot, k, params::FmChDt2, c.dt2);
+    setFmValue(slot, k, params::FmChAm, c.am ? 1.0f : 0.0f);
+    setFmValue(slot, k, params::FmChSsg, c.ssg);
+    setFmValue(slot, k, params::FmChWave, c.wave);
+    setFmValue(slot, k, params::FmChKsl, c.ksl);
+    setFmValue(slot, k, params::FmChSus, c.sustain ? 1.0f : 0.0f);
+    setFmValue(slot, k, params::FmChVib, c.vib ? 1.0f : 0.0f);
+}
+
+moder::FmOperator::Chip ModerProcessor::chipFields(int slot, int k) const {
+    moder::FmSettings f;
+    readFm(slot, f);
+    return f.ops[static_cast<size_t>(k)].chip;
+}
+
+void ModerProcessor::loadChipVoice(int slot, const moder::fmimport::ChipPatch& p, const juce::String& source, bool fitAmpEnvelope) {
+    namespace fi = moder::fmimport;
+    if (slot < 0 || slot >= params::kNumSlotKeys)
+        return;
+    // the classic approximation first (classic fields, pitch envelope, amp envelope fit), then the chip itself
+    loadDxVoice(slot, fi::toClassic(p), source, fitAmpEnvelope);
+    moder::FmMatrix mod{};
+    std::array<float, moder::kNumFmOps> out{};
+    fi::routing(p, mod, out);
+    for (int t = 0; t < params::kNumFmOps; ++t) {
+        for (int k = 0; k < params::kNumFmOps; ++k)
+            setFmRoute(slot, t, k, mod[static_cast<size_t>(t)][static_cast<size_t>(k)]);
+        setFmRoute(slot, t, params::kFmOut, out[static_cast<size_t>(t)]);
+    }
+    for (int k = 0; k < params::kNumFmOps; ++k) {
+        setFmValue(slot, k, params::FmLevel, 0.0f); // operators the patch doesn't use stay off
+        setFmValue(slot, k, params::FmFixed, 0.0f);
+    }
+    for (int i = 0; i < p.numOps(); ++i) {
+        const int k = fi::engineOp(i);
+        setChipFields(slot, k, p.ops[static_cast<size_t>(i)]);
+        setFmValue(slot, k, params::FmLevel, 1.0f);
+    }
+    const auto& v = p.voice;
+    setFmVoiceValue(slot, params::FmvChLfoFreq, v.lfoFreq);
+    setFmVoiceValue(slot, params::FmvChLfoOn, v.lfoOn ? 1.0f : 0.0f);
+    setFmVoiceValue(slot, params::FmvChAmd, v.amd);
+    setFmVoiceValue(slot, params::FmvChPmd, v.pmd);
+    setFmVoiceValue(slot, params::FmvChLfoWave, v.lfoWave);
+    setFmVoiceValue(slot, params::FmvChAms, v.ams);
+    setFmVoiceValue(slot, params::FmvChPms, v.pms);
+    setFmVoiceValue(slot, params::FmvChDeepAm, v.deepAm ? 1.0f : 0.0f);
+    setFmVoiceValue(slot, params::FmvChDeepVib, v.deepVib ? 1.0f : 0.0f);
+    setFmVoiceValue(slot, params::FmvTranspose, 0.0f);
+    setFmVoiceValue(slot, params::FmvOscSync, 1.0f);
+    setFmVoiceValue(slot, params::FmvModel, static_cast<float>(p.model));
+    fmNames_[static_cast<size_t>(slot)] = {juce::String(p.name), source};
+}
+
+void ModerProcessor::setFmModel(int slot, moder::FmChipModel model) {
+    if (slot < 0 || slot >= params::kNumSlotKeys)
+        return;
+    const auto from = fmModel(slot);
+    if (!fmIsDx(slot)) // picking a model turns voice mode on
+        setFmVoiceValue(slot, params::FmvDx, 1.0f);
+    if (from == model)
+        return;
+    if (from != moder::FmChipModel::Classic6 && model != moder::FmChipModel::Classic6)
+        for (int k = 0; k < params::kNumFmOps; ++k)
+            setChipFields(slot, k, moder::fmimport::convertChip(chipFields(slot, k), from, model));
+    if (!fmIsDx(slot))
+        setFmVoiceValue(slot, params::FmvDx, 1.0f);
+    setFmVoiceValue(slot, params::FmvModel, static_cast<float>(model));
 }
 
 ModerProcessor::FmSnapshot ModerProcessor::captureFm(int slot) const {
@@ -3248,6 +3530,24 @@ void ModerProcessor::readFm(int slot, moder::FmSettings& out) const {
         d.leftCurve = u8(params::FmDxLeftCurve);
         d.rightCurve = u8(params::FmDxRightCurve);
         d.detune = static_cast<std::int8_t>(juce::jlimit(-7, 7, juce::roundToInt(get(params::FmDxDetune))));
+        auto ci = [&get](int f, int lo, int hi) { return juce::jlimit(lo, hi, juce::roundToInt(get(f))); };
+        auto& c = op.chip;
+        c.ar = static_cast<std::uint8_t>(ci(params::FmChAr, 0, 31));
+        c.d1r = static_cast<std::uint8_t>(ci(params::FmChD1r, 0, 31));
+        c.d2r = static_cast<std::uint8_t>(ci(params::FmChD2r, 0, 31));
+        c.rr = static_cast<std::uint8_t>(ci(params::FmChRr, 0, 15));
+        c.sl = static_cast<std::uint8_t>(ci(params::FmChSl, 0, 15));
+        c.tl = static_cast<std::uint8_t>(ci(params::FmChTl, 0, 127));
+        c.ks = static_cast<std::uint8_t>(ci(params::FmChKs, 0, 3));
+        c.mul = static_cast<std::uint8_t>(ci(params::FmChMul, 0, 15));
+        c.dt1 = static_cast<std::int8_t>(ci(params::FmChDt1, -3, 3));
+        c.dt2 = static_cast<std::uint8_t>(ci(params::FmChDt2, 0, 3));
+        c.am = get(params::FmChAm) > 0.5f;
+        c.ssg = static_cast<std::uint8_t>(ci(params::FmChSsg, 0, 15));
+        c.wave = static_cast<std::uint8_t>(ci(params::FmChWave, 0, 7));
+        c.ksl = static_cast<std::uint8_t>(ci(params::FmChKsl, 0, 3));
+        c.sustain = get(params::FmChSus) > 0.5f;
+        c.vib = get(params::FmChVib) > 0.5f;
     }
     auto voice = [&st](int f) { return st.voice[static_cast<size_t>(f)].load(std::memory_order_relaxed); };
     auto vu8 = [&voice](int f) { return static_cast<std::uint8_t>(juce::jlimit(0, 99, juce::roundToInt(voice(f)))); };
@@ -3266,6 +3566,19 @@ void ModerProcessor::readFm(int slot, moder::FmSettings& out) const {
     x.pitchModSens = vu8(params::FmvPitchModSens);
     x.oscSync = voice(params::FmvOscSync) > 0.5f;
     x.transpose = static_cast<std::int8_t>(juce::jlimit(-24, 24, juce::roundToInt(voice(params::FmvTranspose))));
+    auto vi = [&voice](int f, int lo, int hi) { return static_cast<std::uint8_t>(juce::jlimit(lo, hi, juce::roundToInt(voice(f)))); };
+    x.model = static_cast<moder::FmChipModel>(vi(params::FmvModel, 0, static_cast<int>(moder::FmChipModel::kCount) - 1));
+    auto& c = x.chip;
+    c.lfoFreq = vi(params::FmvChLfoFreq, 0, 255);
+    c.lfoOn = voice(params::FmvChLfoOn) > 0.5f;
+    c.amd = vi(params::FmvChAmd, 0, 127);
+    c.pmd = vi(params::FmvChPmd, 0, 127);
+    c.lfoWave = vi(params::FmvChLfoWave, 0, 3);
+    c.ams = vi(params::FmvChAms, 0, 3);
+    c.pms = vi(params::FmvChPms, 0, 7);
+    c.deepAm = voice(params::FmvChDeepAm) > 0.5f;
+    c.deepVib = voice(params::FmvChDeepVib) > 0.5f;
+    c.character = voice(params::FmvChCharacter) > 0.5f;
 }
 
 moder::FmSettings ModerProcessor::fmSettings(int slot) const {
@@ -3347,6 +3660,580 @@ void ModerProcessor::loadFmFromState() {
         }
         fmNames_[static_cast<size_t>(s)] = {t.getProperty("dx_name").toString(), t.getProperty("dx_source").toString()};
     }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Spectral store
+
+float ModerProcessor::spectralValue(int slot, int field) const {
+    if (slot < 0 || slot >= params::kNumSlotKeys || field < 0 || field >= params::kNumSpectralFields)
+        return 0.0f;
+    return spectral_[static_cast<size_t>(slot)].v[static_cast<size_t>(field)].load(std::memory_order_relaxed);
+}
+
+void ModerProcessor::setSpectralValue(int slot, int field, float value) {
+    if (slot < 0 || slot >= params::kNumSlotKeys || field < 0 || field >= params::kNumSpectralFields)
+        return;
+    const auto& f = params::spectralFields[field];
+    spectral_[static_cast<size_t>(slot)].v[static_cast<size_t>(field)].store(juce::jlimit(f.min, f.max, value), std::memory_order_relaxed);
+}
+
+float ModerProcessor::lensValue(int slot, int lens, int field) const {
+    if (slot < 0 || slot >= params::kNumSlotKeys || lens < 0 || lens >= moder::kNumSpectralLenses || field < 0 || field >= params::kNumLensFields)
+        return 0.0f;
+    return spectral_[static_cast<size_t>(slot)].lens[static_cast<size_t>(lens)][static_cast<size_t>(field)].load(std::memory_order_relaxed);
+}
+
+void ModerProcessor::setLensValue(int slot, int lens, int field, float value) {
+    if (slot < 0 || slot >= params::kNumSlotKeys || lens < 0 || lens >= moder::kNumSpectralLenses || field < 0 || field >= params::kNumLensFields)
+        return;
+    const auto& f = params::lensFields[field];
+    spectral_[static_cast<size_t>(slot)].lens[static_cast<size_t>(lens)][static_cast<size_t>(field)].store(juce::jlimit(f.min, f.max, value),
+                                                                                                         std::memory_order_relaxed);
+}
+
+moder::SpectralSettings ModerProcessor::spectralSettings(int slot) const {
+    moder::SpectralSettings out;
+    auto v = [&](int f) { return spectralValue(slot, f); };
+    out.play = static_cast<moder::SpectralPlay>(juce::jlimit(0, static_cast<int>(moder::SpectralPlay::Count) - 1, juce::roundToInt(v(params::SpPlay))));
+    out.speed = v(params::SpSpeed);
+    out.loopLength = v(params::SpLoop);
+    out.loopFade = v(params::SpLoopFade);
+    out.jitter = v(params::SpJitter);
+    out.diffuse = v(params::SpDiffuse);
+    out.contrast = v(params::SpContrast);
+    out.tilt = v(params::SpTilt);
+    out.keyTrack = v(params::SpKeyTrack);
+    out.root = juce::roundToInt(v(params::SpRoot));
+    out.stereo = v(params::SpStereo);
+    out.paint = paint_[static_cast<size_t>(slot)].load(std::memory_order_acquire);
+    for (int t = 0; t < moder::kNumLensTypes; ++t)
+        out.paintParam[static_cast<size_t>(t)] = v(params::SpPaintParam + t);
+    for (int l = 0; l < moder::kNumSpectralLenses; ++l) {
+        auto f = [&](int field) { return lensValue(slot, l, field); };
+        auto& lens = out.lenses[static_cast<size_t>(l)];
+        lens.type = static_cast<moder::LensType>(juce::jlimit(0, moder::kNumLensTypes - 1, juce::roundToInt(f(params::LnType))));
+        lens.t0 = f(params::LnT0);
+        lens.t1 = f(params::LnT1);
+        lens.f0 = f(params::LnF0);
+        lens.f1 = f(params::LnF1);
+        lens.amount = f(params::LnAmount);
+        lens.param = f(params::LnParam);
+        lens.feather = f(params::LnFeather);
+        lens.drift = f(params::LnDrift);
+        lens.driftRate = f(params::LnRate);
+        lens.macro = juce::roundToInt(f(params::LnMacro));
+    }
+    return out;
+}
+
+moder::SpectralPaint* ModerProcessor::spectralPaint(int slot, bool create) {
+    if (slot < 0 || slot >= params::kNumSlotKeys)
+        return nullptr;
+    auto& p = paintStore_[static_cast<size_t>(slot)];
+    if (p == nullptr && create) {
+        p = std::make_unique<moder::SpectralPaint>();
+        paint_[static_cast<size_t>(slot)].store(p.get(), std::memory_order_release);
+    }
+    return p.get();
+}
+
+void ModerProcessor::resetSpectral(int slot) {
+    if (auto* paint = spectralPaint(slot, false))
+        paint->clear(-1);
+    for (int f = 0; f < params::kNumSpectralFields; ++f)
+        setSpectralValue(slot, f, params::spectralFields[f].def);
+    for (int l = 0; l < moder::kNumSpectralLenses; ++l)
+        for (int f = 0; f < params::kNumLensFields; ++f)
+            setLensValue(slot, l, f, params::lensFields[f].def);
+}
+
+void ModerProcessor::clearSpectral() {
+    for (int s = 0; s < params::kNumSlotKeys; ++s)
+        resetSpectral(s);
+}
+
+// The spectral store in the state: a SPECTRAL child with one SLOT per slot that differs from the defaults
+// (key, then <field> and lensN_<field> properties for the values that differ).
+void ModerProcessor::saveSpectralToState() {
+    static const juce::Identifier type{"SPECTRAL"}, slotType{"SLOT"};
+    apvts_.state.removeChild(apvts_.state.getChildWithName(type), nullptr);
+    juce::ValueTree root{type};
+    for (int s = 0; s < params::kNumSlotKeys; ++s) {
+        juce::ValueTree t{slotType};
+        for (int f = 0; f < params::kNumSpectralFields; ++f)
+            if (const float v = spectralValue(s, f); !juce::approximatelyEqual(v, params::spectralFields[f].def))
+                t.setProperty(params::spectralFields[f].name, v, nullptr);
+        for (int l = 0; l < moder::kNumSpectralLenses; ++l)
+            for (int f = 0; f < params::kNumLensFields; ++f)
+                if (const float v = lensValue(s, l, f); !juce::approximatelyEqual(v, params::lensFields[f].def))
+                    t.setProperty("lens" + juce::String(l + 1) + "_" + params::lensFields[f].name, v, nullptr);
+        if (const auto* paint = spectralPaint(s, false))
+            for (int lt = 1; lt < moder::kNumLensTypes; ++lt)
+                if ((paint->used.load() >> lt & 1u) != 0) {
+                    juce::MemoryBlock cells(static_cast<size_t>(moder::SpectralPaint::kW * moder::SpectralPaint::kH));
+                    auto* out = static_cast<std::uint8_t*>(cells.getData());
+                    for (int y = 0; y < moder::SpectralPaint::kH; ++y)
+                        for (int x = 0; x < moder::SpectralPaint::kW; ++x)
+                            out[y * moder::SpectralPaint::kW + x] = paint->cell(lt, x, y);
+                    t.setProperty("paint_cells_" + params::lensTypes[lt].toLowerCase(), cells.toBase64Encoding(), nullptr);
+                }
+        if (t.getNumProperties() == 0)
+            continue;
+        t.setProperty("key", s, nullptr);
+        root.appendChild(t, nullptr);
+    }
+    apvts_.state.appendChild(root, nullptr);
+}
+
+void ModerProcessor::loadSpectralFromState() {
+    clearSpectral();
+    for (const auto& t : apvts_.state.getChildWithName("SPECTRAL")) {
+        const int s = t.getProperty("key", -1);
+        if (s < 0 || s >= params::kNumSlotKeys)
+            continue;
+        for (int f = 0; f < params::kNumSpectralFields; ++f)
+            if (const juce::Identifier id{params::spectralFields[f].name}; t.hasProperty(id))
+                setSpectralValue(s, f, t.getProperty(id));
+        for (int l = 0; l < moder::kNumSpectralLenses; ++l)
+            for (int f = 0; f < params::kNumLensFields; ++f)
+                if (const juce::Identifier id{"lens" + juce::String(l + 1) + "_" + params::lensFields[f].name}; t.hasProperty(id))
+                    setLensValue(s, l, f, t.getProperty(id));
+        for (int type = 1; type < moder::kNumLensTypes; ++type) {
+            const juce::Identifier id{"paint_cells_" + params::lensTypes[type].toLowerCase()};
+            juce::MemoryBlock cells;
+            if (!t.hasProperty(id) || !cells.fromBase64Encoding(t.getProperty(id).toString())
+                || cells.getSize() != static_cast<size_t>(moder::SpectralPaint::kW * moder::SpectralPaint::kH))
+                continue;
+            auto* paint = spectralPaint(s, true);
+            const auto* in = static_cast<const std::uint8_t*>(cells.getData());
+            bool any = false;
+            for (size_t i = 0; i < cells.getSize(); ++i) {
+                paint->cells[static_cast<size_t>(type)][i].store(in[i], std::memory_order_relaxed);
+                any = any || in[i] != 0;
+            }
+            if (any)
+                paint->used.fetch_or(1u << type);
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Granular store
+
+float ModerProcessor::granularValue(int slot, int field) const {
+    if (slot < 0 || slot >= params::kNumSlotKeys || field < 0 || field >= params::kNumGranularFields)
+        return 0.0f;
+    return (*granular_)[static_cast<size_t>(slot)][static_cast<size_t>(field)].load(std::memory_order_relaxed);
+}
+
+void ModerProcessor::setGranularValue(int slot, int field, float value) {
+    if (slot < 0 || slot >= params::kNumSlotKeys || field < 0 || field >= params::kNumGranularFields)
+        return;
+    const auto& f = params::granularFields[field];
+    (*granular_)[static_cast<size_t>(slot)][static_cast<size_t>(field)].store(juce::jlimit(f.min, f.max, value), std::memory_order_relaxed);
+}
+
+moder::GranularSettings ModerProcessor::granularSettings(int slot) const {
+    moder::GranularSettings out;
+    auto v = [&](int f) { return granularValue(slot, f); };
+    auto choice = [&](int f, int count) { return juce::jlimit(0, count - 1, juce::roundToInt(v(f))); };
+    out.scan = static_cast<moder::GrainScan>(choice(params::GrScan, static_cast<int>(moder::GrainScan::Count)));
+    out.speed = v(params::GrSpeed);
+    out.loopLength = v(params::GrLoop);
+    out.startRand = v(params::GrStartRand);
+    out.seamFade = v(params::GrXFade);
+    out.sizeMs = v(params::GrSize);
+    out.sizeSync = v(params::GrSizeSync) > 0.5f;
+    out.sizeSixteenths = v(params::GrSizeDiv);
+    out.emit = static_cast<moder::GrainEmit>(choice(params::GrEmit, static_cast<int>(moder::GrainEmit::Count)));
+    out.density = v(params::GrDensity);
+    out.rateSixteenths = v(params::GrRateDiv);
+    out.jitter = v(params::GrJitter);
+    out.maxGrains = juce::roundToInt(v(params::GrMaxGrains));
+    out.spray = v(params::GrSpray);
+    out.pitchRand = v(params::GrPitchRand);
+    out.quant = static_cast<moder::GrainQuant>(choice(params::GrQuant, static_cast<int>(moder::GrainQuant::Count)));
+    out.panRand = v(params::GrPanRand);
+    out.levelRand = v(params::GrLevelRand);
+    out.sizeRand = v(params::GrSizeRand);
+    out.reverse = v(params::GrReverse);
+    out.window = static_cast<moder::GrainWindow>(choice(params::GrWindow, static_cast<int>(moder::GrainWindow::Count)));
+    out.skew = v(params::GrSkew);
+    out.glide = v(params::GrGlide);
+    out.pitch = v(params::GrPitch);
+    out.keyTrack = v(params::GrKeyTrack);
+    out.root = juce::roundToInt(v(params::GrRoot)); // (bpm: set by the audio thread when it copies these)
+    return out;
+}
+
+void ModerProcessor::resetGranular(int slot) {
+    for (int f = 0; f < params::kNumGranularFields; ++f)
+        setGranularValue(slot, f, params::granularFields[f].def);
+}
+
+void ModerProcessor::clearGranular() {
+    for (int s = 0; s < params::kNumSlotKeys; ++s)
+        resetGranular(s);
+}
+
+// The granular store in the state: a GRANULAR child with one SLOT per slot that differs from the defaults (key, then
+// the <field> properties that differ).
+void ModerProcessor::saveGranularToState() {
+    static const juce::Identifier type{"GRANULAR"}, slotType{"SLOT"};
+    apvts_.state.removeChild(apvts_.state.getChildWithName(type), nullptr);
+    juce::ValueTree root{type};
+    for (int s = 0; s < params::kNumSlotKeys; ++s) {
+        juce::ValueTree t{slotType};
+        for (int f = 0; f < params::kNumGranularFields; ++f)
+            if (const float v = granularValue(s, f); !juce::approximatelyEqual(v, params::granularFields[f].def))
+                t.setProperty(params::granularFields[f].name, v, nullptr);
+        if (t.getNumProperties() == 0)
+            continue;
+        t.setProperty("key", s, nullptr);
+        root.appendChild(t, nullptr);
+    }
+    apvts_.state.appendChild(root, nullptr);
+}
+
+void ModerProcessor::loadGranularFromState() {
+    clearGranular();
+    for (const auto& t : apvts_.state.getChildWithName("GRANULAR")) {
+        const int s = t.getProperty("key", -1);
+        if (s < 0 || s >= params::kNumSlotKeys)
+            continue;
+        for (int f = 0; f < params::kNumGranularFields; ++f)
+            if (const juce::Identifier id{params::granularFields[f].name}; t.hasProperty(id))
+                setGranularValue(s, f, t.getProperty(id));
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// WaveChain store
+
+float ModerProcessor::chainValue(int slot, int field) const {
+    if (slot < 0 || slot >= params::kNumSlotKeys || field < 0 || field >= params::kNumChainFields)
+        return 0.0f;
+    return (*chain_)[static_cast<size_t>(slot)].v[static_cast<size_t>(field)].load(std::memory_order_relaxed);
+}
+
+void ModerProcessor::setChainValue(int slot, int field, float value) {
+    if (slot < 0 || slot >= params::kNumSlotKeys || field < 0 || field >= params::kNumChainFields)
+        return;
+    const auto& f = params::chainFields[field];
+    (*chain_)[static_cast<size_t>(slot)].v[static_cast<size_t>(field)].store(juce::jlimit(f.min, f.max, value), std::memory_order_relaxed);
+}
+
+float ModerProcessor::stepValue(int slot, int step, int field) const {
+    if (slot < 0 || slot >= params::kNumSlotKeys || step < 0 || step >= moder::kMaxWaveChainSteps || field < 0 || field >= params::kNumStepFields)
+        return 0.0f;
+    return (*chain_)[static_cast<size_t>(slot)].step[static_cast<size_t>(step)][static_cast<size_t>(field)].load(std::memory_order_relaxed);
+}
+
+void ModerProcessor::setStepValue(int slot, int step, int field, float value) {
+    if (slot < 0 || slot >= params::kNumSlotKeys || step < 0 || step >= moder::kMaxWaveChainSteps || field < 0 || field >= params::kNumStepFields)
+        return;
+    const auto& f = params::stepFields[field];
+    (*chain_)[static_cast<size_t>(slot)].step[static_cast<size_t>(step)][static_cast<size_t>(field)].store(juce::jlimit(f.min, f.max, value),
+                                                                                                      std::memory_order_relaxed);
+}
+
+moder::WaveChainSettings ModerProcessor::waveChainSettings(int slot) const {
+    moder::WaveChainSettings out;
+    auto v = [&](int f) { return chainValue(slot, f); };
+    out.numSteps = juce::jlimit(1, moder::kMaxWaveChainSteps, juce::roundToInt(v(params::ChSteps)));
+    out.play = static_cast<moder::WaveChainPlay>(juce::jlimit(0, static_cast<int>(moder::WaveChainPlay::Count) - 1, juce::roundToInt(v(params::ChPlay))));
+    out.loopStart = juce::roundToInt(v(params::ChLoopStart));
+    out.loopEnd = juce::roundToInt(v(params::ChLoopEnd));
+    out.sync = v(params::ChSync) > 0.5f;
+    out.rate = v(params::ChRate);
+    for (int k = 0; k < out.numSteps; ++k) {
+        auto f = [&](int field) { return stepValue(slot, k, field); };
+        auto& st = out.steps[static_cast<size_t>(k)];
+        st.source = juce::roundToInt(f(params::StSource));
+        st.seconds = f(params::StSeconds);
+        st.sixteenths = f(params::StSixteenths);
+        st.fade = f(params::StFade);
+        st.level = f(params::StLevel);
+        st.pan = f(params::StPan);
+        st.semitones = juce::roundToInt(f(params::StSemis));
+        st.cents = f(params::StCents);
+        st.keyTrack = f(params::StKeyTrack) > 0.5f;
+        st.fixedKey = juce::roundToInt(f(params::StKey));
+        st.start = f(params::StStart);
+    }
+    return out;
+}
+
+juce::StringArray ModerProcessor::waveChainSources(int slot) const {
+    if (slot < 0 || slot >= params::kNumSlotKeys)
+        return {};
+    return (*chain_)[static_cast<size_t>(slot)].sources;
+}
+
+int ModerProcessor::addWaveChainSource(int slot, const juce::File& file) {
+    if (slot < 0 || slot >= params::kNumSlotKeys || file == juce::File{})
+        return -1;
+    auto& c = (*chain_)[static_cast<size_t>(slot)];
+    const auto stored = storedPath(file);
+    if (const int existing = c.sources.indexOf(stored); existing >= 0)
+        return existing; // one entry per file: steps share it
+    if (c.sources.size() >= moder::kMaxWaveChainSources)
+        return -1;
+    c.sources.add(stored);
+    requestWaveChainSources(slot);
+    return c.sources.size() - 1;
+}
+
+void ModerProcessor::replaceWaveChainSource(int slot, int index, const juce::File& file) {
+    if (slot < 0 || slot >= params::kNumSlotKeys || file == juce::File{})
+        return;
+    auto& c = (*chain_)[static_cast<size_t>(slot)];
+    if (index < 0 || index >= c.sources.size())
+        return;
+    c.sources.set(index, storedPath(file));
+    requestWaveChainSources(slot);
+}
+
+void ModerProcessor::removeWaveChainSource(int slot, int index) {
+    if (slot < 0 || slot >= params::kNumSlotKeys)
+        return;
+    auto& c = (*chain_)[static_cast<size_t>(slot)];
+    if (index < 0 || index >= c.sources.size())
+        return;
+    c.sources.remove(index);
+    for (int k = 0; k < moder::kMaxWaveChainSteps; ++k) {
+        const int src = juce::roundToInt(stepValue(slot, k, params::StSource));
+        if (src == index)
+            setStepValue(slot, k, params::StSource, -1.0f);
+        else if (src > index)
+            setStepValue(slot, k, params::StSource, static_cast<float>(src - 1));
+    }
+    requestWaveChainSources(slot);
+}
+
+void ModerProcessor::copyStep(int slot, int from, int to) {
+    for (int f = 0; f < params::kNumStepFields; ++f)
+        setStepValue(slot, to, f, stepValue(slot, from, f));
+}
+
+void ModerProcessor::insertWaveChainStep(int slot, int at) {
+    const int n = juce::roundToInt(chainValue(slot, params::ChSteps));
+    if (n >= moder::kMaxWaveChainSteps)
+        return;
+    at = juce::jlimit(0, n, at);
+    for (int k = n; k > at; --k)
+        copyStep(slot, k - 1, k);
+    if (at > 0)
+        copyStep(slot, at - 1, at); // a copy of the step before it
+    setChainValue(slot, params::ChSteps, static_cast<float>(n + 1));
+    // The loop range keeps covering the same steps
+    const int ls = juce::roundToInt(chainValue(slot, params::ChLoopStart)), le = juce::roundToInt(chainValue(slot, params::ChLoopEnd));
+    if (ls >= at && at > 0)
+        setChainValue(slot, params::ChLoopStart, static_cast<float>(ls + 1));
+    if (le >= at - 1)
+        setChainValue(slot, params::ChLoopEnd, static_cast<float>(le + 1));
+}
+
+void ModerProcessor::removeWaveChainStep(int slot, int at) {
+    const int n = juce::roundToInt(chainValue(slot, params::ChSteps));
+    if (n <= 1 || at < 0 || at >= n)
+        return;
+    for (int k = at; k < n - 1; ++k)
+        copyStep(slot, k + 1, k);
+    for (int f = 0; f < params::kNumStepFields; ++f)
+        setStepValue(slot, n - 1, f, params::stepFields[f].def);
+    setChainValue(slot, params::ChSteps, static_cast<float>(n - 1));
+    const int ls = juce::roundToInt(chainValue(slot, params::ChLoopStart)), le = juce::roundToInt(chainValue(slot, params::ChLoopEnd));
+    if (ls > at)
+        setChainValue(slot, params::ChLoopStart, static_cast<float>(ls - 1));
+    if (le >= at && le > 0)
+        setChainValue(slot, params::ChLoopEnd, static_cast<float>(le - 1));
+}
+
+void ModerProcessor::moveWaveChainStep(int slot, int from, int to) {
+    const int n = juce::roundToInt(chainValue(slot, params::ChSteps));
+    if (from < 0 || from >= n || to < 0 || to >= n || from == to)
+        return;
+    std::array<float, params::kNumStepFields> held{};
+    for (int f = 0; f < params::kNumStepFields; ++f)
+        held[static_cast<size_t>(f)] = stepValue(slot, from, f);
+    const int dir = to > from ? 1 : -1;
+    for (int k = from; k != to; k += dir)
+        copyStep(slot, k + dir, k);
+    for (int f = 0; f < params::kNumStepFields; ++f)
+        setStepValue(slot, to, f, held[static_cast<size_t>(f)]);
+}
+
+void ModerProcessor::resetWaveChain(int slot) {
+    if (slot < 0 || slot >= params::kNumSlotKeys)
+        return;
+    for (int f = 0; f < params::kNumChainFields; ++f)
+        setChainValue(slot, f, params::chainFields[f].def);
+    for (int k = 0; k < moder::kMaxWaveChainSteps; ++k)
+        for (int f = 0; f < params::kNumStepFields; ++f)
+            setStepValue(slot, k, f, params::stepFields[f].def);
+    (*chain_)[static_cast<size_t>(slot)].sources.clear();
+    requestWaveChainSources(slot); // the loader drops what the slot played
+}
+
+void ModerProcessor::clearWaveChain() {
+    for (int s = 0; s < params::kNumSlotKeys; ++s)
+        resetWaveChain(s);
+}
+
+void ModerProcessor::requestWaveChainSources(int slot) {
+    if (slot < 0 || slot >= params::kNumSlotKeys)
+        return;
+    std::vector<std::optional<moder::SampleMap>> maps;
+    std::vector<std::string> tables, names;
+    for (const auto& stored : (*chain_)[static_cast<size_t>(slot)].sources) {
+        const auto file = resolveStoredPath(stored);
+        names.push_back(file.getFileNameWithoutExtension().toStdString());
+        if (isWaveChainOscillator(file)) {
+            tables.push_back(file.getFullPathName().toStdString());
+            maps.emplace_back(); // (unused: the table plays)
+            continue;
+        }
+        tables.emplace_back();
+        if (file.hasFileExtension("sfz")) {
+            maps.push_back(moder::readSfz(file.getFullPathName().toStdString()));
+            continue;
+        }
+        moder::SampleMap map; // a plain sample: one zone over every key, rooted at C4
+        map.name = names.back();
+        moder::MapSample sample;
+        sample.path = file.getFullPathName().toStdString();
+        map.samples.push_back(sample);
+        map.zones.push_back(moder::MapZone{});
+        maps.push_back(std::move(map));
+    }
+    sources_.requestWaveChain(slot, std::move(maps), std::move(tables), std::move(names));
+}
+
+void ModerProcessor::auditionWaveChainStep(int slot, int step) {
+    auditionSlot_.store(slot, std::memory_order_relaxed);
+    auditionStep_.store(step, std::memory_order_relaxed);
+    auditionGen_.fetch_add(1, std::memory_order_release);
+}
+
+void ModerProcessor::renderAudition(int numSamples) {
+    auto& a = *audition_;
+    if (const auto gen = auditionGen_.load(std::memory_order_acquire); gen != a.seen) {
+        a.seen = gen;
+        a.slot = auditionSlot_.load(std::memory_order_relaxed);
+        const int k = auditionStep_.load(std::memory_order_relaxed);
+        a.active = false;
+        if (a.slot >= 0 && a.slot < SourceManager::kNumSlots && k >= 0 && k < moder::kMaxWaveChainSteps) {
+            const auto full = waveChainSettings(a.slot);
+            a.set = full;
+            a.set.steps[0] = full.steps[static_cast<size_t>(k)];
+            a.set.steps[0].fade = 0.0f;
+            a.set.numSteps = 1;
+            a.set.play = moder::WaveChainPlay::Once;
+            a.set.loopStart = a.set.loopEnd = 0;
+            a.set.bpm = synthParams_.bpm;
+            a.voice.noteOn(); // (what still sounds from the last audition fades out under the new one)
+            a.elapsed = 0.0;
+            a.gain = 1.0f;
+            // An oscillator would ring on: it lasts the step; a sample plays out (capped)
+            const auto* chain = sources_.getWaveChain(a.slot);
+            const int src = a.set.steps[0].source;
+            const bool osc = chain != nullptr && chain->table(src) != nullptr;
+            a.limit = osc ? std::max(0.15, full.stepSeconds(k)) : 8.0;
+            a.active = src >= 0;
+        }
+    }
+    if (!a.active)
+        return;
+    const auto* chain = sources_.getWaveChain(a.slot);
+    if (chain == nullptr) {
+        a.active = false;
+        return;
+    }
+    if (static_cast<int>(a.left.size()) < numSamples) {
+        a.left.resize(static_cast<size_t>(numSamples)); // (only if the host breaks its block size)
+        a.right.resize(static_cast<size_t>(numSamples));
+    }
+    std::fill_n(a.left.begin(), numSamples, 0.0f);
+    std::fill_n(a.right.begin(), numSamples, 0.0f);
+    moder::WaveChainChunk c;
+    c.playedNote = 60.0;
+    c.sampleRate = getSampleRate() > 0.0 ? getSampleRate() : 48000.0;
+    c.levelStart = c.levelEnd = 0.7f;
+    a.voice.render(*chain, a.set, c, a.left.data(), a.right.data(), nullptr, numSamples);
+    const double block = numSamples / c.sampleRate;
+    // Past the limit: a 10 ms fade out (whatever the block size), then stop
+    if (a.elapsed + block >= a.limit) {
+        const float step = static_cast<float>(1.0 / (0.010 * c.sampleRate));
+        const int from = std::clamp(static_cast<int>((a.limit - a.elapsed) * c.sampleRate), 0, numSamples);
+        for (int i = from; i < numSamples; ++i) {
+            a.gain = std::max(0.0f, a.gain - step);
+            a.left[static_cast<size_t>(i)] *= a.gain;
+            a.right[static_cast<size_t>(i)] *= a.gain;
+        }
+        if (a.gain <= 0.0f)
+            a.active = false;
+    }
+    a.elapsed += block;
+    mainBuffer_.addFrom(0, 0, a.left.data(), numSamples);
+    mainBuffer_.addFrom(1, 0, a.right.data(), numSamples);
+    if (a.voice.idle())
+        a.active = false;
+}
+
+bool ModerProcessor::isWaveChainOscillator(const juce::File& file) {
+    // Wavetables and single cycles play as oscillators: a folder (one frame per file), or a .wav under Wavetables
+    return file.isDirectory() || (file.hasFileExtension("wav") && file.isAChildOf(wavetableRoot()));
+}
+
+// The chain store in the state: a WAVECHAIN child with one SLOT per slot that differs from the defaults (key, the
+// <field> and s<step>_<field> properties that differ, a SOURCE child per source with its stored path).
+void ModerProcessor::saveWaveChainToState() {
+    static const juce::Identifier type{"WAVECHAIN"}, slotType{"SLOT"}, sourceType{"SOURCE"}, pathId{"path"};
+    apvts_.state.removeChild(apvts_.state.getChildWithName(type), nullptr);
+    juce::ValueTree root{type};
+    for (int s = 0; s < params::kNumSlotKeys; ++s) {
+        juce::ValueTree t{slotType};
+        for (int f = 0; f < params::kNumChainFields; ++f)
+            if (const float v = chainValue(s, f); !juce::approximatelyEqual(v, params::chainFields[f].def))
+                t.setProperty(params::chainFields[f].name, v, nullptr);
+        for (int k = 0; k < moder::kMaxWaveChainSteps; ++k)
+            for (int f = 0; f < params::kNumStepFields; ++f)
+                if (const float v = stepValue(s, k, f); !juce::approximatelyEqual(v, params::stepFields[f].def))
+                    t.setProperty("s" + juce::String(k + 1) + "_" + params::stepFields[f].name, v, nullptr);
+        for (const auto& path : (*chain_)[static_cast<size_t>(s)].sources) {
+            juce::ValueTree src{sourceType};
+            src.setProperty(pathId, path, nullptr);
+            t.appendChild(src, nullptr);
+        }
+        if (t.getNumProperties() == 0 && t.getNumChildren() == 0)
+            continue;
+        t.setProperty("key", s, nullptr);
+        root.appendChild(t, nullptr);
+    }
+    apvts_.state.appendChild(root, nullptr);
+}
+
+void ModerProcessor::loadWaveChainFromState() {
+    clearWaveChain();
+    for (const auto& t : apvts_.state.getChildWithName("WAVECHAIN")) {
+        const int s = t.getProperty("key", -1);
+        if (s < 0 || s >= params::kNumSlotKeys)
+            continue;
+        for (int f = 0; f < params::kNumChainFields; ++f)
+            if (const juce::Identifier id{params::chainFields[f].name}; t.hasProperty(id))
+                setChainValue(s, f, t.getProperty(id));
+        for (int k = 0; k < moder::kMaxWaveChainSteps; ++k)
+            for (int f = 0; f < params::kNumStepFields; ++f)
+                if (const juce::Identifier id{"s" + juce::String(k + 1) + "_" + params::stepFields[f].name}; t.hasProperty(id))
+                    setStepValue(s, k, f, t.getProperty(id));
+        for (const auto& src : t)
+            if (src.hasType("SOURCE") && (*chain_)[static_cast<size_t>(s)].sources.size() < moder::kMaxWaveChainSources)
+                (*chain_)[static_cast<size_t>(s)].sources.add(src.getProperty("path").toString());
+    }
+    for (int s = 0; s < params::kNumSlotKeys; ++s)
+        requestWaveChainSources(s);
 }
 
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter() {

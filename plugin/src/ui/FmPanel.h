@@ -11,26 +11,6 @@
 namespace moder
 {
 
-/** Binds a slider or a toggle to one operator setting of an FM slot (the processor's FM store, not a host
-    parameter): range, default and value text come from the field's template; the control follows the store
-    (presets) and writes it back. */
-class FmBinding final : private juce::Timer
-{
-public:
-    FmBinding (ModerProcessor&, int slotKey, int op, int field, juce::Slider&);
-    FmBinding (ModerProcessor&, int slotKey, int op, int field, juce::Button&);
-    ~FmBinding() override { stopTimer(); }
-
-private:
-    void timerCallback() override;
-
-    ModerProcessor& processor;
-    const int slot, op, field;
-    juce::Slider* slider = nullptr;
-    juce::Button* button = nullptr;
-    bool updating = false;
-};
-
 /** The FM routing as a matrix (FM8 style): a row per operator (the modulator), a column per operator it
     modulates, then OUT (how much of it is heard). The diagonal is the operator's self-feedback. Drag a cell
     up / down to set it, double-click to toggle it between off and full; click a row's number to edit that operator. */
@@ -66,8 +46,8 @@ private:
     float dragStart = 0.0f;
 };
 
-/** A DX7 operator envelope (DX7 mode): the four levels and rates as a curve with four handles. Drag a handle
-    up / down for its level, left / right for its rate (right = slower); double-click resets it. */
+/** A 6-op classic envelope: the four levels and rates as a curve with four handles. Drag a handle up / down for
+    its level, left / right for its rate (right = slower); double-click resets it. op -1: the voice's pitch envelope. */
 class DxEnvelopeEditor final : public juce::Component, public juce::SettableTooltipClient
 {
 public:
@@ -87,6 +67,10 @@ private:
     std::array<juce::Point<float>, 5> handles() const;
     int handleAt (juce::Point<float>) const;   // 1..4, -1 = none
     std::array<std::uint8_t, 4> rates() const, levels() const;
+    int field (bool rate, int i) const;
+    float get (int field) const;
+    void set (int field, float);
+    float defaultOf (int field) const;
 
     ModerProcessor& processor;
     const int slot, op;
@@ -114,39 +98,34 @@ private:
     const juce::Colour accent;
     juce::String shownName;
     bool shownDx = false;
+    int shownModel = 0;
 };
 
-/** The selected operator's settings: tabs 1..6 (a dot on operators that are heard or modulate), then
-    Ratio / Fine / Fixed + Hz / Detune / Level / Velocity / Key Scale and its envelope A H D S R.
-    In DX7 mode: Ratio / Fine / Hz / Detune / Output / Velocity / Amp Mod / Rate Scale and the DX7 envelope. */
-class FmOperatorPanel final : public juce::Component
+/** The FM slot's summary in the slot card: the engine, the voice, each operator as a small column (ratio, level,
+    carrier or modulator). Click (or OPEN EDITOR) opens the FM editor card on the chosen operator. */
+class FmOperatorPanel final : public juce::Component, public juce::SettableTooltipClient
 {
 public:
     FmOperatorPanel (ModerProcessor&, int slotKey, juce::Colour accent);
 
     void paint (juce::Graphics&) override;
     void resized() override;
-    void refresh();   // badges, Fixed state (editor timer)
+    void mouseUp (const juce::MouseEvent&) override;
+    void refresh();   // repaints when the summary changed (editor timer)
 
     void setOperator (int op);
     int getOperator() const { return op; }
     std::function<void (int)> onOperatorChanged;
 
 private:
-    void rebuild();
+    juce::String summaryKey() const;
 
     ModerProcessor& processor;
     const int slot;
     const juce::Colour accent;
-    int op = -1;
-    TabBar tabs;
-    juce::ToggleButton fixed { "FIXED" };
-    std::shared_ptr<void> fixedBinding;
-    std::vector<std::unique_ptr<Knob>> knobs;   // by kFields order (kDxFields in DX7 mode)
-    std::unique_ptr<DxEnvelopeEditor> dxEnv;
-    juce::Rectangle<int> envArea, titleArea;
-    int shownFixed = -1;
-    bool dxMode = false;
+    int op = 0;
+    juce::TextButton open { "OPEN EDITOR" };
+    juce::String shown;
 };
 
 } // namespace moder

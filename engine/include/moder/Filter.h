@@ -93,6 +93,11 @@ public:
     // A/B switch for tests: false keeps every type at the base rate.
     void setOversamplingAllowed(bool allowed) noexcept { oversamplingAllowed_ = allowed; }
 
+    // For displays: the small-signal impulse response of a fresh filter (mono, no noise, key tracking off),
+    // with the resonance held just short of self-oscillation so the drawn curve stays finite.
+    // Not real-time safe (allocates the comb lines).
+    static void impulseResponse(const FilterSettings&, double sampleRate, float* out, int numSamples);
+
 private:
     struct Svf {
         double k = 1.414, a1 = 0, a2 = 0, a3 = 0;

@@ -7,6 +7,7 @@
 
 #include "SourceManager.h"
 #include "moder/Dx7.h"
+#include "moder/FmImport.h"
 #include "moder/Sculpt.h"
 #include "moder/ArpSeq.h"
 #include "moder/Synth.h"
@@ -86,6 +87,53 @@ public:
     std::shared_ptr<const moder::Wavetable> slotTableForDisplay(int slot) const;
     // The slot's loaded multisample (null unless it's a Multisample slot with one loaded).
     std::shared_ptr<const moder::Multisample> slotMultisampleForDisplay(int slot) const;
+    // The slot's analysed spectral source (null unless it's a Spectral slot with one loaded).
+    std::shared_ptr<const moder::SpectralSource> slotSpectralForDisplay(int slot) const;
+
+    // Spectral slots: scan and lens settings (params::SpectralField / LensField, plain values in the fields' ranges).
+    // Not host parameters; saved in the state. Reads from any thread, writes from the message thread.
+    float spectralValue(int slot, int field) const;
+    void setSpectralValue(int slot, int field, float value);
+    float lensValue(int slot, int lens, int field) const;
+    void setLensValue(int slot, int lens, int field, float value);
+    moder::SpectralSettings spectralSettings(int slot) const;
+    // Painted effects (message thread): the slot's paint, made on first use when `create` (else null if none yet).
+    // Stays allocated while the processor lives, so the audio thread may keep its pointer.
+    moder::SpectralPaint* spectralPaint(int slot, bool create);
+    void resetSpectral(int slot); // every setting back to its default, lenses off
+
+    // WaveChain slots: the sources (stored paths, see storedPath), play settings (params::ChainField) and steps
+    // (params::StepField, plain values in the fields' ranges). Not host parameters; saved in the state.
+    // Values: reads from any thread, writes from the message thread. Sources and step edits: message thread.
+    float chainValue(int slot, int field) const;
+    void setChainValue(int slot, int field, float value);
+    float stepValue(int slot, int step, int field) const;
+    void setStepValue(int slot, int step, int field, float value);
+    moder::WaveChainSettings waveChainSettings(int slot) const;
+    juce::StringArray waveChainSources(int slot) const;
+    int addWaveChainSource(int slot, const juce::File& file);  // its index, or -1 if the chain has kMaxWaveChainSources
+    void replaceWaveChainSource(int slot, int index, const juce::File& file);
+    void removeWaveChainSource(int slot, int index);           // its steps become rests, later sources move down one
+    void insertWaveChainStep(int slot, int at);                // a copy of the step before it (or the first), if not full
+    void removeWaveChainStep(int slot, int at);                // keeps at least one step
+    void moveWaveChainStep(int slot, int from, int to);
+    void resetWaveChain(int slot);                             // no sources, one step, default settings
+    // Plays step `step` on its own, dry (key-tracked: as C4; fixed: its own note); step -1 stops. Message thread.
+    void auditionWaveChainStep(int slot, int step);
+    // Whether a chain source file plays as an oscillator (a wavetable folder, or a single cycle / wavetable .wav under
+    // wavetableRoot()) rather than as a sample.
+    static bool isWaveChainOscillator(const juce::File& file);
+    // The slot's loaded chain (null unless it's a WaveChain slot with sources loaded).
+    std::shared_ptr<const moder::WaveChain> slotWaveChainForDisplay(int slot) const;
+
+    // Granular slots: the cloud settings (params::GranularField, plain values in the fields' ranges). Not host
+    // parameters; saved in the state. Reads from any thread, writes from the message thread.
+    float granularValue(int slot, int field) const;
+    void setGranularValue(int slot, int field, float value);
+    moder::GranularSettings granularSettings(int slot) const;
+    void resetGranular(int slot); // every setting back to its default
+    // The slot's loaded source (null unless it's a Granular slot with one loaded).
+    std::shared_ptr<const moder::GranularSource> slotGranularForDisplay(int slot) const;
 
     // Multisample slots: the zone map the slot plays, saved in the state (an .sfz is only read into one). Sample paths
     // are as stored ("@presets/..." or absolute; see storedPath / resolveStoredPath). nullopt: the slot has none.
@@ -137,6 +185,17 @@ public:
     // voice (DX7 mode on, Amount / Feedback at 100 %); with `fitAmpEnvelope` the oscillator's amp envelope is
     // opened up (instant attack, full sustain, a release as long as the voice's) so it doesn't cut the voice short.
     void loadDxVoice(int slot, const moder::dx7::VoiceData& voice, const juce::String& source, bool fitAmpEnvelope);
+    // Chip patches (4-op / 2-op): voice mode on the patch's own engine model, its registers in the chip fields; the
+    // classic fields get the patch's 6-op approximation, so switching the model to 6-op Classic plays that.
+    void loadChipVoice(int slot, const moder::fmimport::ChipPatch& patch, const juce::String& source, bool fitAmpEnvelope);
+    // The voice mode engine model (params::fmModels order). Classic <-> chip keeps each side's own fields (a classic
+    // voice's chip fields are filled at load); chip <-> chip converts the registers between the models' scales.
+    moder::FmChipModel fmModel(int slot) const {
+        return static_cast<moder::FmChipModel>(juce::jlimit(0, 3, juce::roundToInt(fmVoiceValue(slot, params::FmvModel))));
+    }
+    void setFmModel(int slot, moder::FmChipModel model);
+    void setChipFields(int slot, int op, const moder::FmOperator::Chip&);
+    moder::FmOperator::Chip chipFields(int slot, int op) const;
     // Leaves DX7 mode (the routing and ratios stay; levels and envelopes go back to moder's own).
     void leaveDxMode(int slot);
     // The loaded DX7 voice's name and where it came from (empty when none / edited away from DX7 mode).
@@ -320,6 +379,62 @@ private:
     void saveFmToState();
     void loadFmFromState();
     void readFm(int slot, moder::FmSettings& out) const;
+
+    // The spectral slots' own store (see spectralValue), by slot key.
+    struct SpectralStore {
+        std::array<std::atomic<float>, params::kNumSpectralFields> v{};
+        std::array<std::array<std::atomic<float>, params::kNumLensFields>, moder::kNumSpectralLenses> lens{};
+    };
+    std::array<SpectralStore, SourceManager::kNumSlots> spectral_{};
+    std::array<moder::SpectralSettings, SourceManager::kNumSlots> spectralLive_{}; // audio thread: what the slots play
+    std::array<std::unique_ptr<moder::SpectralPaint>, SourceManager::kNumSlots> paintStore_{};    // message thread
+    std::array<std::atomic<const moder::SpectralPaint*>, SourceManager::kNumSlots> paint_{};      // what the audio thread reads
+    void clearSpectral();
+    void saveSpectralToState();
+    void loadSpectralFromState();
+    void requestSpectralSource(int slot);
+
+    // The granular slots' own store (see granularValue), by slot key.
+    // (on the heap, as the chain store: the processor is already large, and hosts / tests may keep it on the stack)
+    using GranularStore = std::array<std::array<std::atomic<float>, params::kNumGranularFields>, SourceManager::kNumSlots>;
+    std::unique_ptr<GranularStore> granular_ = std::make_unique<GranularStore>();
+    std::unique_ptr<std::array<moder::GranularSettings, SourceManager::kNumSlots>> granularLive_ =
+        std::make_unique<std::array<moder::GranularSettings, SourceManager::kNumSlots>>(); // audio thread: what the slots play
+    void clearGranular();
+    void saveGranularToState();
+    void loadGranularFromState();
+    void requestGranularSource(int slot);
+
+    // The WaveChain slots' own store (see chainValue), by slot key.
+    struct ChainStore {
+        std::array<std::atomic<float>, params::kNumChainFields> v{};
+        std::array<std::array<std::atomic<float>, params::kNumStepFields>, moder::kMaxWaveChainSteps> step{};
+        juce::StringArray sources; // message thread
+    };
+    // On the heap (~200 KB): the processor is already large, and hosts / tests may keep it on the stack
+    std::unique_ptr<std::array<ChainStore, SourceManager::kNumSlots>> chain_ = std::make_unique<std::array<ChainStore, SourceManager::kNumSlots>>();
+    std::unique_ptr<std::array<moder::WaveChainSettings, SourceManager::kNumSlots>> chainLive_ =
+        std::make_unique<std::array<moder::WaveChainSettings, SourceManager::kNumSlots>>(); // audio thread: what the slots play
+    // The editor's step audition: one step, dry, straight to the output (audio thread state on the heap)
+    struct ChainAudition {
+        moder::WaveChainVoice voice;
+        moder::WaveChainSettings set;
+        std::vector<float> left, right;
+        std::uint32_t seen = 0;
+        int slot = -1;
+        bool active = false;
+        double elapsed = 0.0, limit = 0.0; // seconds
+        float gain = 1.0f;                 // the stop fade
+    };
+    std::unique_ptr<ChainAudition> audition_ = std::make_unique<ChainAudition>();
+    std::atomic<std::uint32_t> auditionGen_{0};
+    std::atomic<int> auditionSlot_{-1}, auditionStep_{-1};
+    void renderAudition(int numSamples); // adds into mainBuffer_
+    void clearWaveChain();
+    void saveWaveChainToState();
+    void loadWaveChainFromState();
+    void requestWaveChainSources(int slot);
+    void copyStep(int slot, int from, int to);
 
     // Spectral stages (Hollow, Tilt, ...) are baked into a copy of the slot's source on SourceManager's
     // worker thread. This message-thread timer watches the parameters and asks for a re-bake on change.

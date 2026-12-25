@@ -7,7 +7,10 @@ add_library(moder_engine STATIC
     src/Warp.cpp
     src/Sculpt.cpp
     src/AnalogModels.cpp
-    src/Filter.cpp)
+    src/Filter.cpp
+    src/Spectral.cpp
+    src/WaveChain.cpp
+    src/Granular.cpp)
 
 target_include_directories(moder_engine PUBLIC include)
 target_compile_features(moder_engine PUBLIC cxx_std_20)

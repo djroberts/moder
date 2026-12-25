@@ -6,12 +6,14 @@
 #include <juce_graphics/juce_graphics.h>
 
 #include "moder/Dx7.h"
+#include "moder/FmImport.h"
 
 #include <atomic>
 #include <memory>
 #include <vector>
 
-/** The DX7 voice library: every voice in the sysex folder chosen in Settings, scanned on a background thread
+/** The FM library: every voice in the folder chosen in Settings (6-op sysex banks .syx / .dx7, and 4-op patch
+    files .opm / .tfi / .vgi converted by moder::fmimport), scanned on a background thread
     and cached (so the next start only rereads files that changed). Shared by every plugin instance in the
     process (juce::SharedResourcePointer<DxLibrary>); settings, favourites and the cache live in the user's
     application data folder (Moder/), shared across processes too.
@@ -38,7 +40,9 @@ public:
         int category = Other;
         int copies = 1;         // how often the same voice appears in the library
         std::uint64_t hash = 0;
-        moder::dx7::VoiceData data{};
+        moder::dx7::VoiceData data{};   // 6-op voice (for chip patches: their classic approximation)
+        bool isChip = false;             // a 4-op / 2-op chip patch (chip below), played on its chip model
+        moder::fmimport::ChipPatch chip;
         juce::String searchText; // lower case: name, bank, folder, category
     };
     using VoiceList = std::vector<Voice>;
@@ -57,6 +61,11 @@ public:
     bool auditionOnSelect() const;
     void setAuditionOnSelect(bool);
 
+    // An extra folder of samples (.wav etc., and .sfz) offered by the granular and spectral load menus
+    // (not scanned; "" = none). Stored in the same settings file.
+    juce::File sampleFolder() const;
+    void setSampleFolder(const juce::File&); // juce::File() clears it
+
     // A snapshot of the library (cheap to copy, never changes; a new one replaces it after a scan). Any thread.
     std::shared_ptr<const VoiceList> voices() const;
     int numFiles() const { return numFiles_.load(); }
@@ -71,7 +80,9 @@ public:
     void addRecent(std::uint64_t hash);
 
     // Reads a voice's data from its file (or the cache); false if it is gone.
-    static bool readFile(const juce::File&, std::vector<moder::dx7::VoiceData>& out);
+    // `chips` (optional): per voice, the native chip patch (packed; all zero for 6-op sysex voices).
+    static bool readFile(const juce::File&, std::vector<moder::dx7::VoiceData>& out,
+                         std::vector<moder::fmimport::Packed>* chips = nullptr);
 
 private:
     void run() override;
@@ -85,6 +96,7 @@ private:
         juce::String path; // relative
         juce::int64 modified = 0, size = 0;
         std::vector<moder::dx7::VoiceData> voices;
+        std::vector<moder::fmimport::Packed> chips; // empty, or one per voice
     };
 
     std::unique_ptr<juce::PropertiesFile> props_;

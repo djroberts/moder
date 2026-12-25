@@ -5,9 +5,13 @@
 #include "../plugin/src/Parameters.h"
 #include "../plugin/src/PluginEditor.h"
 #include "../plugin/src/PluginProcessor.h"
+#include "../plugin/src/ui/FmEditor.h"
 #include "../plugin/src/ui/FmPanel.h"
+#include "../plugin/src/ui/GranularEditor.h"
 #include "../plugin/src/ui/SculptEditor.h"
+#include "../plugin/src/ui/SpectralEditor.h"
 #include "../plugin/src/ui/TabBar.h"
+#include "../plugin/src/ui/WaveChainEditor.h"
 #include "../plugin/src/ui/ZoneEditor.h"
 
 #include <juce_events/juce_events.h>
@@ -34,6 +38,20 @@ constexpr int kBlock = 256;
 void setParam(ModerProcessor& p, const juce::String& id, float plainValue) {
     auto* param = p.state().getParameter(id);
     param->setValueNotifyingHost(param->convertTo0to1(plainValue));
+}
+
+// Every lane level (slot sends, voice sends, lane volumes) to 100 %: the defaults are 50 %, which these
+// level-threshold tests predate.
+void unityLanes(ModerProcessor& p) {
+    for (int l = 0; l < params::kNumLanes; ++l) {
+        for (int o = 1; o <= params::kNumOscs; ++o) {
+            setParam(p, params::oscSendId(o, l), 1.0f);
+            for (int s = 0; s < moder::kNumGeneratorSlots; ++s)
+                setParam(p, params::slotSendId(o, s, l), 1.0f);
+        }
+        for (int path = 0; path < params::kNumPaths; ++path)
+            setParam(p, params::laneId(path, l, "volume"), 1.0f);
+    }
 }
 
 // Inserts (not host parameters): the k-th insert of a lane (or its last one, if it has fewer)
@@ -100,6 +118,7 @@ int main() {
     ModerProcessor p;
     p.setRateAndBufferSizeDetails(48000.0, kBlock);
     p.prepareToPlay(48000.0, kBlock);
+    unityLanes(p);
 
     std::puts("default patch (slot 1 basic saw) makes sound");
     float peak = play(p, 50);
@@ -135,6 +154,7 @@ int main() {
         ModerProcessor w;
         w.setRateAndBufferSizeDetails(48000.0, kBlock);
         w.prepareToPlay(48000.0, kBlock);
+        unityLanes(w);
         setParam(w, params::slotId(1, 0, "type"), params::TypeWavetable);
         w.setSlotSource(0, ModerProcessor::SourceKind::Wavetable, akwf.getChildFile("AKWF_0001/AKWF_0051.wav"));
         CHECK(w.slotSource(0, ModerProcessor::SourceKind::Wavetable) == akwf.getChildFile("AKWF_0001"), "source %s",
@@ -282,6 +302,301 @@ int main() {
         }
     }
 
+    std::puts("spectral slot: an .sfz and a plain sample resynthesise, lenses and settings survive the state, the editor draws");
+    {
+        const auto strings = juce::File(MODER_TEST_PRESETS_DIR).getChildFile("Multisamples/Strings");
+        using K = ModerProcessor::SourceKind;
+        auto mp = std::make_unique<ModerProcessor>();
+        auto& m = *mp;
+        m.setRateAndBufferSizeDetails(48000.0, kBlock);
+        m.prepareToPlay(48000.0, kBlock);
+        setParam(m, params::slotId(1, 0, "type"), params::TypeSpectral);
+        CHECK(play(m, 10) == 0.0f, "silent before a source is loaded");
+        m.setSlotSource(0, K::Spectral, strings.getChildFile("humana.sfz"));
+        CHECK(waitFor(m, 0, K::Spectral), "%s", m.slotStatus(0, K::Spectral).error.c_str());
+        CHECK(m.slotStatus(0, K::Spectral).regions == 7, "zones %d", m.slotStatus(0, K::Spectral).regions);
+        CHECK(play(m, 60, 60) > 0.01f, "spectral .sfz plays");
+
+        // A plain sample (one of the strings' files) with a lens constellation
+        const auto map = moder::readSfz(strings.getChildFile("humana.sfz").getFullPathName().toStdString());
+        const auto wav = map ? juce::File(juce::String(map->samples[3].path)) : juce::File{};
+        m.setSlotSource(0, K::Spectral, wav);
+        CHECK(waitFor(m, 0, K::Spectral), "%s", m.slotStatus(0, K::Spectral).error.c_str());
+        auto src = m.slotSpectralForDisplay(0);
+        CHECK(src != nullptr && src->single && src->regions.size() == 1, "single sample source");
+        m.setLensValue(0, 0, params::LnType, (float) moder::LensType::Harmonize);
+        m.setLensValue(0, 1, params::LnType, (float) moder::LensType::Smear);
+        m.setLensValue(0, 1, params::LnT0, 0.0f);
+        m.setLensValue(0, 1, params::LnT1, 1.0f);
+        m.setSpectralValue(0, params::SpDiffuse, 0.7f);
+        m.setSpectralValue(0, params::SpPlay, (float) moder::SpectralPlay::PingPong);
+        CHECK(play(m, 60, 48) > 0.01f, "lensed spectral plays");
+        {
+            // Paint: a Harmonics-style column of Shift and a band of Scatter
+            auto* paint = m.spectralPaint(0, true);
+            for (int n = 1; n < 12; ++n)
+                paint->dab((int) moder::LensType::Shift, 0.7f, moder::spectralHzToY(220.0f * (float) n), 0.05f, 0.02f, 1.0f / std::sqrt((float) n), 0.3f, false);
+            paint->dab((int) moder::LensType::Scatter, 0.5f, 0.8f, 50.0f, 0.06f, 1.0f, 0.5f, false);
+            m.setSpectralValue(0, params::SpPaintParam + (int) moder::LensType::Shift, -0.5f);
+            CHECK(play(m, 60, 48) > 0.01f, "painted spectral plays");
+        }
+
+        {
+            moder::SpectralEditorPanel panel(m, 0);
+            panel.setSize(1700, 1040);
+            juce::Image img(juce::Image::RGB, 1700, 1040, true);
+            {
+                juce::Graphics g(img);
+                panel.paintEntireComponent(g, true);
+            }
+            if (const char* snap = std::getenv("MODER_SPECTRAL_SNAPSHOT")) {
+                juce::File(snap).deleteFile();
+                juce::FileOutputStream os{juce::File(snap)};
+                juce::PNGImageFormat().writeImageToStream(img, os);
+            }
+        }
+
+        juce::MemoryBlock ms;
+        m.getStateInformation(ms);
+        auto rp = std::make_unique<ModerProcessor>();
+        auto& r = *rp;
+        r.setRateAndBufferSizeDetails(48000.0, kBlock);
+        r.prepareToPlay(48000.0, kBlock);
+        r.setStateInformation(ms.getData(), static_cast<int>(ms.getSize()));
+        CHECK(r.slotSource(0, K::Spectral) == wav, "restored source");
+        CHECK(juce::roundToInt(r.lensValue(0, 0, params::LnType)) == (int) moder::LensType::Harmonize
+                  && juce::roundToInt(r.lensValue(0, 1, params::LnType)) == (int) moder::LensType::Smear
+                  && std::abs(r.spectralValue(0, params::SpDiffuse) - 0.7f) < 1e-5f
+                  && juce::roundToInt(r.spectralValue(0, params::SpPlay)) == (int) moder::SpectralPlay::PingPong,
+              "restored lenses and settings");
+        CHECK(r.spectralPaint(0, false) != nullptr && r.spectralPaint(0, false)->used.load() == m.spectralPaint(0, false)->used.load()
+                  && r.spectralPaint(0, false)->cell((int) moder::LensType::Scatter, 128, 76) == m.spectralPaint(0, false)->cell((int) moder::LensType::Scatter, 128, 76)
+                  && std::abs(r.spectralValue(0, params::SpPaintParam + (int) moder::LensType::Shift) + 0.5f) < 1e-5f,
+              "restored paint");
+        CHECK(waitFor(r, 0, K::Spectral), "restored: %s", r.slotStatus(0, K::Spectral).error.c_str());
+        CHECK(play(r, 60, 48) > 0.01f, "restored spectral plays");
+    }
+
+    std::puts("granular slot: an .sfz and a plain sample play as grains, settings survive the state, the editor draws");
+    {
+        const auto strings = juce::File(MODER_TEST_PRESETS_DIR).getChildFile("Multisamples/Strings");
+        using K = ModerProcessor::SourceKind;
+        auto mp = std::make_unique<ModerProcessor>();
+        auto& m = *mp;
+        m.setRateAndBufferSizeDetails(48000.0, kBlock);
+        m.prepareToPlay(48000.0, kBlock);
+        unityLanes(m);
+        setParam(m, params::slotId(1, 0, "type"), params::TypeGranular);
+        CHECK(play(m, 10) == 0.0f, "silent before a source is loaded");
+        m.setSlotSource(0, K::Granular, strings.getChildFile("humana.sfz"));
+        CHECK(waitFor(m, 0, K::Granular), "%s", m.slotStatus(0, K::Granular).error.c_str());
+        CHECK(m.slotStatus(0, K::Granular).regions == 7, "zones %d", m.slotStatus(0, K::Granular).regions);
+        CHECK(play(m, 60, 60) > 0.01f, "granular .sfz plays");
+
+        const auto map = moder::readSfz(strings.getChildFile("humana.sfz").getFullPathName().toStdString());
+        const auto wav = map ? juce::File(juce::String(map->samples[3].path)) : juce::File{};
+        m.setSlotSource(0, K::Granular, wav);
+        CHECK(waitFor(m, 0, K::Granular), "%s", m.slotStatus(0, K::Granular).error.c_str());
+        auto src = m.slotGranularForDisplay(0);
+        CHECK(src != nullptr && src->single && src->ms != nullptr && src->ms->regions.size() == 1, "single sample source");
+        m.setGranularValue(0, params::GrScan, (float) moder::GrainScan::PingPong);
+        m.setGranularValue(0, params::GrEmit, (float) moder::GrainEmit::Sync);
+        m.setGranularValue(0, params::GrPitchRand, 12.0f);
+        m.setGranularValue(0, params::GrQuant, (float) moder::GrainQuant::Octaves);
+        m.setGranularValue(0, params::GrWindow, (float) moder::GrainWindow::Perc);
+        m.setGranularValue(0, params::GrSize, 3000.0f); // clamped to the field's range
+        CHECK(std::abs(m.granularValue(0, params::GrSize) - 2000.0f) < 1e-3f, "values clamp to their field");
+        m.setGranularValue(0, params::GrSize, 60.0f);
+        const auto set = m.granularSettings(0);
+        CHECK(set.scan == moder::GrainScan::PingPong && set.emit == moder::GrainEmit::Sync && set.quant == moder::GrainQuant::Octaves
+                  && set.window == moder::GrainWindow::Perc && std::abs(set.sizeMs - 60.0f) < 1e-4f,
+              "settings read back");
+        setParam(m, params::warpAmountId(1, 0, 3), 1.0f); // Chaos macro up
+        CHECK(play(m, 60, 48) > 0.01f, "synced, randomised granular plays");
+
+        {
+            moder::GranularEditorPanel panel(m, 0);
+            panel.setSize(1700, 1040);
+            juce::Image img(juce::Image::RGB, 1700, 1040, true);
+            {
+                juce::Graphics g(img);
+                panel.paintEntireComponent(g, true);
+            }
+            if (const char* snap = std::getenv("MODER_GRANULAR_SNAPSHOT")) {
+                juce::File(snap).deleteFile();
+                juce::FileOutputStream os{juce::File(snap)};
+                juce::PNGImageFormat().writeImageToStream(img, os);
+            }
+        }
+
+        juce::MemoryBlock ms;
+        m.getStateInformation(ms);
+        auto rp = std::make_unique<ModerProcessor>();
+        auto& r = *rp;
+        r.setRateAndBufferSizeDetails(48000.0, kBlock);
+        r.prepareToPlay(48000.0, kBlock);
+        r.setStateInformation(ms.getData(), static_cast<int>(ms.getSize()));
+        CHECK(r.slotSource(0, K::Granular) == wav, "restored source");
+        CHECK(juce::roundToInt(r.granularValue(0, params::GrScan)) == (int) moder::GrainScan::PingPong
+                  && juce::roundToInt(r.granularValue(0, params::GrEmit)) == (int) moder::GrainEmit::Sync
+                  && std::abs(r.granularValue(0, params::GrPitchRand) - 12.0f) < 1e-4f
+                  && std::abs(r.granularValue(0, params::GrSize) - 60.0f) < 1e-4f
+                  && std::abs(r.granularValue(1, params::GrDensity) - params::granularFields[params::GrDensity].def) < 1e-6f,
+              "restored settings (and defaults elsewhere)");
+        CHECK(waitFor(r, 0, K::Granular), "restored: %s", r.slotStatus(0, K::Granular).error.c_str());
+        CHECK(play(r, 60, 48) > 0.01f, "restored granular plays");
+        r.resetGranular(0);
+        CHECK(juce::roundToInt(r.granularValue(0, params::GrScan)) == 0, "reset");
+    }
+
+    std::puts("wavechain slot: sounds load, steps play, edits and the chain survive the state, the editor draws");
+    {
+        using K = ModerProcessor::SourceKind;
+        const auto shots = juce::File(MODER_TEST_PRESETS_DIR).getChildFile("Multisamples/OneShots");
+        auto mp = std::make_unique<ModerProcessor>();
+        auto& m = *mp;
+        m.setRateAndBufferSizeDetails(48000.0, kBlock);
+        m.prepareToPlay(48000.0, kBlock);
+        setParam(m, params::slotId(1, 0, "type"), params::TypeWaveChain);
+        CHECK(play(m, 10) == 0.0f, "silent before any sound is loaded");
+
+        const int pluck = m.addWaveChainSource(0, shots.getChildFile("Pitched/PluckBright.sfz"));
+        const int click = m.addWaveChainSource(0, shots.getChildFile("Fixed/Click.sfz"));
+        CHECK(pluck == 0 && click == 1, "source indexes %d %d", pluck, click);
+        CHECK(m.addWaveChainSource(0, shots.getChildFile("Pitched/PluckBright.sfz")) == 0, "the same file is one source");
+        CHECK(waitFor(m, 0, K::WaveChain), "%s", m.slotStatus(0, K::WaveChain).error.c_str());
+        CHECK(m.slotStatus(0, K::WaveChain).regions == 2, "sources %d", m.slotStatus(0, K::WaveChain).regions);
+
+        // Four steps: pluck, click (fixed), pluck +7, rest
+        m.setStepValue(0, 0, params::StSource, 0.0f);
+        m.setStepValue(0, 0, params::StSeconds, 0.12f);
+        m.insertWaveChainStep(0, 1);
+        m.setStepValue(0, 1, params::StSource, 1.0f);
+        m.setStepValue(0, 1, params::StKeyTrack, 0.0f);
+        m.setStepValue(0, 1, params::StSeconds, 0.06f);
+        m.insertWaveChainStep(0, 2);
+        m.setStepValue(0, 2, params::StSource, 0.0f);
+        m.setStepValue(0, 2, params::StSemis, 7.0f);
+        m.setStepValue(0, 2, params::StFade, 0.3f);
+        m.insertWaveChainStep(0, 3);
+        m.setStepValue(0, 3, params::StSource, -1.0f);
+        CHECK(juce::roundToInt(m.chainValue(0, params::ChSteps)) == 4, "steps %d", juce::roundToInt(m.chainValue(0, params::ChSteps)));
+        CHECK(juce::roundToInt(m.stepValue(0, 2, params::StSemis)) == 7 && juce::roundToInt(m.stepValue(0, 1, params::StKeyTrack)) == 0,
+              "step fields");
+        CHECK(play(m, 80, 48) > 0.01f, "the chain plays");
+
+        // Step edits: move the click to the end and back, delete and restore
+        m.moveWaveChainStep(0, 1, 3);
+        CHECK(juce::roundToInt(m.stepValue(0, 3, params::StSource)) == 1 && juce::roundToInt(m.stepValue(0, 2, params::StSource)) == -1,
+              "moved the click to the end");
+        m.moveWaveChainStep(0, 3, 1);
+        CHECK(juce::roundToInt(m.stepValue(0, 1, params::StSource)) == 1 && juce::roundToInt(m.stepValue(0, 2, params::StSemis)) == 7, "and back");
+        m.removeWaveChainStep(0, 3);
+        CHECK(juce::roundToInt(m.chainValue(0, params::ChSteps)) == 3, "removed a step");
+
+        // Removing a sound turns its steps into rests and renumbers the rest
+        const int bell = m.addWaveChainSource(0, shots.getChildFile("Pitched/FmBell.sfz"));
+        m.setStepValue(0, 2, params::StSource, (float) bell);
+        m.removeWaveChainSource(0, click);
+        CHECK(juce::roundToInt(m.stepValue(0, 1, params::StSource)) == -1 && juce::roundToInt(m.stepValue(0, 2, params::StSource)) == bell - 1,
+              "removed source: %d %d", juce::roundToInt(m.stepValue(0, 1, params::StSource)), juce::roundToInt(m.stepValue(0, 2, params::StSource)));
+        m.setStepValue(0, 1, params::StSource, (float) m.addWaveChainSource(0, shots.getChildFile("Fixed/Click.sfz")));
+        m.setChainValue(0, params::ChPlay, (float) moder::WaveChainPlay::PingPong);
+        m.setChainValue(0, params::ChSync, 1.0f);
+        m.setStepValue(0, 0, params::StSixteenths, 3.0f);        // 1/8 dotted
+        m.setStepValue(0, 1, params::StSixteenths, 4.0f / 3.0f); // 1/8 triplet
+        CHECK(params::nearestChainDivision(4.0f / 3.0f) == 3 && juce::String(params::chainDivisions[7].name) == "1/8d", "note values");
+        CHECK(std::abs(m.waveChainSettings(0).stepSeconds(1) - (4.0 / 3.0) * 15.0 / 120.0) < 1.0e-6, "a 1/8t step at 120 BPM: %f",
+              m.waveChainSettings(0).stepSeconds(1));
+        CHECK(waitFor(m, 0, K::WaveChain), "%s", m.slotStatus(0, K::WaveChain).error.c_str());
+        CHECK(play(m, 80, 55) > 0.01f, "the edited chain plays");
+
+        // Oscillator sources: a wavetable folder and a single cycle play by phase accumulator
+        const auto wt = ModerProcessor::wavetableRoot().getChildFile("AKWF");
+        const int table = m.addWaveChainSource(0, wt.getChildFile("AKWF_overtone"));
+        const int cycle = m.addWaveChainSource(0, wt.getChildFile("AKWF_bw_perfectwaves/AKWF_saw.wav"));
+        CHECK(ModerProcessor::isWaveChainOscillator(wt.getChildFile("AKWF_overtone"))
+                  && !ModerProcessor::isWaveChainOscillator(shots.getChildFile("Fixed/Click.sfz")), "oscillator files");
+        m.setStepValue(0, 2, params::StSource, (float) table);
+        m.setStepValue(0, 2, params::StStart, 0.5f);
+        m.insertWaveChainStep(0, 3);
+        m.setStepValue(0, 3, params::StSource, (float) cycle);
+        CHECK(waitFor(m, 0, K::WaveChain), "%s", m.slotStatus(0, K::WaveChain).error.c_str());
+        {
+            const auto chain = m.slotWaveChainForDisplay(0);
+            CHECK(chain != nullptr && chain->table(table) != nullptr && chain->table(table)->numFrames() > 1
+                      && chain->table(cycle) != nullptr && chain->table(cycle)->numFrames() == 1 && chain->sampled(table) == nullptr,
+                  "tables loaded as oscillators");
+        }
+        CHECK(play(m, 80, 48) > 0.01f, "the chain with oscillator steps plays");
+        {
+            // The step audition sounds with no note held, then stops by itself
+            auto peakOf = [&m](int count) {
+                juce::AudioBuffer<float> out(2, kBlock);
+                float top = 0.0f;
+                for (int i = 0; i < count; ++i) {
+                    juce::MidiBuffer none;
+                    m.processBlock(out, none);
+                    top = std::max(top, out.getMagnitude(0, kBlock));
+                }
+                return top;
+            };
+            peakOf(400); // let the played note's release finish
+            m.auditionWaveChainStep(0, 3); // the saw single cycle
+            CHECK(peakOf(20) > 0.01f, "audition plays");
+            CHECK(peakOf(800) > 0.0f && peakOf(20) == 0.0f, "audition ends");
+        }
+        {
+            const auto problems = moder::waveChainIdeaProblems();
+            CHECK(problems.isEmpty(), "ideas: %s", problems.joinIntoString("; ").toRawUTF8());
+        }
+
+        {
+            // The editor, with a note sounding so the playheads show
+            juce::AudioBuffer<float> buffer(2, kBlock);
+            juce::MidiBuffer on;
+            on.addEvent(juce::MidiMessage::noteOn(1, 60, 1.0f), 0);
+            m.processBlock(buffer, on);
+            for (int b = 0; b < 30; ++b) {
+                juce::MidiBuffer none;
+                m.processBlock(buffer, none);
+            }
+            moder::WaveChainEditorPanel panel(m, 0);
+            panel.setSize(1700, 1040);
+            juce::Image img(juce::Image::RGB, 1700, 1040, true);
+            {
+                juce::Graphics g(img);
+                panel.paintEntireComponent(g, true);
+            }
+            if (const char* snap = std::getenv("MODER_WAVECHAIN_SNAPSHOT")) {
+                juce::File(snap).deleteFile();
+                juce::FileOutputStream os{juce::File(snap)};
+                juce::PNGImageFormat().writeImageToStream(img, os);
+            }
+            juce::MidiBuffer off;
+            off.addEvent(juce::MidiMessage::noteOff(1, 60), 0);
+            m.processBlock(buffer, off);
+        }
+
+        juce::MemoryBlock ms;
+        m.getStateInformation(ms);
+        auto rp = std::make_unique<ModerProcessor>();
+        auto& r = *rp;
+        r.setRateAndBufferSizeDetails(48000.0, kBlock);
+        r.prepareToPlay(48000.0, kBlock);
+        r.setStateInformation(ms.getData(), static_cast<int>(ms.getSize()));
+        CHECK(r.waveChainSources(0) == m.waveChainSources(0), "restored sources (%d)", r.waveChainSources(0).size());
+        bool same = juce::roundToInt(r.chainValue(0, params::ChSteps)) == 4;
+        for (int k = 0; k < 4; ++k)
+            for (int f = 0; f < params::kNumStepFields; ++f)
+                same = same && juce::approximatelyEqual(r.stepValue(0, k, f), m.stepValue(0, k, f));
+        CHECK(same && juce::roundToInt(r.chainValue(0, params::ChPlay)) == (int) moder::WaveChainPlay::PingPong
+                  && r.chainValue(0, params::ChSync) > 0.5f,
+              "restored steps and play settings");
+        CHECK(waitFor(r, 0, K::WaveChain), "restored: %s", r.slotStatus(0, K::WaveChain).error.c_str());
+        CHECK(play(r, 80, 48) > 0.01f, "restored chain plays");
+    }
+
     std::puts("swapping sources while playing (lock-free handoff)");
     {
         juce::AudioBuffer<float> buffer(2, kBlock);
@@ -325,6 +640,7 @@ int main() {
         ModerProcessor u;
         u.setRateAndBufferSizeDetails(48000.0, kBlock);
         u.prepareToPlay(48000.0, kBlock);
+        unityLanes(u);
         auto render = [&](int blocks) {
             juce::AudioBuffer<float> buffer(2, kBlock);
             juce::MidiBuffer on;
@@ -384,6 +700,7 @@ int main() {
         ModerProcessor u;
         u.setRateAndBufferSizeDetails(48000.0, kBlock);
         u.prepareToPlay(48000.0, kBlock);
+        unityLanes(u);
         setParam(u, params::slotId(1, 0, "unison_phase"), 0.0f); // identical note starts: only the change differs
         auto render = [&] {
             juce::AudioBuffer<float> buffer(2, kBlock);
@@ -777,6 +1094,7 @@ int main() {
         CHECK(voices.size() == 32, "test bank: %zu voices", voices.size());
 
         ModerProcessor a;
+        unityLanes(a);
         setParam(a, params::slotId(1, 0, "type"), params::TypeFm);
         const int key = 0;
         const auto before = a.captureFm(key);
@@ -810,6 +1128,110 @@ int main() {
         a.loadDxVoice(key, voices[2], {}, false);
         a.leaveDxMode(key);
         CHECK(!a.fmIsDx(key) && a.fmValue(key, 0, params::FmLevel) > 0.9f, "left dx mode: level %g", double(a.fmValue(key, 0, params::FmLevel)));
+
+        { // chip voices: native load, model switching (classic <-> chip keeps each side, chip <-> chip converts), state, sound
+            const std::string opm = "@:0 Arc Bass\nLFO: 0 0 0 2 0\nCH: 64 6 4 0 0 127 0\n"
+                                    "M1: 31 10 0 6 2 20 1 1 1 0 0\nC1: 31 14 4 8 3 0 1 1 0 0 0\n"
+                                    "M2: 31 10 0 6 2 30 1 2 0 1 0\nC2: 31 14 4 8 3 4 1 1 0 0 0\n";
+            const auto patches = moder::fmimport::parseOpm(opm);
+            CHECK(patches.size() == 1, "chip patch parsed");
+            ModerProcessor c;
+            unityLanes(c);
+            setParam(c, params::slotId(1, 0, "type"), params::TypeFm);
+            c.loadChipVoice(key, patches[0], "Arcade/bank.opm #1", true);
+            CHECK(c.fmIsDx(key) && c.fmModel(key) == moder::FmChipModel::Arcade4 && c.fmVoiceName(key) == "Arc Bass", "chip voice loaded");
+            auto s = c.fmSettings(key);
+            CHECK(s.dx.model == moder::FmChipModel::Arcade4 && s.ops[5].chip.tl == 20 && s.ops[5].chip.dt1 == 1 && s.ops[3].chip.dt2 == 1
+                      && s.ops[0].level == 0.0f && s.ops[5].level == 1.0f && s.out[4] > 0.0f && s.out[2] > 0.0f && s.out[5] == 0.0f,
+                  "chip voice in the engine settings");
+            c.setFmModel(key, moder::FmChipModel::Classic6);
+            CHECK(c.fmModel(key) == moder::FmChipModel::Classic6 && c.fmSettings(key).ops[5].dx.outputLevel == 79, "classic approximation kept");
+            c.setFmModel(key, moder::FmChipModel::Arcade4);
+            CHECK(c.fmSettings(key).ops[5].chip.tl == 20, "back on the chip model: registers untouched");
+            c.setFmModel(key, moder::FmChipModel::Pc);
+            CHECK(c.fmSettings(key).ops[5].chip.ar == 15 && c.fmSettings(key).ops[4].chip.d1r == 7, "to the PC model: rates converted");
+            c.setFmModel(key, moder::FmChipModel::Console4);
+            c.setFmVoiceValue(key, params::FmvChCharacter, 1.0f);
+            juce::MemoryBlock cs;
+            c.getStateInformation(cs);
+            ModerProcessor d;
+            d.setStateInformation(cs.getData(), static_cast<int>(cs.getSize()));
+            CHECK(d.fmModel(key) == moder::FmChipModel::Console4 && d.fmSettings(key).dx.chip.character && d.fmVoiceName(key) == "Arc Bass",
+                  "chip model and character after the round trip");
+            for (auto* m : {&c, &d}) {
+                m->setRateAndBufferSizeDetails(48000.0, kBlock);
+                m->prepareToPlay(48000.0, kBlock);
+            }
+            const float pc = play(c, 20), pd = play(d, 20);
+            CHECK(pc > 0.02f && pc < 6.0f && std::abs(pc - pd) < 1e-4f, "chip voice peak %g, restored %g", double(pc), double(pd));
+            // a classic voice gets chip registers too, so it can be switched to a chip model and still sound
+            c.loadDxVoice(key, voices[0], {}, false);
+            CHECK(c.fmModel(key) == moder::FmChipModel::Classic6 && c.fmSettings(key).ops[0].chip.tl == 0 && c.fmSettings(key).ops[1].chip.tl == 39,
+                  "classic voice: chip registers filled (TL %d)", c.fmSettings(key).ops[1].chip.tl);
+            c.setFmModel(key, moder::FmChipModel::Console4);
+            CHECK(play(c, 20) > 0.02f, "classic voice on the console model sounds");
+            // picking a model on a plain FM slot turns voice mode on (also when it is the current model)
+            ModerProcessor e;
+            setParam(e, params::slotId(1, 0, "type"), params::TypeFm);
+            e.setFmModel(key, moder::FmChipModel::Classic6);
+            CHECK(e.fmIsDx(key) && e.fmModel(key) == moder::FmChipModel::Classic6, "model pick enters voice mode");
+
+            { // the FM editor card: every engine, its algorithms, operator columns; paints
+                using P = moder::FmEditorPanel;
+                ModerProcessor f;
+                unityLanes(f);
+                setParam(f, params::slotId(1, 0, "type"), params::TypeFm);
+                f.loadChipVoice(key, patches[0], "Arcade/bank.opm #1", true);
+                P panel(f, key, 5);
+                panel.setSize(1700, 1040);
+                auto paintTo = [&panel](const char* name) {
+                    juce::Image img(juce::Image::RGB, 1700, 1040, true);
+                    {
+                        juce::Graphics g(img);
+                        panel.paintEntireComponent(g, true);
+                    }
+                    if (const char* dir = std::getenv("MODER_FM_SNAPSHOT_DIR")) {
+                        juce::File out = juce::File(dir).getChildFile(juce::String("fm_editor_") + name + ".png");
+                        out.deleteFile();
+                        juce::FileOutputStream os{out};
+                        juce::PNGImageFormat().writeImageToStream(img, os);
+                    }
+                };
+                CHECK(panel.engine() == P::Arcade && panel.numShownOps() == 4 && panel.currentAlgorithm() == 4,
+                      "editor: arcade voice, 4 operators, algorithm %d", panel.currentAlgorithm());
+                CHECK(panel.opOfColumn(0) == 5 && panel.opLabel(5) == "1" && panel.selectedOp() == 5, "editor: chip operator order");
+                paintTo("arcade");
+                const float fb = f.fmRoute(key, 5, 5);
+                panel.applyAlgorithm(0);
+                CHECK(panel.currentAlgorithm() == 0 && std::abs(f.fmRoute(key, 5, 5) - fb) < 1e-6f && fb > 0.0f,
+                      "editor: algorithm stepped, feedback kept");
+                panel.setEngine(P::Pc);
+                CHECK(f.fmModel(key) == moder::FmChipModel::Pc && panel.numAlgorithms() == 6, "editor: PC engine");
+                panel.applyAlgorithm(1);
+                CHECK(panel.numShownOps() == 2 && panel.currentAlgorithm() == 1, "editor: PC 2-op algorithm");
+                panel.applyAlgorithm(2);
+                CHECK(panel.numShownOps() == 4 && f.fmValue(key, 2, params::FmLevel) > 0.5f, "editor: PC 4-op algorithm plays all four");
+                paintTo("pc");
+                panel.setEngine(P::Console);
+                paintTo("console");
+                panel.setEngine(P::Classic);
+                CHECK(f.fmModel(key) == moder::FmChipModel::Classic6 && panel.numShownOps() == 6 && panel.numAlgorithms() == 32,
+                      "editor: classic engine");
+                panel.applyAlgorithm(1);
+                CHECK(panel.currentAlgorithm() == 1, "editor: classic algorithm 2 (told apart from 1 by its feedback)");
+                panel.applyAlgorithm(0);
+                CHECK(panel.currentAlgorithm() == 0, "editor: classic algorithm 1");
+                paintTo("classic");
+                panel.setEngine(P::Moder);
+                CHECK(!f.fmIsDx(key) && panel.engine() == P::Moder, "editor: back to moder's own engine");
+                paintTo("moder");
+                f.setRateAndBufferSizeDetails(48000.0, kBlock);
+                f.prepareToPlay(48000.0, kBlock);
+                panel.setEngine(P::Arcade);
+                CHECK(panel.currentAlgorithm() >= 0, "editor: a foreign routing snaps to a chip algorithm");
+                CHECK(play(f, 20) > 0.02f, "editor: arcade engine sounds after the edits");
+            }
+        }
 
         // categories
         CHECK(DxLibrary::guessCategory("E.PIANO 1", "", "") == DxLibrary::EPiano, "category: e.piano");
@@ -896,6 +1318,7 @@ int main() {
         ModerProcessor c;
         c.setRateAndBufferSizeDetails(48000.0, kBlock);
         c.prepareToPlay(48000.0, kBlock);
+        unityLanes(c);
         c.sculptFromSource(0); // slot 1 is a Basic saw
         CHECK(static_cast<int>(c.state().getRawParameterValue(params::slotId(1, 0, "type"))->load()) == params::TypeCustom,
               "sculpt did not switch the slot to Custom");
@@ -930,6 +1353,7 @@ int main() {
         ModerProcessor c;
         c.setRateAndBufferSizeDetails(48000.0, kBlock);
         c.prepareToPlay(48000.0, kBlock);
+        unityLanes(c);
         c.sculptFromSource(0);
         moder::SculptEditor ed(c, 0, juce::Colours::red);
         ed.setBounds(0, 0, 640, 220);
@@ -1174,6 +1598,7 @@ int main() {
         ModerProcessor d;
         d.setRateAndBufferSizeDetails(48000.0, kBlock);
         d.prepareToPlay(48000.0, kBlock);
+        unityLanes(d);
         const float clean = play(d, 30, 57);
         ensureFx(d, params::kVoicePath, 0, 0, params::KindDistortion);
         setFx(d, params::kVoicePath, 0, 0, "dist_mode", 1.0f); // Hard clip

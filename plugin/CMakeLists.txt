@@ -26,6 +26,10 @@ target_sources(Moder PRIVATE
     src/ui/EnvelopeDisplay.cpp
     src/ui/WaveDisplay.cpp
     src/ui/ZoneEditor.cpp
+    src/ui/SpectralEditor.cpp
+    src/ui/WaveChainEditor.cpp
+    src/ui/FmEditor.cpp
+    src/ui/GranularEditor.cpp
     src/ui/NoiseView.cpp
     src/ui/SculptEditor.cpp
     src/ui/OscPanel.cpp

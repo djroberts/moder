@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <memory>
+#include <vector>
 
 // Ported from aptum's FilterSlot (same topologies and constants); volume / pan and cutoff modulation
 // were left out (the lanes' inserts have their own mix), and the comb delay lines are lent by the owner.
@@ -729,6 +731,37 @@ void FilterSlot::process(const FilterSettings& p, float* l, float* r, int numSam
                 r[i] = static_cast<float>(tick(chans_[1], 1, driveSample(r[i], driveGain_, makeup_), type));
         }
     }
+}
+
+void FilterSlot::impulseResponse(const FilterSettings& p, double sampleRate, float* out, int numSamples) {
+    auto f = std::make_unique<FilterSlot>(); // big (Disperser states): keep it off the stack
+    f->prepare(sampleRate);
+    f->noiseAmount_ = 0.0;
+    constexpr int kCombMask = 16383; // > the longest comb delay (cutoff floor 10 Hz at 48 kHz is 4800 samples)
+    std::vector<float> combs(2 * (kCombMask + 1), 0.0f);
+    f->setCombLines(combs.data(), combs.data() + kCombMask + 1, kCombMask);
+
+    auto q = p;
+    q.type = std::clamp(q.type, 0, kNumFilterTypes - 1);
+    q.keyTrack = 0.0f;
+    q.res = std::min(q.res, 0.97f);
+    if (const double kMax = ladderMaxK(q.type); kMax > 0.0)
+        q.res = std::min(q.res, static_cast<float>(3.8 / kMax));
+    if (q.type == FilterMs20Lp || q.type == FilterMs20Hp) // linear core rings forever at k = 2
+        q.res = std::min(q.res, static_cast<float>(1.95 / ms20MaxK));
+    if (isMoog(q.type)) // linear ladder rings forever at k = 4
+        q.res = std::min(q.res, static_cast<float>(3.8 / moogMaxK));
+    if (isSteiner(q.type)) // linear core rings forever at k = 2
+        q.res = std::min(q.res, static_cast<float>(1.95 / steinerMaxK));
+
+    constexpr float amp = 1.0e-4f; // small signal: drive and the ladders' tanh stay linear
+    std::fill(out, out + numSamples, 0.0f);
+    if (numSamples <= 0)
+        return;
+    out[0] = amp;
+    f->process(q, out, nullptr, numSamples, 60.0f);
+    for (int i = 0; i < numSamples; ++i)
+        out[i] /= amp;
 }
 
 } // namespace moder

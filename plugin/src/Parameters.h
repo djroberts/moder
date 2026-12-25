@@ -3,14 +3,16 @@
 #include <juce_core/juce_core.h>
 
 #include <array>
+#include <cmath>
+#include <iterator>
 #include <utility>
 #include <vector>
 
 // Parameter IDs. Choice orders are saved in state: append only.
 namespace params {
 
-inline const juce::StringArray generatorTypes{"Off", "Basic", "Waveform", "Wavetable", "Custom", "Noise", "FM", "Multisample"};
-enum GeneratorType { TypeOff = 0, TypeBasic, TypeWaveform, TypeWavetable, TypeCustom, TypeNoise, TypeFm, TypeMultisample };
+inline const juce::StringArray generatorTypes{"Off", "Basic", "Waveform", "Wavetable", "Custom", "Noise", "FM", "Multisample", "Spectral", "WaveChain", "Granular"};
+enum GeneratorType { TypeOff = 0, TypeBasic, TypeWaveform, TypeWavetable, TypeCustom, TypeNoise, TypeFm, TypeMultisample, TypeSpectral, TypeWaveChain, TypeGranular };
 
 // moder::NoiseType order (append only).
 inline const juce::StringArray noiseTypes{"White", "Pink", "Arcade", "Brown", "Blue", "Dust", "Metallic"};
@@ -72,6 +74,8 @@ inline juce::Identifier slotPathProperty(int osc, int slot, bool wavetable) {
     return slotId(osc, slot, wavetable ? "wavetable_path" : "waveform_path");
 }
 inline juce::Identifier slotMultisampleProperty(int osc, int slot) { return slotId(osc, slot, "multisample_path"); } // an .sfz file
+inline juce::Identifier slotSpectralProperty(int osc, int slot) { return slotId(osc, slot, "spectral_path"); } // audio or .sfz
+inline juce::Identifier slotGranularProperty(int osc, int slot) { return slotId(osc, slot, "granular_path"); } // audio or .sfz
 
 // Custom (sculpted) waves: six mood sliders per slot (-1..1) shape the stored cycle, which is saved as a
 // base64 property of the plugin state.
@@ -108,6 +112,8 @@ inline juce::String warpAmountId(int key, int stage) { return warpAmountId(keyOs
 inline juce::String moodId(int key, int mood) { return moodId(keyOsc(key), keySlot(key), mood); }
 inline juce::Identifier slotPathProperty(int key, bool wavetable) { return slotPathProperty(keyOsc(key), keySlot(key), wavetable); }
 inline juce::Identifier slotMultisampleProperty(int key) { return slotMultisampleProperty(keyOsc(key), keySlot(key)); }
+inline juce::Identifier slotSpectralProperty(int key) { return slotSpectralProperty(keyOsc(key), keySlot(key)); }
+inline juce::Identifier slotGranularProperty(int key) { return slotGranularProperty(keyOsc(key), keySlot(key)); }
 inline juce::Identifier slotCycleProperty(int key) { return slotCycleProperty(keyOsc(key), keySlot(key)); }
 inline juce::Identifier slotFramesProperty(int key) { return slotFramesProperty(keyOsc(key), keySlot(key)); }
 
@@ -125,22 +131,37 @@ enum FmField {
     FmAttack, FmHold, FmDecay, FmSustain, FmRelease,
     FmDxR1, FmDxR2, FmDxR3, FmDxR4, FmDxL1, FmDxL2, FmDxL3, FmDxL4,
     FmDxOut, FmDxVel, FmDxAms, FmDxRateScale, FmDxBreak, FmDxLeftDepth, FmDxRightDepth, FmDxLeftCurve, FmDxRightCurve, FmDxDetune,
+    // Chip operator registers (voice mode with a chip model, see moder::FmOperator::Chip)
+    FmChAr, FmChD1r, FmChD2r, FmChRr, FmChSl, FmChTl, FmChKs, FmChMul, FmChDt1, FmChDt2, FmChAm, FmChSsg, FmChWave, FmChKsl,
+    FmChSus, FmChVib,
     kNumFmFields
 };
 inline const char* const fmFieldNames[kNumFmFields] = {
     "coarse", "fine", "detune", "fixed", "hz", "level", "velocity", "keyscale",
     "attack", "hold", "decay", "sustain", "release",
     "dx_r1", "dx_r2", "dx_r3", "dx_r4", "dx_l1", "dx_l2", "dx_l3", "dx_l4",
-    "dx_out", "dx_vel", "dx_ams", "dx_rs", "dx_bp", "dx_ld", "dx_rd", "dx_lc", "dx_rc", "dx_det"};
-// An FM slot's voice-wide settings (append only): DX7 mode and the DX7's pitch envelope, LFO and transpose.
+    "dx_out", "dx_vel", "dx_ams", "dx_rs", "dx_bp", "dx_ld", "dx_rd", "dx_lc", "dx_rc", "dx_det",
+    "ch_ar", "ch_d1r", "ch_d2r", "ch_rr", "ch_sl", "ch_tl", "ch_ks", "ch_mul", "ch_dt1", "ch_dt2", "ch_am", "ch_ssg", "ch_wave", "ch_ksl",
+    "ch_sus", "ch_vib"};
+// An FM slot's voice-wide settings (append only): voice mode, its pitch envelope, LFO and transpose; the engine model
+// and the chip models' LFO / sensitivities / output character.
 enum FmVoiceField {
     FmvDx = 0, FmvPitchR1, FmvPitchR2, FmvPitchR3, FmvPitchR4, FmvPitchL1, FmvPitchL2, FmvPitchL3, FmvPitchL4,
     FmvLfoSpeed, FmvLfoDelay, FmvLfoPmd, FmvLfoAmd, FmvLfoWave, FmvLfoSync, FmvPitchModSens, FmvOscSync, FmvTranspose,
+    FmvModel, FmvChLfoFreq, FmvChLfoOn, FmvChAmd, FmvChPmd, FmvChLfoWave, FmvChAms, FmvChPms, FmvChDeepAm, FmvChDeepVib,
+    FmvChCharacter,
     kNumFmVoiceFields
 };
 inline const char* const fmVoiceFieldNames[kNumFmVoiceFields] = {
     "dx", "pr1", "pr2", "pr3", "pr4", "pl1", "pl2", "pl3", "pl4",
-    "lfo_speed", "lfo_delay", "lfo_pmd", "lfo_amd", "lfo_wave", "lfo_sync", "pms", "osc_sync", "transpose"};
+    "lfo_speed", "lfo_delay", "lfo_pmd", "lfo_amd", "lfo_wave", "lfo_sync", "pms", "osc_sync", "transpose",
+    "model", "ch_lfo", "ch_lfo_on", "ch_amd", "ch_pmd", "ch_lfo_wave", "ch_ams", "ch_pms", "ch_deep_am", "ch_deep_vib",
+    "ch_character"};
+// The engine models (moder::FmChipModel order) and their short names.
+inline const juce::StringArray fmModels{"6-op Classic", "4-op Arcade", "4-op Console", "2/4-op PC"};
+inline const juce::StringArray fmModelShort{"6-OP", "4-OP ARC", "4-OP CON", "PC"};
+inline const juce::StringArray chipLfoWaves{"Saw", "Square", "Triangle", "Noise"};
+inline const juce::StringArray pcWaves{"Sine", "Half Sine", "Abs Sine", "Pulse Sine", "Alt Sine", "Camel Sine", "Square", "Log Saw"};
 inline const juce::StringArray dxLfoWaves{"Triangle", "Saw Down", "Saw Up", "Square", "Sine", "S&H"};
 inline const juce::StringArray dxCurves{"-LIN", "-EXP", "+EXP", "+LIN"};
 inline int fmFieldIndex(const juce::String& name) {
@@ -425,4 +446,89 @@ inline constexpr std::array<int, 9> kEnvSeqGridSteps{0, 2, 3, 4, 6, 8, 12, 16, 3
 
 inline juce::String oscPitchId(int osc) { return oscId(osc, "pitch"); } // virtual destination: no parameter
 
+// ---------------------------------------------------------------------------------------------
+// Spectral slots (type Spectral): the scan and lens settings live in the processor's spectral store (saved in the
+// state, a SPECTRAL child), not in host parameters. Position is the slot's Index parameter; the four warp amounts are
+// the slot's spectral macros M1..M4. Field orders are saved by name: append only.
+// SpPaintParam + t: the Param of painted type t (moder::LensType, 1..9; + 0 is unused).
+enum SpectralField { SpPlay = 0, SpSpeed, SpLoop, SpJitter, SpDiffuse, SpContrast, SpTilt, SpKeyTrack, SpRoot, SpStereo,
+                     SpPaintParam, SpLoopFade = SpPaintParam + 10, kNumSpectralFields };
+enum LensField { LnType = 0, LnT0, LnT1, LnF0, LnF1, LnAmount, LnParam, LnFeather, LnDrift, LnRate, LnMacro, kNumLensFields };
+struct StoreField {
+    const char* name;
+    float min, max, def;
+};
+inline constexpr StoreField spectralFields[kNumSpectralFields] = {
+    {"play", 0, 3, 0},       {"speed", -4, 4, 1},      {"loop", 0.01f, 1, 1}, {"jitter", 0, 1, 0},  {"diffuse", 0, 1, 0.15f},
+    {"contrast", -1, 1, 0},  {"tilt", -1, 1, 0},       {"keytrack", 0, 1, 1}, {"root", 0, 127, 60}, {"stereo", 0, 1, 0.5f},
+    {"paint_off", -1, 1, 0}, {"paint_keep", -1, 1, 0}, {"paint_cut", -1, 1, 0}, {"paint_boost", -1, 1, 0}, {"paint_freeze", -1, 1, 0},
+    {"paint_smear", -1, 1, 0.2f}, {"paint_shift", -1, 1, 0.5f}, {"paint_harmonize", -1, 1, 0}, {"paint_comb", -1, 1, 0},
+    {"paint_scatter", -1, 1, 0.2f}, {"loopfade", 0, 1, 0.1f}};
+inline constexpr StoreField lensFields[kNumLensFields] = {
+    {"type", 0, 9, 0},     {"t0", 0, 1, 0.25f},     {"t1", 0, 1, 0.75f},    {"f0", 0, 1, 0.3f},
+    {"f1", 0, 1, 0.7f},    {"amount", 0, 1, 1},     {"param", -1, 1, 0},    {"feather", 0, 1, 0.3f},
+    {"drift", 0, 1, 0},    {"rate", 0.01f, 4, 0.15f}, {"macro", 0, 4, 0}};
+inline const juce::StringArray spectralPlayModes{"Loop", "Once", "Ping-Pong", "Freeze"};
+// moder::LensType order
+inline const juce::StringArray lensTypes{"Off", "Keep", "Cut", "Boost", "Freeze", "Smear", "Shift", "Harmonize", "Comb", "Scatter"};
+// What Param means per lens type (empty: unused)
+inline const juce::StringArray lensParamNames{"", "", "", "", "", "Tail", "Octaves", "Mode", "Spacing", "Sparse"};
+
+// ---------------------------------------------------------------------------------------------
+// WaveChain slots (type WaveChain): the chain (its sources, steps and play settings) lives in the processor's chain
+// store (saved in the state, a WAVECHAIN child), not in host parameters. The slot's Index parameter is the start step.
+// Field orders are saved by name: append only.
+enum ChainField { ChSteps = 0, ChPlay, ChLoopStart, ChLoopEnd, ChSync, ChRate, kNumChainFields };
+enum StepField { StSource = 0, StSeconds, StSixteenths, StFade, StLevel, StPan, StSemis, StCents, StKeyTrack, StKey, StStart,
+                 kNumStepFields };
+inline constexpr StoreField chainFields[kNumChainFields] = {
+    {"steps", 1, 32, 1}, {"play", 0, 2, 1}, {"loop_start", 0, 31, 0}, {"loop_end", 0, 31, 31}, {"sync", 0, 1, 0}, {"rate", 0.25f, 4, 1}};
+inline constexpr StoreField stepFields[kNumStepFields] = {
+    {"source", -1, 15, 0}, {"seconds", 0.005f, 4, 0.25f}, {"sixteenths", 0.5f, 64, 4}, {"fade", 0, 1, 0},
+    {"level", 0, 1, 1},     {"pan", -1, 1, 0},            {"semis", -48, 48, 0},  {"cents", -100, 100, 0},
+    {"keytrack", 0, 1, 1},  {"key", 0, 127, 60},          {"start", 0, 1, 0}};
+inline const juce::StringArray chainPlayModes{"Once", "Loop", "Ping-Pong"}; // moder::WaveChainPlay order
+// The note values a synced step can last, shortest first (in sixteenths: dotted x1.5, triplet x2/3). The step stores
+// the sixteenths, so a value outside the list (an older state) still plays as stored.
+struct ChainDivision {
+    const char* name;
+    float sixteenths;
+};
+inline constexpr ChainDivision chainDivisions[] = {
+    {"1/32", 0.5f},     {"1/16t", 2.0f / 3.0f}, {"1/16", 1.0f}, {"1/8t", 4.0f / 3.0f}, {"1/16d", 1.5f}, {"1/8", 2.0f},
+    {"1/4t", 8.0f / 3.0f}, {"1/8d", 3.0f},  {"1/4", 4.0f},  {"1/2t", 16.0f / 3.0f}, {"1/4d", 6.0f}, {"1/2", 8.0f},
+    {"1/2d", 12.0f},    {"1 bar", 16.0f},       {"2 bars", 32.0f}, {"4 bars", 64.0f}};
+inline constexpr int kNumChainDivisions = static_cast<int>(std::size(chainDivisions));
+inline int nearestChainDivision(float sixteenths) {
+    int best = 0;
+    for (int d = 1; d < kNumChainDivisions; ++d)
+        if (std::abs(chainDivisions[d].sixteenths - sixteenths) < std::abs(chainDivisions[best].sixteenths - sixteenths))
+            best = d;
+    return best;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Granular slots (type Granular): the cloud settings live in the processor's granular store (saved in the state, a
+// GRANULAR child), not in host parameters. Position is the slot's Index parameter; the four warp amounts are the
+// macros Size, Density, Spray and Chaos (50 % = as set). Field orders are saved by name: append only.
+enum GranularField { GrScan = 0, GrSpeed, GrLoop, GrStartRand, GrSize, GrSizeSync, GrSizeDiv, GrEmit, GrDensity, GrRateDiv,
+                     GrJitter, GrMaxGrains, GrSpray, GrPitchRand, GrQuant, GrPanRand, GrLevelRand, GrSizeRand, GrReverse,
+                     GrWindow, GrSkew, GrGlide, GrPitch, GrKeyTrack, GrRoot, GrXFade, kNumGranularFields };
+inline constexpr StoreField granularFields[kNumGranularFields] = {
+    {"scan", 0, 3, 0},        {"speed", -4, 4, 1},       {"loop", 0.01f, 1, 1},     {"start_rand", 0, 1, 0},
+    {"size", 2, 2000, 80},    {"size_sync", 0, 1, 0},    {"size_div", 0.5f, 16, 1}, {"emit", 0, 2, 0},
+    {"density", 0.25f, 32, 4}, {"rate_div", 0.5f, 16, 1}, {"jitter", 0, 1, 0.1f},  {"max_grains", 1, 64, 32},
+    {"spray", 0, 1, 0.02f},   {"pitch_rand", 0, 24, 0},  {"quant", 0, 5, 0},        {"pan_rand", 0, 1, 0.5f},
+    {"level_rand", 0, 1, 0},  {"size_rand", 0, 1, 0},    {"reverse", 0, 1, 0},      {"window", 0, 6, 0},
+    {"skew", -1, 1, 0},       {"glide", -24, 24, 0},     {"pitch", -24, 24, 0},     {"keytrack", 0, 1, 1},
+    {"root", 0, 127, 60},     {"xfade", 0, 0.5f, 0.05f}};
+inline const juce::StringArray granularScanModes{"Loop", "Once", "Ping-Pong", "Freeze"};   // moder::GrainScan order
+inline const juce::StringArray granularEmitModes{"Density", "Sync", "Pitch"};              // moder::GrainEmit order
+inline const juce::StringArray granularWindows{"Hann", "Gauss", "Triangle", "Tukey", "Perc", "Swell", "Rect"}; // moder::GrainWindow
+inline const juce::StringArray granularQuants{"Off", "Semis", "Octaves", "Fifths", "Major", "Minor"};          // moder::GrainQuant
+inline const juce::StringArray granularMacroNames{"Size", "Density", "Spray", "Chaos"};
+// WaveChain slots: the four Warp amounts are the chain's macros (moder::WaveChainMacro order; 50 % = as the steps set)
+inline const juce::StringArray chainMacroNames{"Rate Mod", "Wave", "Start", "X-Fade"};
+
 } // namespace params
+

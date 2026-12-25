@@ -170,19 +170,22 @@ ModerEditor::ModerEditor(ModerProcessor& p)
     voiceTabs_->setSelected(uiProp(kUiVoice, 0, 0, 1));
     applyVoiceTab(voiceTabs_->getSelected());
     addAndMakeVisible(wires_);
-    settings_ = std::make_unique<moder::IconButton>(moder::IconButton::Icon::Gear, "Settings: DX7 sysex library");
+    settings_ = std::make_unique<moder::IconButton>(moder::IconButton::Icon::Gear, "Settings: FM library, sample folder");
     settings_->onClick = [this] { moder::showSettings(*this); };
     addAndMakeVisible(*settings_);
     // Children were built before they had a parent (default look-and-feel): let them pick ours up,
     // e.g. sliders recreate their value boxes (as aptum does by re-setting its look-and-feel).
     sendLookAndFeelChange();
     // Resizable at a fixed aspect ratio: the layout stays at its designed size and is scaled to fit
+    // Read the saved width first: setResizable/setResizeLimits call resized() with provisional
+    // sizes, which must not overwrite it
+    const int w = uiProp(kUiWidth, kWidth, kWidth / 2, kWidth * 2);
     setResizable(true, true);
     setResizeLimits(kWidth / 2, kHeight / 2, kWidth * 2, kHeight * 2);
     if (auto* c = getConstrainer())
         c->setFixedAspectRatio(static_cast<double>(kWidth) / kHeight);
-    const int w = uiProp(kUiWidth, kWidth, kWidth / 2, kWidth * 2);
     setSize(w, juce::roundToInt(w * static_cast<double>(kHeight) / kWidth));
+    sizeRestored_ = true;
     timerCallback();
     startTimerHz(15);
 }
@@ -718,7 +721,7 @@ juce::Rectangle<int> ModerEditor::designBounds() const {
 }
 
 void ModerEditor::resized() {
-    if (getWidth() > 0 && uiProp(kUiWidth, kWidth, 0, kWidth * 4) != getWidth())
+    if (sizeRestored_ && getWidth() > 0 && uiProp(kUiWidth, kWidth, 0, kWidth * 4) != getWidth())
         setUiProp(kUiWidth, getWidth());
     auto bounds = designBounds().reduced(kMargin);
     bounds.removeFromTop(4);

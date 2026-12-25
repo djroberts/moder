@@ -22,8 +22,12 @@ void Voice::prepare(double sampleRate, int maxBlockSize) {
     sampleRate_ = sampleRate;
     const int block = maxBlockSize > 0 ? maxBlockSize : 1;
     combs_.prepare(sampleRate);
+    spectral_.prepare();
     for (size_t o = 0; o < osc_.size(); ++o) {
         osc_[o].prepare(sampleRate, block);
+        osc_[o].setSpectralPool(&spectral_);
+        osc_[o].setWaveChainPool(&chains_);
+        osc_[o].setGranularPool(&grains_);
         oscPath_[o].prepare(sampleRate, block, combs_);
     }
     voicePath_.prepare(sampleRate, block, combs_);
@@ -932,6 +936,12 @@ void Synth::render(float* const* channels, int numChannels, int startSample, int
                 r.fm = slot.fm ? &slot.fmSettings : nullptr;
                 r.multisample = slot.multisample;
                 r.playheads = slot.playheads;
+                r.spectral = slot.spectral;
+                r.spectralSettings = slot.spectral != nullptr ? slot.spectralSettings : nullptr;
+                r.waveChain = slot.waveChain;
+                r.waveChainSettings = slot.waveChain != nullptr ? slot.waveChainSettings : nullptr;
+                r.granular = slot.granular;
+                r.granularSettings = slot.granular != nullptr ? slot.granularSettings : nullptr;
                 r.fmAmount = slot.fmSettings.amount;
                 r.fmFeedback = slot.fmSettings.feedback;
                 for (size_t op_i = 0; op_i < r.fmLevel.size(); ++op_i)

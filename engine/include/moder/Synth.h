@@ -216,6 +216,9 @@ private:
     std::array<PathProcessor, kNumOscillators> oscPath_;
     PathProcessor voicePath_;
     CombPool combs_;
+    SpectralPool spectral_; // the spectral slots' per-note state (see SlotOscillator::setSpectralPool)
+    WaveChainPool chains_;  // the WaveChain slots' per-note state (see SlotOscillator::setWaveChainPool)
+    GranularPool grains_;   // the granular slots' per-note state (see SlotOscillator::setGranularPool)
     AhdsrEnvelope env_;
     std::array<AhdsrEnvelope, kNumEnvelopes - 1> modEnv_;
     std::array<Lfo, kNumLfos> lfo_;

@@ -4,6 +4,9 @@
 #include "InsertBinding.h"
 #include "moder/Distortion.h"
 #include "moder/Resonance.h"
+#include "moder/Filter.h"
+#include "moder/Fft.h"
+#include <complex>
 
 namespace moder
 {
@@ -53,7 +56,7 @@ void ResponseView::paint (juce::Graphics& g)
     g.setColour (theme::grid.withAlpha (0.55f));
     g.fillRoundedRectangle (area, 10.0f);
     auto plot = area.reduced (10.0f, 8.0f);
-    constexpr float lo = 20.0f, hi = 20000.0f, dbTop = 18.0f, dbBottom = -36.0f;
+    constexpr float lo = 20.0f, hi = 20000.0f;
     auto xOf = [&] (float hz) { return plot.getX() + plot.getWidth() * std::log (hz / lo) / std::log (hi / lo); };
     auto yOf = [&] (float db) { return plot.getY() + plot.getHeight() * (dbTop - db) / (dbTop - dbBottom); };
 
@@ -255,7 +258,7 @@ void InsertEditor::refresh()
             c->setVisible (isFlanger);
         for (auto* c : { &fmVowel, &fmShift, &fmSharp })
             c->setVisible (isFormant);
-        response.setVisible (isRes || isFlanger || isFormant);
+        response.setVisible (isFilter || isRes || isFlanger || isFormant);
         shownResponse.fill (-1.0e9f);
         mix.setVisible (k != params::KindOff);
         resized();
@@ -292,7 +295,8 @@ void InsertEditor::updateResponse()
         return;
     std::array<float, 8> now {};
     int first = 0;
-    if (shownKind == params::KindResonator) first = params::FieldResMode;
+    if (shownKind == params::KindFilter) first = params::FieldFilter;   // model, cutoff, res, drive
+    else if (shownKind == params::KindResonator) first = params::FieldResMode;
     else if (shownKind == params::KindFlanger) first = params::FieldFlRate;
     else first = params::FieldFmVowel;
     for (int i = 0; i < 4 && first + i < params::kNumInsertFields && params::fieldBelongsTo (first + i, shownKind); ++i)
@@ -302,7 +306,44 @@ void InsertEditor::updateResponse()
     shownResponse = now;
     response.markers.clear();
     response.caption = {};
-    if (shownKind == params::KindResonator)
+    response.dbTop = 18.0f;
+    response.dbBottom = -36.0f;
+    if (shownKind == params::KindFilter)
+    {
+        // The real filter's impulse response through an FFT, so every model draws as it sounds
+        FilterSettings s;
+        s.type = juce::jlimit (0, kNumFilterTypes - 1, juce::roundToInt (now[0]));
+        s.cutoff = now[1];
+        s.res = now[2];
+        s.drive = now[3];
+        response.dbTop = 24.0f;
+        response.dbBottom = -48.0f;
+        if (s.type == FilterSampleHold)
+        {
+            response.caption = "no fixed response";
+            response.magnitude = nullptr;
+        }
+        else
+        {
+            constexpr double rate = 48000.0;
+            constexpr int size = 8192;   // ~6 Hz bins, enough for the 20 Hz end
+            std::vector<float> ir ((size_t) size);
+            FilterSlot::impulseResponse (s, rate, ir.data(), size);
+            std::vector<std::complex<double>> spec (ir.begin(), ir.end());
+            Fft (size).forward (spec.data());
+            auto mags = std::make_shared<std::vector<float>> ((size_t) size / 2 + 1);
+            for (size_t i = 0; i < mags->size(); ++i)
+                (*mags)[i] = (float) std::abs (spec[i]);
+            response.magnitude = [mags] (float hz)
+            {
+                const float bin = hz / (float) rate * (float) size;
+                const int b0 = juce::jlimit (0, (int) mags->size() - 2, (int) bin);
+                const float t = juce::jlimit (0.0f, 1.0f, bin - (float) b0);
+                return (*mags)[(size_t) b0] * (1.0f - t) + (*mags)[(size_t) b0 + 1] * t;
+            };
+        }
+    }
+    else if (shownKind == params::KindResonator)
     {
         ResonatorSettings s;
         s.mode = static_cast<ResonatorMode> (juce::jlimit (0, (int) ResonatorMode::Count - 1, juce::roundToInt (now[0])));
@@ -398,12 +439,14 @@ void InsertEditor::resized()
         ringHz.setBounds (first);
         mix.setBounds (knobs.removeFromLeft (w));
     }
-    else if (shownKind == params::KindResonator || shownKind == params::KindFlanger || shownKind == params::KindFormant)
+    else if (shownKind == params::KindFilter || shownKind == params::KindResonator || shownKind == params::KindFlanger
+             || shownKind == params::KindFormant)
     {
         response.setBounds (b.removeFromLeft (b.getWidth() * 2 / 5).withTrimmedBottom (4));
         b.removeFromLeft (6);
         std::vector<Knob*> ks;
-        if (shownKind == params::KindResonator) ks = { &resTune, &resDecay, &resBright, &mix };
+        if (shownKind == params::KindFilter) ks = { &cutoff, &res, &drive, &keyTrack, &mix };
+        else if (shownKind == params::KindResonator) ks = { &resTune, &resDecay, &resBright, &mix };
         else if (shownKind == params::KindFlanger) ks = { &flRate, &flDepth, &flDelay, &flFeedback, &mix };
         else ks = { &fmVowel, &fmShift, &fmSharp, &mix };
         // one row while the knobs fit, else two
@@ -429,13 +472,6 @@ void InsertEditor::resized()
             k->setBounds (row1.removeFromLeft (w).withSizeKeepingCentre (w, juce::jmin (rowH, 92)));
         for (auto* k : { &post, &mix })
             k->setBounds (row2.removeFromLeft (w).withSizeKeepingCentre (w, juce::jmin (rowH, 92)));
-    }
-    else
-    {
-        auto knobs = b.withSizeKeepingCentre (b.getWidth(), juce::jmin (b.getHeight(), 96)).withY (b.getY());
-        const int w = knobs.getWidth() / 5;
-        for (auto* k : { &cutoff, &res, &drive, &keyTrack, &mix })
-            k->setBounds (knobs.removeFromLeft (w));
     }
 }
 

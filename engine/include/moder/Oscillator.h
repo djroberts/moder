@@ -3,10 +3,14 @@
 #include "moder/AnalogModels.h"
 #include "moder/Dx7.h"
 #include "moder/Fm.h"
+#include "moder/FmChip.h"
+#include "moder/Granular.h"
 #include "moder/Multisample.h"
 #include "moder/Noise.h"
 #include "moder/Oversample.h"
+#include "moder/Spectral.h"
 #include "moder/Unison.h"
+#include "moder/WaveChain.h"
 #include "moder/Warp.h"
 #include "moder/Wavetable.h"
 
@@ -77,6 +81,23 @@ struct GeneratorSlot {
     // detuned / stacked copies of the regions (each with its own playhead); phase, pulse width and warps do not apply.
     const Multisample* multisample = nullptr;
     SamplePlayheads* playheads = nullptr; // optional: where the regions play (for the zone editor)
+                                          // (spectral slots report their scan head: region, position 0..1)
+    // Spectral: resynthesises an analysed sample (see Spectral.h) instead of `table` (which must still be non-null so
+    // the slot counts as active). `index` is the scan Position, the four warp amounts are its macros (warp modes don't
+    // apply); unison voices are copies inside the resynthesis. Needs the oscillator's SpectralPool (setSpectralPool).
+    const SpectralSource* spectral = nullptr;
+    const SpectralSettings* spectralSettings = nullptr; // set with `spectral`; must outlive the render (null: defaults)
+    // WaveChain: plays a chain of sample steps (see WaveChain.h) instead of `table` (which must still be non-null so
+    // the slot counts as active). `index` picks the start step; unison and stack play detuned copies; the playheads
+    // report (step, position in the step 0..1). Phase, pulse width and warps do not apply.
+    const WaveChain* waveChain = nullptr;
+    const WaveChainSettings* waveChainSettings = nullptr; // set with `waveChain`; must outlive the render
+    // Granular: plays a cloud of grains from a sample (see Granular.h) instead of `table` (which must still be non-null
+    // so the slot counts as active). `index` is Position, the four warp amounts are its macros (Size, Density, Spray,
+    // Chaos; warps don't apply); unison voices are shared out between the grains. The playheads report the scan head
+    // (region) and the grains (kGrainHeadTag + region). Needs the oscillator's GranularPool (setGranularPool).
+    const GranularSource* granular = nullptr;
+    const GranularSettings* granularSettings = nullptr; // set with `granular`; must outlive the render
     std::uint8_t lanes = 1;     // the oscillator lanes this slot feeds (bit l = lane l; 0 = none)
     std::array<float, kNumLanes> laneGain{1.0f, 1.0f, 1.0f, 1.0f}; // send level into each lane it feeds
 };
@@ -114,6 +135,12 @@ struct SlotRamp {
     std::array<float, kNumFmOps> fmLevel{};
     const Multisample* multisample = nullptr; // as GeneratorSlot::multisample
     SamplePlayheads* playheads = nullptr;
+    const SpectralSource* spectral = nullptr;            // as GeneratorSlot::spectral
+    const SpectralSettings* spectralSettings = nullptr;  // set with `spectral`
+    const WaveChain* waveChain = nullptr;                 // as GeneratorSlot::waveChain
+    const WaveChainSettings* waveChainSettings = nullptr; // set with `waveChain`
+    const GranularSource* granular = nullptr;             // as GeneratorSlot::granular
+    const GranularSettings* granularSettings = nullptr;   // set with `granular`
     std::uint8_t lanes = 1; // as GeneratorSlot::lanes
     std::array<float, kNumLanes> laneGain{1.0f, 1.0f, 1.0f, 1.0f}; // as GeneratorSlot::laneGain
 
@@ -175,6 +202,15 @@ public:
     // Multisample slots pick their regions again at the next chunk.
     void noteOn(float velocity) noexcept {
         velocity_ = std::clamp(velocity, 0.0f, 1.0f);
+        for (auto* v : spectral_)
+            if (v != nullptr)
+                v->noteOn();
+        for (auto* c : chain_)
+            if (c != nullptr)
+                c->noteOn();
+        for (auto* g : grain_)
+            if (g != nullptr)
+                g->noteOn();
         for (auto& m : samples_) {
             m.start = true;
             m.released = false;
@@ -189,11 +225,16 @@ public:
     void noteOff() noexcept {
         for (auto& m : samples_)
             m.released = true; // loop_sustain regions play on past their loop
+        for (auto* c : chain_)
+            if (c != nullptr)
+                c->noteOff(); // the chain leaves its loop and plays on to the end
         for (auto& f : fm_) {
             for (auto& e : f.env)
                 e.noteOff();
             for (auto& e : f.dxEnv)
                 e.keyUp();
+            for (auto& e : f.chipEnv)
+                e.keyOff();
             f.dxPitch.keyUp();
             f.dxReleased = true;
         }
@@ -207,6 +248,30 @@ public:
     }
 
     void setFrequency(double hz) noexcept { increment_ = hz / sampleRate_; }
+
+    // Where spectral slots take their per-note state (the voice's; shared by its oscillators). Before rendering.
+    void setSpectralPool(SpectralPool* pool) noexcept {
+        releaseSpectral();
+        spectralPool_ = pool;
+    }
+    // The spectral state of slot `si` (null: not playing a spectral slot), for tests and displays.
+    const SpectralVoice* spectralVoice(size_t si) const noexcept { return spectral_[si]; }
+
+    // Where WaveChain slots take their per-note state (the voice's; shared by its oscillators). Before rendering;
+    // without one, WaveChain slots are silent.
+    void setWaveChainPool(WaveChainPool* pool) noexcept {
+        releaseWaveChains();
+        chainPool_ = pool;
+    }
+
+    // Where granular slots take their per-note state (the voice's; shared by its oscillators). Before rendering;
+    // without one, granular slots are silent.
+    void setGranularPool(GranularPool* pool) noexcept {
+        releaseGranular();
+        grainPool_ = pool;
+    }
+    // The granular state of slot `si` (null: not playing a granular slot), for tests and displays.
+    const GranularVoice* granularVoice(size_t si) const noexcept { return grain_[si]; }
 
     // Seeds the noise slots (each slot gets its own stream). Give every voice a different seed so chords don't
     // play the same noise; a note still always plays the same noise, as it re-seeds on every note start.
@@ -282,6 +347,21 @@ public:
 
         for (size_t si = 0; si < slots.size(); ++si) {
             const auto& s = slots[si];
+            if (s.spectral == nullptr && spectral_[si] != nullptr) { // no longer spectral: give the state back
+                if (spectralPool_ != nullptr)
+                    spectralPool_->release(spectral_[si]);
+                spectral_[si] = nullptr;
+            }
+            if (s.waveChain == nullptr && chain_[si] != nullptr) { // no longer a chain: give the state back
+                if (chainPool_ != nullptr)
+                    chainPool_->release(chain_[si]);
+                chain_[si] = nullptr;
+            }
+            if (s.granular == nullptr && grain_[si] != nullptr) { // no longer granular: give the state back
+                if (grainPool_ != nullptr)
+                    grainPool_->release(grain_[si]);
+                grain_[si] = nullptr;
+            }
             const unsigned mask = merged ? (s.lanes != 0 ? 1u : 0u) : (s.lanes & kAllLanes);
             const bool sounds = mask != 0 && (s.levelStart > 0.0f || s.levelEnd > 0.0f);
             if (s.table == nullptr || s.table->frames.empty() || (!sounds && !isSource[si])) {
@@ -321,6 +401,27 @@ public:
 
             if (s.fm != nullptr) {
                 renderFm(si, s, left, right, n, isSource[si]);
+                spread();
+                continue;
+            }
+
+            if (s.spectral != nullptr) {
+                wasOversampled_[si] = false;
+                renderSpectral(si, s, left, right, n, isSource[si]);
+                spread();
+                continue;
+            }
+
+            if (s.waveChain != nullptr && s.waveChainSettings != nullptr) {
+                wasOversampled_[si] = false;
+                renderWaveChain(si, s, left, right, n, isSource[si]);
+                spread();
+                continue;
+            }
+
+            if (s.granular != nullptr && s.granularSettings != nullptr) {
+                wasOversampled_[si] = false;
+                renderGranular(si, s, left, right, n, isSource[si]);
                 spread();
                 continue;
             }
@@ -661,6 +762,13 @@ private:
         bool dxStart = false;    // a note started: (re)initialise at the next chunk
         bool dxReady = false;    // initialised for the current note
         bool dxReleased = false; // the note was released before (or since) the setup
+        // Chip models (voice mode, FmChipModel other than Classic6): the chip envelopes and LFO
+        std::array<fmchip::Envelope, kNumFmOps> chipEnv{};
+        fmchip::Lfo chipLfo;
+        std::array<int, kNumFmOps> chipLevel{}; // per operator: total level + key scaling attenuation
+        std::array<double, kNumFmOps> chipDtHz{}; // DT1 offsets
+        int chipMidi = 60;
+        std::uint32_t chipRnd = 0x1234567u;
     };
 
 public:
@@ -833,6 +941,124 @@ private:
         }
     }
 
+    // Adds a WaveChain slot's output (see GeneratorSlot::waveChain) to left / right; with `source`, its unpanned output to mono_.
+    void renderWaveChain(size_t si, const SlotRamp& s, float* left, float* right, int n, bool source) noexcept {
+        const int octave = std::clamp(s.octave, kMinSlotOctave, kMaxSlotOctave);
+        const int semitone = std::clamp(s.semitones, 0, kNumSlotSemitones - 1);
+        const double octMul = std::exp2(static_cast<double>(octave)) * kJustRatios[static_cast<size_t>(semitone)];
+        const double hz = std::max(increment_ * sampleRate_ * octMul, 1.0e-3);
+        std::array<UnisonVoice, kMaxUnison> layout;
+        WaveChainChunk c;
+        c.voices = layoutUnison(s.unisonSettings(), layout);
+        c.layout = layout.data();
+        c.playedNote = 69.0 + 12.0 * std::log2(hz / 440.0);
+        c.sampleRate = sampleRate_;
+        c.velocity = velocity_;
+        c.levelStart = s.levelStart;
+        c.levelEnd = s.levelEnd;
+        c.panStart = s.panStart;
+        c.panEnd = s.panEnd;
+        c.position = s.indexStart;
+        for (size_t m = 0; m < c.macros.size(); ++m)
+            c.macros[m] = s.warpEnd[m]; // the warp amounts are the chain's macros (Rate, Wave, Start, X-Fade)
+        auto*& v = chain_[si];
+        if (v == nullptr && (chainPool_ == nullptr || (v = chainPool_->claim()) == nullptr))
+            return; // no state free: this voice can't play another WaveChain slot
+        v->render(*s.waveChain, *s.waveChainSettings, c, left, right, source ? mono_[si].data() : nullptr, n);
+        if (s.playheads != nullptr && v->step() >= 0)
+            s.playheads->report(v->step(), v->stepPosition(), 1.0 / std::max(v->stepLength(), 1.0e-3));
+    }
+
+    // Adds a granular slot's output (see GeneratorSlot::granular) to left / right; with `source`, its unpanned output to mono_.
+    void renderGranular(size_t si, const SlotRamp& s, float* left, float* right, int n, bool source) noexcept {
+        const int octave = std::clamp(s.octave, kMinSlotOctave, kMaxSlotOctave);
+        const int semitone = std::clamp(s.semitones, 0, kNumSlotSemitones - 1);
+        const double octMul = std::exp2(static_cast<double>(octave)) * kJustRatios[static_cast<size_t>(semitone)];
+        const double hz = std::max(increment_ * sampleRate_ * octMul, 1.0e-3);
+        std::array<UnisonVoice, kMaxUnison> layout;
+        GranularChunk c;
+        c.voices = layoutUnison(s.unisonSettings(), layout);
+        c.layout = layout.data();
+        c.playedNote = 69.0 + 12.0 * std::log2(hz / 440.0);
+        c.sampleRate = sampleRate_;
+        c.velocity = velocity_;
+        c.posStart = s.indexStart;
+        c.posEnd = s.indexEnd;
+        c.levelStart = s.levelStart;
+        c.levelEnd = s.levelEnd;
+        c.panStart = s.panStart;
+        c.panEnd = s.panEnd;
+        for (size_t m = 0; m < c.macros.size(); ++m)
+            c.macros[m] = s.warpEnd[m];
+        auto*& v = grain_[si];
+        if (v == nullptr && (grainPool_ == nullptr || (v = grainPool_->claim()) == nullptr))
+            return; // no state free: this voice can't play another granular slot
+        v->render(*s.granular, *s.granularSettings, c, left, right, source ? mono_[si].data() : nullptr, n);
+        if (s.playheads != nullptr && v->region() >= 0) {
+            s.playheads->report(v->region(), v->position(), v->positionSpeed());
+            std::array<GranularVoice::GrainView, 24> gv;
+            const int count = v->grains(gv.data(), static_cast<int>(gv.size()));
+            for (int k = 0; k < count; ++k)
+                s.playheads->report(kGrainHeadTag + v->region(), gv[static_cast<size_t>(k)].position, gv[static_cast<size_t>(k)].phase);
+        }
+    }
+
+    void releaseGranular() noexcept {
+        for (auto*& v : grain_) {
+            if (v != nullptr && grainPool_ != nullptr)
+                grainPool_->release(v);
+            v = nullptr;
+        }
+    }
+
+    void releaseWaveChains() noexcept {
+        for (auto*& v : chain_) {
+            if (v != nullptr && chainPool_ != nullptr)
+                chainPool_->release(v);
+            v = nullptr;
+        }
+    }
+
+    void releaseSpectral() noexcept {
+        for (auto*& v : spectral_) {
+            if (v != nullptr && spectralPool_ != nullptr)
+                spectralPool_->release(v);
+            v = nullptr;
+        }
+    }
+
+    // Adds a spectral slot's output (see GeneratorSlot::spectral) to left / right; with `source`, its unpanned output to mono_.
+    void renderSpectral(size_t si, const SlotRamp& s, float* left, float* right, int n, bool source) noexcept {
+        auto*& v = spectral_[si];
+        if (v == nullptr) {
+            if (spectralPool_ == nullptr || (v = spectralPool_->claim()) == nullptr)
+                return; // no state free: this voice can't play another spectral slot
+        }
+        const int octave = std::clamp(s.octave, kMinSlotOctave, kMaxSlotOctave);
+        const int semitone = std::clamp(s.semitones, 0, kNumSlotSemitones - 1);
+        const double octMul = std::exp2(static_cast<double>(octave)) * kJustRatios[static_cast<size_t>(semitone)];
+        std::array<UnisonVoice, kMaxUnison> layout;
+        SpectralChunk c;
+        c.voices = layoutUnison(s.unisonSettings(), layout);
+        c.layout = layout.data();
+        c.playedHz = std::max(increment_ * sampleRate_ * octMul, 1.0e-3);
+        c.sampleRate = sampleRate_;
+        c.velocity = velocity_;
+        c.posStart = s.indexStart;
+        c.posEnd = s.indexEnd;
+        c.levelStart = s.levelStart;
+        c.levelEnd = s.levelEnd;
+        c.panStart = s.panStart;
+        c.panEnd = s.panEnd;
+        for (size_t m = 0; m < c.macros.size(); ++m)
+            c.macros[m] = s.warpEnd[m];
+        static const SpectralSettings kDefaults{};
+        v->render(*s.spectral, s.spectralSettings != nullptr ? *s.spectralSettings : kDefaults, c, *spectralPool_, left, right,
+                  source ? mono_[si].data() : nullptr, n);
+        if (s.playheads != nullptr && v->region() >= 0)
+            s.playheads->report(v->region(), v->position(), v->positionSpeed());
+    }
+
     // DX7 mode note setup: key and velocity scaling, envelopes, LFO. `baseHz`: the transposed slot pitch.
     // A retrigger (the note restarts while the voice still sounds) keeps the envelopes' current levels.
     void dxNoteStart(FmState& st, const FmSettings& fs, double baseHz) noexcept {
@@ -846,6 +1072,20 @@ private:
             st.dxEnv[k].init(d.rate, d.level, ol, dx7::scaleRate(midinote, d.rateScale), sampleRate_, retrigger);
         }
         const auto& x = fs.dx;
+        if (x.model != FmChipModel::Classic6) {
+            const int kc = fmchip::keyCode(midinote);
+            st.chipMidi = midinote;
+            for (size_t k = 0; k < static_cast<size_t>(kNumFmOps); ++k) {
+                const auto& c = fs.ops[k].chip;
+                st.chipEnv[k].init(c, x.model, kc, sampleRate_, retrigger);
+                st.chipLevel[k] = fmchip::levelAttenuation(c, x.model, midinote);
+                st.chipDtHz[k] = fmchip::dt1Hz(x.model, c.dt1, kc);
+            }
+            st.chipLfo.set(x.chip, x.model, sampleRate_);
+            if (st.dxReleased)
+                for (auto& e : st.chipEnv)
+                    e.keyOff();
+        }
         st.dxPitch.init(x.pitchRate, x.pitchLevel, sampleRate_, retrigger);
         st.dxLfo.set(x.lfoSpeed, x.lfoDelay, x.lfoWave, x.lfoSync, sampleRate_);
         st.dxLfo.keyDown(nextRandom());
@@ -868,6 +1108,9 @@ private:
         const double octFromC4 = std::log2(std::max(slotInc * sampleRate_, 1.0e-3) / 261.6255653005986);
         constexpr auto kOps = static_cast<size_t>(kNumFmOps);
         const bool dx = fs.dx.on;
+        const FmChipModel model = dx ? fs.dx.model : FmChipModel::Classic6;
+        const bool chip = model != FmChipModel::Classic6 && model < FmChipModel::kCount;
+        const bool pcWaves = model == FmChipModel::Pc;
         const double dxInc = slotInc * std::exp2(static_cast<double>(fs.dx.transpose) / 12.0); // the DX7's transposed note
         // A DX7 note restarting on a voice that still sounds keeps its phases and last outputs too (no step)
         const bool dxRetrigger = dx && st.dxStart && st.dxReady;
@@ -903,7 +1146,13 @@ private:
         std::array<bool, kNumFmOps> on{};
         for (size_t k = 0; k < kOps; ++k) {
             const auto& op = fs.ops[k];
-            if (dx) {
+            if (chip) {
+                const auto& c = op.chip;
+                const double ratio = fmchip::mulRatio(model, c.mul) * (model == FmChipModel::Arcade4 ? fmchip::dt2Ratio(c.dt2) : 1.0);
+                inc[k] = op.fixed ? static_cast<double>(std::max(op.fixedHz, 0.0f)) / sampleRate_
+                                  : std::max(0.0, dxInc * ratio + st.chipDtHz[k] / sampleRate_);
+                gain[k] = 1.0f;
+            } else if (dx) {
                 const double det = std::exp2(dx7::detuneOctaves(op.dx.detune + 7, dxInc * sampleRate_, op.fixed));
                 inc[k] = (op.fixed ? static_cast<double>(std::max(op.fixedHz, 0.0f)) / sampleRate_
                                    : dxInc * static_cast<double>(std::clamp(op.ratio, 0.0f, 64.0f))) * det;
@@ -1025,15 +1274,39 @@ private:
 
         const float dLevel = (s.levelEnd - s.levelStart) * invN;
         const float dPan = (s.panEnd - s.panStart) * invN;
-        constexpr auto kIndex = static_cast<float>(kFmIndexTurns);
-        // (times the sum of two outputs). DX7: a cell of 1 is its feedback 7, half the averaged output in turns
-        const auto kFeedback = static_cast<float>(dx ? 0.5 : kFmFeedbackTurns * 0.5);
+        const auto kIndex = chip ? fmchip::kIndexTurns : static_cast<float>(kFmIndexTurns);
+        // (times the sum of two outputs). DX7: a cell of 1 is its feedback 7, half the averaged output in turns;
+        // the chips: a cell of 1 (feedback 7) is the sum of the last two outputs in turns
+        const auto kFeedback = chip ? fmchip::kFeedbackTurns : static_cast<float>(dx ? 0.5 : kFmFeedbackTurns * 0.5);
+        const float chipAm = chip ? fmchip::amDepth(fs.dx.chip, model) : 0.0f;
+        const float chipPm = chip ? fmchip::pmCents(fs.dx.chip, model) / 1200.0f : 0.0f;
+        const bool character = chip && fs.dx.chip.character;
+        std::array<int, kNumFmOps> waves{};
+        for (size_t k = 0; k < kOps; ++k)
+            waves[k] = pcWaves ? fs.ops[k].chip.wave & 7 : 0;
         std::array<float, kNumFmOps> opGain{}, selfGain{};
         std::array<double, kNumFmOps> opRate{};
         opRate.fill(1.0);
+        double chipVib = 1.0, chipPlain = 1.0;
         for (int i = 0; i < n; ++i) {
             const float fi = static_cast<float>(i);
-            if (dx) {
+            if (chip) {
+                float am = 0.0f, pm = 0.0f;
+                st.chipLfo.process(am, pm, st.chipRnd);
+                const double envPitch = st.dxPitch.process();
+                if ((i & 7) == 0) { // (pitch at control rate: every 8 samples)
+                    chipVib = std::exp2(envPitch + static_cast<double>(chipPm * pm));
+                    chipPlain = std::exp2(envPitch);
+                }
+                const double vib = chipVib, plain = chipPlain;
+                for (size_t k = 0; k < kOps; ++k) {
+                    const auto& c = fs.ops[k].chip;
+                    const int att = st.chipEnv[k].process() + st.chipLevel[k] + (c.am ? static_cast<int>(chipAm * am) : 0);
+                    opGain[k] = need[k] ? (lvl0[k] + dLvl[k] * fi) * fmchip::gain(att) : 0.0f;
+                    const bool vibOn = model != FmChipModel::Pc || c.vib;
+                    opRate[k] = fs.ops[k].fixed ? 1.0 : (vibOn ? vib : plain);
+                }
+            } else if (dx) {
                 // (envelopes and LFO run at 1x, shared by the voices)
                 double lfo = 0.5, delay = 0.0;
                 st.dxLfo.process(lfo, delay);
@@ -1086,9 +1359,11 @@ private:
                         }
                         const double pm = static_cast<double>(m * index + (fv.out[k] + fv.prev[k]) * selfGain[k] + fb * feedback);
                         fv.prev[k] = fv.out[k];
-                        fv.out[k] = sinTurns(ph + pm) * g;
+                        fv.out[k] = (pcWaves ? fmchip::wave(ph + pm, waves[k]) : sinTurns(ph + pm)) * g;
                         y += fv.out[k] * heard[k];
                     }
+                    if (chip) // (the chips' full-scale carrier, at the classic mode's loudness)
+                        y = (character ? fmchip::output(y, model) : y) * 0.5f;
                     outL[i * os + j] += y * mixL;
                     outR[i * os + j] += y * mixR;
                     monoAcc += y * monoGain;
@@ -1124,6 +1399,12 @@ private:
     std::array<UnisonState, kNumGeneratorSlots> unison_{};
     std::array<FmState, kNumGeneratorSlots> fm_{};
     std::array<SampleState, kNumGeneratorSlots> samples_{};
+    SpectralPool* spectralPool_ = nullptr;
+    std::array<SpectralVoice*, kNumGeneratorSlots> spectral_{};
+    WaveChainPool* chainPool_ = nullptr;
+    std::array<WaveChainVoice*, kNumGeneratorSlots> chain_{};
+    GranularPool* grainPool_ = nullptr;
+    std::array<GranularVoice*, kNumGeneratorSlots> grain_{};
     float velocity_ = 1.0f;
     double sampleRate_ = 48000.0;
     double ratio_ = 0.5;

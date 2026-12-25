@@ -1,63 +1,48 @@
 #include "FmPanel.h"
 #include "DxBrowser.h"
+#include "FmEditor.h"
 #include "Theme.h"
 
 #include "moder/Fm.h"
+#include "moder/FmChip.h"
 
 namespace moder
 {
-
-namespace
-{
-    // The operator knobs, left to right (the envelope ones from kFirstEnvKnob on).
-    constexpr int kFields[] = { params::FmCoarse, params::FmFine, params::FmFixedHz, params::FmDetune, params::FmLevel,
-                                params::FmVelocity, params::FmKeyScale,
-                                params::FmAttack, params::FmHold, params::FmDecay, params::FmSustain, params::FmRelease };
-    constexpr int kFirstEnvKnob = 7;
-    const char* const kNames[] = { "Ratio", "Fine", "Hz", "Detune", "Level", "Vel", "Key Scl", "A", "H", "D", "S", "R" };
-    const char* const kTips[] = {
-        "Frequency ratio to the slot's pitch (0.5, 1 .. 32). Whole numbers give harmonic spectra",
-        "Fine ratio: adds up to +99 % of the ratio (inharmonic, bell-like)",
-        "Fixed frequency, used while FIXED is on: the operator ignores the note",
-        "Detune in cents, on top of the ratio (slow beating against the other operators)",
-        "Output level. A carrier (heard) gets louder; a modulator modulates more (brighter). Mod matrix destination",
-        "How much note velocity scales this operator's level (0 = not at all)",
-        "Level change across the keyboard from C4: + = quieter (darker, as a modulator) up high, - = the opposite",
-        "Operator envelope: attack", "Operator envelope: hold", "Operator envelope: decay",
-        "Operator envelope: sustain level. On a modulator this is the brightness that remains while the key is held",
-        "Operator envelope: release. A carrier is also cut by the oscillator's amp envelope"
-    };
-
-    // DX7 mode: the operator knobs, then the DX7 envelope editor.
-    constexpr int kDxFields[] = { params::FmCoarse, params::FmFine, params::FmFixedHz, params::FmDxDetune, params::FmDxOut,
-                                  params::FmDxVel, params::FmDxAms, params::FmDxRateScale };
-    const char* const kDxNames[] = { "Ratio", "Fine", "Hz", "Detune", "Output", "Vel", "Amp Mod", "Rate Scl" };
-    const char* const kDxTips[] = {
-        "Frequency ratio to the note (DX7 coarse: 0 = 0.5, 1 .. 31)",
-        "Fine ratio: adds up to +99 % of the ratio",
-        "Fixed frequency, used while FIXED is on (the DX7's 1 / 10 / 100 / 1000 Hz ranges times fine)",
-        "DX7 detune, -7 .. +7: small steps on the DX7's pitch scale (beats at nearly the same rate across the keyboard)",
-        "Output level, 0 .. 99, on the DX7's logarithmic scale: about 0.75 dB per step. A modulator's brightness, a carrier's volume",
-        "Key velocity sensitivity, 0 .. 7 (as on a DX7: soft notes quieter, hard ones a little louder)",
-        "Amplitude modulation sensitivity, 0 .. 3: how much the voice LFO's amp depth (AMD) moves this operator",
-        "Envelope rate scaling, 0 .. 7: higher notes run this operator's envelope faster"
-    };
-}
 
 //==============================================================================
 DxEnvelopeEditor::DxEnvelopeEditor (ModerProcessor& p, int s, int o, juce::Colour a)
     : processor (p), slot (s), op (o), accent (a)
 {
-    setTooltip ("DX7 envelope: drag a handle up / down for its level, left / right for its rate (right = slower). "
-                "1-3 run from key down, the curve holds at 3, 4 is the release. Double-click a handle to reset it");
+    setTooltip (juce::String (op < 0 ? "Pitch envelope (50 = no change)" : "Envelope")
+                + ": drag a handle up / down for its level, left / right for its rate (right = slower). "
+                  "1-3 run from key down, the curve holds at 3, 4 is the release. Double-click a handle to reset it");
     shownValues.fill (-1);
 }
+
+int DxEnvelopeEditor::field (bool rate, int i) const
+{
+    if (op < 0)
+        return (rate ? params::FmvPitchR1 : params::FmvPitchL1) + i;
+    return (rate ? params::FmDxR1 : params::FmDxL1) + i;
+}
+
+float DxEnvelopeEditor::get (int f) const { return op < 0 ? processor.fmVoiceValue (slot, f) : processor.fmValue (slot, op, f); }
+
+void DxEnvelopeEditor::set (int f, float v)
+{
+    if (op < 0)
+        processor.setFmVoiceValue (slot, f, v);
+    else
+        processor.setFmValue (slot, op, f, v);
+}
+
+float DxEnvelopeEditor::defaultOf (int f) const { return op < 0 ? processor.fmVoiceDefault (f) : processor.fmDefault (op, f); }
 
 std::array<std::uint8_t, 4> DxEnvelopeEditor::rates() const
 {
     std::array<std::uint8_t, 4> r {};
     for (int i = 0; i < 4; ++i)
-        r[(size_t) i] = (std::uint8_t) juce::jlimit (0, 99, juce::roundToInt (processor.fmValue (slot, op, params::FmDxR1 + i)));
+        r[(size_t) i] = (std::uint8_t) juce::jlimit (0, 99, juce::roundToInt (get (field (true, i))));
     return r;
 }
 
@@ -65,7 +50,7 @@ std::array<std::uint8_t, 4> DxEnvelopeEditor::levels() const
 {
     std::array<std::uint8_t, 4> l {};
     for (int i = 0; i < 4; ++i)
-        l[(size_t) i] = (std::uint8_t) juce::jlimit (0, 99, juce::roundToInt (processor.fmValue (slot, op, params::FmDxL1 + i)));
+        l[(size_t) i] = (std::uint8_t) juce::jlimit (0, 99, juce::roundToInt (get (field (false, i))));
     return l;
 }
 
@@ -120,7 +105,7 @@ void DxEnvelopeEditor::paint (juce::Graphics& g)
     const auto r = rates(), l = levels();
     g.setColour (theme::textMuted);
     g.setFont (theme::font (10.5f, true));
-    g.drawText ("DX7 ENVELOPE", getLocalBounds().reduced (12, 4), juce::Justification::topLeft);
+    g.drawText (op < 0 ? "PITCH ENVELOPE" : "ENVELOPE", getLocalBounds().reduced (12, 4), juce::Justification::topLeft);
 
     // grid
     g.setColour (theme::grid);
@@ -208,8 +193,8 @@ void DxEnvelopeEditor::mouseDrag (const juce::MouseEvent& e)
     const auto area = curveArea();
     const int rate = juce::jlimit (0, 99, dragRate - juce::roundToInt ((float) e.getDistanceFromDragStartX() * fine * 99.0f / juce::jmax (40.0f, area.getWidth() * 0.6f)));
     const int level = juce::jlimit (0, 99, dragLevel - juce::roundToInt ((float) e.getDistanceFromDragStartY() * fine * 99.0f / juce::jmax (20.0f, area.getHeight())));
-    processor.setFmValue (slot, op, params::FmDxR1 + dragging - 1, (float) rate);
-    processor.setFmValue (slot, op, params::FmDxL1 + dragging - 1, (float) level);
+    set (field (true, dragging - 1), (float) rate);
+    set (field (false, dragging - 1), (float) level);
     refresh();
 }
 
@@ -224,8 +209,8 @@ void DxEnvelopeEditor::mouseDoubleClick (const juce::MouseEvent& e)
     const int h = handleAt (e.position);
     if (h <= 0)
         return;
-    processor.setFmValue (slot, op, params::FmDxR1 + h - 1, processor.fmDefault (op, params::FmDxR1 + h - 1));
-    processor.setFmValue (slot, op, params::FmDxL1 + h - 1, processor.fmDefault (op, params::FmDxL1 + h - 1));
+    set (field (true, h - 1), defaultOf (field (true, h - 1)));
+    set (field (false, h - 1), defaultOf (field (false, h - 1)));
     refresh();
 }
 
@@ -233,17 +218,20 @@ void DxEnvelopeEditor::mouseDoubleClick (const juce::MouseEvent& e)
 DxVoicePill::DxVoicePill (ModerProcessor& p, int s, juce::Colour a) : processor (p), slot (s), accent (a)
 {
     setMouseCursor (juce::MouseCursor::PointingHandCursor);
-    setTooltip ("DX7 voice: click to browse your sysex library (right-click for more)");
+    setTooltip ("FM voice: click to browse your FM library (loading a voice turns voice mode on). "
+                "Right-click: engine model (6-op, 4-op, PC chip), chip character, leave voice mode");
 }
 
 void DxVoicePill::refresh()
 {
     const auto name = processor.fmVoiceName (slot);
     const bool dx = processor.fmIsDx (slot);
-    if (name != shownName || dx != shownDx)
+    const int model = dx ? (int) processor.fmModel (slot) : 0;
+    if (name != shownName || dx != shownDx || model != shownModel)
     {
         shownName = name;
         shownDx = dx;
+        shownModel = model;
         repaint();
     }
 }
@@ -259,12 +247,13 @@ void DxVoicePill::paint (juce::Graphics& g)
     g.setColour (over ? dx.withAlpha (0.8f) : (shownDx ? dx.withAlpha (0.55f) : theme::panelBorder.darker (0.05f)));
     g.drawRoundedRectangle (r, rad, 1.2f);
 
-    auto chip = r.removeFromLeft (44.0f).reduced (5.0f, 5.0f);
+    const auto label = shownDx ? params::fmModelShort[shownModel] : juce::String ("FM");
+    auto chip = r.removeFromLeft (shownDx && shownModel > 0 ? 72.0f : 44.0f).reduced (5.0f, 5.0f);
     g.setColour (dx);
     g.fillRoundedRectangle (chip, chip.getHeight() * 0.5f);
     g.setColour (juce::Colours::white);
     g.setFont (theme::font (10.5f, true));
-    g.drawText ("DX7", chip, juce::Justification::centred);
+    g.drawFittedText (label, chip.toNearestInt(), juce::Justification::centred, 1, 0.7f);
 
     auto chev = r.removeFromRight (24.0f);
     const float cx = chev.getCentreX(), cy = chev.getCentreY();
@@ -279,7 +268,7 @@ void DxVoicePill::paint (juce::Graphics& g)
     const bool named = shownDx && shownName.isNotEmpty();
     g.setColour (named ? theme::textStrong : theme::textMuted);
     g.setFont (named ? juce::Font (juce::FontOptions (juce::Font::getDefaultMonospacedFontName(), 13.0f, juce::Font::bold)) : theme::font (12.0f, true));
-    g.drawFittedText (named ? shownName : shownDx ? juce::String ("DX7 voice (edited)") : juce::String ("Load DX7 voice..."), r.toNearestInt(),
+    g.drawFittedText (named ? shownName : shownDx ? juce::String ("FM voice (edited)") : juce::String ("Load FM voice..."), r.toNearestInt(),
                       juce::Justification::centredLeft, 1, 0.8f);
 }
 
@@ -296,9 +285,44 @@ void DxVoicePill::mouseUp (const juce::MouseEvent& e)
             showSettings (*this);
         return;
     }
+    const bool dx = processor.fmIsDx (slot);
+    const auto model = processor.fmModel (slot);
+    const auto voiceOn = [this] (int f) { return processor.fmVoiceValue (slot, f) > 0.5f; };
     juce::PopupMenu m;
-    m.addItem (1, "Browse DX7 voices...");
-    m.addItem (2, "Leave DX7 mode", processor.fmIsDx (slot));
+    m.addItem (1, "Browse FM voices...");
+    m.addItem (2, "Leave voice mode", dx);
+    m.addSeparator();
+    // the engine model: the same voice on another chip's envelopes, tables and waveforms
+    juce::PopupMenu models;
+    for (int i = 0; i < params::fmModels.size(); ++i)
+        models.addItem (100 + i, params::fmModels[i], true, dx && (int) model == i);   // (picking one also enters voice mode)
+    m.addSubMenu (dx ? "Engine model" : "Voice mode: engine model", models);
+    const bool chip = dx && model != moder::FmChipModel::Classic6;
+    m.addItem (4, "Chip output character (clip + DAC)", chip, chip && voiceOn (params::FmvChCharacter));
+    if (chip && model == moder::FmChipModel::Arcade4)
+    {
+        juce::PopupMenu w;
+        const int cur = juce::roundToInt (processor.fmVoiceValue (slot, params::FmvChLfoWave));
+        for (int i = 0; i < params::chipLfoWaves.size(); ++i)
+            w.addItem (200 + i, params::chipLfoWaves[i], true, cur == i);
+        m.addSubMenu ("Chip LFO wave", w);
+    }
+    if (chip && model == moder::FmChipModel::Console4)
+    {
+        juce::PopupMenu r;
+        static const char* const rates[] = { "3.98 Hz", "5.56 Hz", "6.02 Hz", "6.37 Hz", "6.88 Hz", "9.63 Hz", "48.1 Hz", "72.2 Hz" };
+        const bool on = voiceOn (params::FmvChLfoOn);
+        const int cur = juce::roundToInt (processor.fmVoiceValue (slot, params::FmvChLfoFreq)) & 7;
+        r.addItem (300, "Off", true, ! on);
+        for (int i = 0; i < 8; ++i)
+            r.addItem (301 + i, rates[i], true, on && cur == i);
+        m.addSubMenu ("Chip LFO rate", r);
+    }
+    if (chip && model == moder::FmChipModel::Pc)
+    {
+        m.addItem (5, "Deep tremolo (4.8 dB)", true, voiceOn (params::FmvChDeepAm));
+        m.addItem (6, "Deep vibrato (14 cents)", true, voiceOn (params::FmvChDeepVib));
+    }
     m.addSeparator();
     m.addItem (3, "Settings...");
     juce::Component::SafePointer<DxVoicePill> safe (this);
@@ -306,52 +330,34 @@ void DxVoicePill::mouseUp (const juce::MouseEvent& e)
     {
         if (safe == nullptr)
             return;
+        auto& p = safe->processor;
+        const int s = safe->slot;
+        auto toggle = [&p, s] (int f) { p.setFmVoiceValue (s, f, p.fmVoiceValue (s, f) > 0.5f ? 0.0f : 1.0f); };
         if (id == 1)
-            showDxBrowser (*safe, safe->processor, safe->slot);
+            showDxBrowser (*safe, p, s);
         else if (id == 2)
-            safe->processor.leaveDxMode (safe->slot);
+            p.leaveDxMode (s);
         else if (id == 3)
             showSettings (*safe);
+        else if (id == 4)
+            toggle (params::FmvChCharacter);
+        else if (id == 5)
+            toggle (params::FmvChDeepAm);
+        else if (id == 6)
+            toggle (params::FmvChDeepVib);
+        else if (id >= 100 && id < 100 + params::fmModels.size())
+            p.setFmModel (s, static_cast<moder::FmChipModel> (id - 100));
+        else if (id >= 200 && id < 204)
+            p.setFmVoiceValue (s, params::FmvChLfoWave, (float) (id - 200));
+        else if (id == 300)
+            p.setFmVoiceValue (s, params::FmvChLfoOn, 0.0f);
+        else if (id > 300 && id <= 308)
+        {
+            p.setFmVoiceValue (s, params::FmvChLfoOn, 1.0f);
+            p.setFmVoiceValue (s, params::FmvChLfoFreq, (float) (id - 301));
+        }
         safe->refresh();
     });
-}
-
-//==============================================================================
-FmBinding::FmBinding (ModerProcessor& p, int s, int o, int f, juce::Slider& sl)
-    : processor (p), slot (s), op (o), field (f), slider (&sl)
-{
-    auto& t = p.fmField (f);
-    auto range = t.getNormalisableRange();
-    sl.setNormalisableRange ({ (double) range.start, (double) range.end,
-                               [range] (double, double, double v) mutable { return (double) range.convertFrom0to1 ((float) v); },
-                               [range] (double, double, double v) mutable { return (double) range.convertTo0to1 ((float) v); },
-                               [range] (double, double, double v) mutable { return (double) range.snapToLegalValue ((float) v); } });
-    sl.textFromValueFunction = [&t] (double v) { return t.getText (t.convertTo0to1 ((float) v), 0); };
-    sl.valueFromTextFunction = [&t] (const juce::String& text) { return (double) t.convertFrom0to1 (t.getValueForText (text)); };
-    sl.setDoubleClickReturnValue (true, p.fmDefault (o, f));
-    sl.setValue (p.fmValue (s, o, f), juce::dontSendNotification);
-    sl.updateText();
-    sl.onValueChange = [this] { if (! updating) processor.setFmValue (slot, op, field, (float) slider->getValue()); };
-    startTimerHz (15);
-}
-
-FmBinding::FmBinding (ModerProcessor& p, int s, int o, int f, juce::Button& b)
-    : processor (p), slot (s), op (o), field (f), button (&b)
-{
-    b.setClickingTogglesState (true);
-    b.setToggleState (p.fmValue (s, o, f) > 0.5f, juce::dontSendNotification);
-    b.onClick = [this] { if (! updating) processor.setFmValue (slot, op, field, button->getToggleState() ? 1.0f : 0.0f); };
-    startTimerHz (10);
-}
-
-void FmBinding::timerCallback()
-{
-    const float v = processor.fmValue (slot, op, field);
-    const juce::ScopedValueSetter<bool> guard (updating, true);
-    if (slider != nullptr && slider->getThumbBeingDragged() < 0 && ! juce::approximatelyEqual ((float) slider->getValue(), v))
-        slider->setValue (v, juce::dontSendNotification);
-    if (button != nullptr && button->getToggleState() != (v > 0.5f))
-        button->setToggleState (v > 0.5f, juce::dontSendNotification);
 }
 
 //==============================================================================
@@ -588,18 +594,14 @@ void FmMatrixView::mouseExit (const juce::MouseEvent&)
 
 //==============================================================================
 FmOperatorPanel::FmOperatorPanel (ModerProcessor& p, int s, juce::Colour a)
-    : processor (p),
-      slot (s),
-      accent (a),
-      tabs ({ "1", "2", "3", "4", "5", "6" }, std::vector<juce::Colour> (6, a))
+    : processor (p), slot (s), accent (a)
 {
-    tabs.setTooltip ("Operator to edit (a dot: the operator is routed, i.e. heard or modulating)");
-    tabs.onChange = [this] (int i) { setOperator (i); };
-    addAndMakeVisible (tabs);
-    fixed.setColour (juce::ToggleButton::tickColourId, a);
-    fixed.setTooltip ("Fixed frequency: the operator plays Hz whatever the note (drums, formants, metallic noise)");
-    addAndMakeVisible (fixed);
-    setOperator (0);
+    setTooltip ("The FM engine and its operators. Click (or OPEN EDITOR) for the FM editor: engine, algorithm, "
+                "each operator's envelope and settings, the voice");
+    setMouseCursor (juce::MouseCursor::PointingHandCursor);
+    open.setTooltip ("Open the FM editor");
+    open.onClick = [this] { showFmEditor (*this, processor, slot, op); };
+    addAndMakeVisible (open);
 }
 
 void FmOperatorPanel::setOperator (int o)
@@ -608,70 +610,68 @@ void FmOperatorPanel::setOperator (int o)
     if (o == op)
         return;
     op = o;
-    tabs.setSelected (o);
-    rebuild();
+    repaint();
     if (onOperatorChanged)
         onOperatorChanged (o);
 }
 
-void FmOperatorPanel::rebuild()
+namespace
 {
-    knobs.clear();
-    dxEnv.reset();
-    dxMode = processor.fmIsDx (slot);
-    const size_t count = dxMode ? std::size (kDxFields) : std::size (kFields);
-    for (size_t i = 0; i < count; ++i)
+    // The slot summary's engine: -1 Moder, else the voice mode model.
+    int summaryEngine (ModerProcessor& p, int slot) { return p.fmIsDx (slot) ? (int) p.fmModel (slot) : -1; }
+    bool isChipEngine (int e) { return e > (int) moder::FmChipModel::Classic6; }
+    juce::String opRatio (ModerProcessor& p, int slot, int op, int e)
     {
-        const int f = dxMode ? kDxFields[i] : kFields[i];
-        auto k = std::make_unique<Knob> (params::fmOpId (slot, op, params::fmFieldNames[f]), dxMode ? kDxNames[i] : kNames[i],
-                                         ! dxMode && (int) i >= kFirstEnvKnob ? theme::env : accent);
-        k->binding = std::make_shared<FmBinding> (processor, slot, op, f, k->slider);
-        k->slider.setTooltip (dxMode ? kDxTips[i] : kTips[i]);
-        addAndMakeVisible (*k);
-        k->sendLookAndFeelChange();   // built after the editor: let its slider pick up the editor's value box
-        knobs.push_back (std::move (k));
+        auto trim = [] (double v)
+        {
+            auto s = juce::String (v, 2);
+            return s.containsChar ('.') ? s.trimCharactersAtEnd ("0").trimCharactersAtEnd (".") : s;
+        };
+        if (isChipEngine (e))
+        {
+            const auto c = p.chipFields (slot, op);
+            double r = moder::fmchip::mulRatio ((moder::FmChipModel) e, c.mul);
+            if (e == (int) moder::FmChipModel::Arcade4)
+                r *= moder::fmchip::dt2Ratio (c.dt2);
+            return "x" + trim (r);
+        }
+        if (p.fmValue (slot, op, params::FmFixed) > 0.5f)
+            return trim (p.fmValue (slot, op, params::FmFixedHz)) + "Hz";
+        return "x" + trim (params::fmRatio (p.fmValue (slot, op, params::FmCoarse), p.fmValue (slot, op, params::FmFine)));
     }
-    if (dxMode)
+    float opLevel (ModerProcessor& p, int slot, int op, int e)
     {
-        dxEnv = std::make_unique<DxEnvelopeEditor> (processor, slot, op, theme::env);
-        addAndMakeVisible (*dxEnv);
+        if (e < 0)
+            return p.fmValue (slot, op, params::FmLevel);
+        if (e == (int) moder::FmChipModel::Classic6)
+            return p.fmValue (slot, op, params::FmDxOut) / 99.0f;
+        const float max = e == (int) moder::FmChipModel::Pc ? 63.0f : 127.0f;
+        return 1.0f - juce::jlimit (0.0f, max, p.fmValue (slot, op, params::FmChTl)) / max;
     }
-    fixedBinding = std::make_shared<FmBinding> (processor, slot, op, params::FmFixed, fixed);
-    shownFixed = -1;
-    refresh();
-    resized();
+}
+
+juce::String FmOperatorPanel::summaryKey() const
+{
+    const int e = summaryEngine (processor, slot);
+    juce::String k;
+    k << e << "|" << processor.fmVoiceName (slot) << "|" << op;
+    for (int o = 0; o < params::kNumFmOps; ++o)
+    {
+        k << "|" << opRatio (processor, slot, o, e) << ":" << juce::roundToInt (opLevel (processor, slot, o, e) * 100.0f)
+          << ":" << (processor.fmRoute (slot, o, params::kFmOut) > 0.0f ? 1 : 0);
+        for (int t = 0; t < params::kNumFmOps; ++t)
+            k << (processor.fmRoute (slot, t, o) > 0.0f ? "1" : "0");
+    }
+    return k;
 }
 
 void FmOperatorPanel::refresh()
 {
-    for (int k = 0; k < params::kNumFmOps; ++k)
+    auto k = summaryKey();
+    if (k != shown)
     {
-        bool routed = processor.fmRoute (slot, k, params::kFmOut) > 0.0f;
-        for (int t = 0; t < params::kNumFmOps; ++t)
-            routed = routed || processor.fmRoute (slot, t, k) > 0.0f;
-        const bool heard = processor.fmValue (slot, k, params::FmLevel) > 0.0f
-                           && (! processor.fmIsDx (slot) || processor.fmValue (slot, k, params::FmDxOut) > 0.0f);
-        tabs.setBadge (k, routed && heard, accent);
-    }
-    if (processor.fmIsDx (slot) != dxMode)
-    {
-        rebuild();   // (calls refresh again)
-        return;
-    }
-    if (dxEnv != nullptr)
-        dxEnv->refresh();
-    const int fx = processor.fmValue (slot, op, params::FmFixed) > 0.5f ? 1 : 0;
-    if (fx != shownFixed && knobs.size() >= 3)
-    {
-        shownFixed = fx;
-        const auto enable = [] (juce::Component& c, bool on)
-        {
-            c.setEnabled (on);
-            c.setAlpha (on ? 1.0f : theme::disabledAlpha);
-        };
-        enable (*knobs[0], fx == 0);   // ratio / fine
-        enable (*knobs[1], fx == 0);
-        enable (*knobs[2], fx == 1);   // hz
+        shown = std::move (k);
+        repaint();
     }
 }
 
@@ -683,48 +683,74 @@ void FmOperatorPanel::paint (juce::Graphics& g)
     g.setColour (accent.withAlpha (0.35f));
     g.drawRoundedRectangle (f, 10.0f, 1.0f);
 
+    const int e = summaryEngine (processor, slot);
+    static const char* const names[] = { "Moder", "6-op Classic", "4-op Arcade", "4-op Console", "2/4-op PC" };
+    auto b = getLocalBounds().reduced (12, 6);
+    auto title = b.removeFromTop (22).withTrimmedRight (open.getWidth() + 8);
     g.setColour (accent);
     g.setFont (theme::font (11.5f, true));
-    g.drawText (dxMode ? "DX7 OP" : "OPERATOR", titleArea, juce::Justification::centredLeft);
+    g.drawText ("ENGINE", title.removeFromLeft (56), juce::Justification::centredLeft);
+    g.setColour (theme::textStrong);
+    g.setFont (theme::font (13.0f, true));
+    auto voice = processor.fmVoiceName (slot);
+    g.drawFittedText (juce::String (names[e + 1]) + (voice.isNotEmpty() && e >= 0 ? "   " + voice : juce::String()), title,
+                      juce::Justification::centredLeft, 1, 0.8f);
+    b.removeFromTop (4);
 
-    const auto e = envArea.toFloat();
-    g.setColour (theme::env.withAlpha (0.06f));
-    g.fillRoundedRectangle (e, 8.0f);
-    g.setColour (theme::env.withAlpha (0.3f));
-    g.drawRoundedRectangle (e, 8.0f, 1.0f);
+    // the operators: chips show their 4 (or 2) in chip order
+    std::vector<int> ops;
+    if (isChipEngine (e))
+    {
+        for (int i = 0; i < 4; ++i)
+            ops.push_back (5 - i);
+        if (e == (int) moder::FmChipModel::Pc && processor.fmValue (slot, 3, params::FmLevel) <= 0.0f
+            && processor.fmValue (slot, 2, params::FmLevel) <= 0.0f)
+            ops.resize (2);
+    }
+    else
+        for (int i = 0; i < params::kNumFmOps; ++i)
+            ops.push_back (i);
+    const float gap = 6.0f;
+    const float w = juce::jmin (120.0f, ((float) b.getWidth() - gap * (float) (ops.size() - 1)) / (float) ops.size());
+    for (size_t i = 0; i < ops.size(); ++i)
+    {
+        const int o = ops[i];
+        auto c = juce::Rectangle<float> ((float) b.getX() + (w + gap) * (float) i, (float) b.getY(), w, (float) b.getHeight());
+        const bool heard = processor.fmRoute (slot, o, params::kFmOut) > 0.0f;
+        bool mods = false;
+        for (int t = 0; t < params::kNumFmOps; ++t)
+            mods = mods || (t != o && processor.fmRoute (slot, t, o) > 0.0f);
+        g.setColour (o == op ? accent.withAlpha (0.12f) : theme::panel);
+        g.fillRoundedRectangle (c, 7.0f);
+        g.setColour (o == op ? accent : theme::panelBorder.darker (0.05f));
+        g.drawRoundedRectangle (c.reduced (0.5f), 7.0f, 1.0f);
+        auto in = c.reduced (7.0f, 5.0f);
+        g.setColour (theme::textStrong.withAlpha (heard || mods ? 1.0f : 0.4f));
+        g.setFont (theme::font (11.0f, true));
+        g.drawText (juce::String (isChipEngine (e) ? (int) i + 1 : o + 1), in.removeFromTop (14.0f), juce::Justification::centredLeft);
+        g.setColour (heard ? accent : theme::textMuted);
+        g.setFont (theme::font (9.0f, true));
+        g.drawText (heard ? "OUT" : mods ? "MOD" : "-", c.reduced (7.0f, 5.0f).removeFromTop (14.0f), juce::Justification::centredRight);
+        g.setColour (theme::textStrong);
+        g.setFont (theme::font (12.5f, true));
+        g.drawFittedText (opRatio (processor, slot, o, e), in.removeFromTop (18.0f).toNearestInt(), juce::Justification::centredLeft, 1, 0.7f);
+        auto bar = in.removeFromBottom (5.0f);
+        g.setColour (theme::track);
+        g.fillRoundedRectangle (bar, 2.5f);
+        g.setColour (accent);
+        g.fillRoundedRectangle (bar.withWidth (juce::jmax (2.0f, bar.getWidth() * juce::jlimit (0.0f, 1.0f, opLevel (processor, slot, o, e)))), 2.5f);
+    }
 }
 
 void FmOperatorPanel::resized()
 {
-    auto b = getLocalBounds().reduced (8, 4);
-    auto title = b.removeFromTop (22);
-    titleArea = title.removeFromLeft (76).withTrimmedLeft (4);
-    fixed.setBounds (title.removeFromRight (70));
-    tabs.setBounds (title.removeFromLeft (juce::jmin (220, title.getWidth())).withSizeKeepingCentre (juce::jmin (220, title.getWidth()), 22));
-    b.removeFromTop (4);
-    if (dxMode)
-    {
-        if (knobs.size() != std::size (kDxFields) || dxEnv == nullptr)
-            return;
-        auto envBounds = b.removeFromRight (juce::jmax (200, b.getWidth() * 2 / 5));
-        b.removeFromRight (8);
-        envArea = envBounds.withTrimmedTop (-2).expanded (0, 2);
-        dxEnv->setBounds (envArea);
-        const int knobW = b.getWidth() / (int) knobs.size();
-        for (auto& k : knobs)
-            k->setBounds (b.removeFromLeft (knobW));
-        return;
-    }
-    if (knobs.size() != std::size (kFields))
-        return;
-    const int total = (int) std::size (kFields);
-    const int knobW = (b.getWidth() - 8) / total;
-    for (int i = 0; i < kFirstEnvKnob; ++i)
-        knobs[(size_t) i]->setBounds (b.removeFromLeft (knobW));
-    b.removeFromLeft (8);
-    envArea = b.withTrimmedTop (-2).expanded (0, 2);
-    for (int i = kFirstEnvKnob; i < total; ++i)
-        knobs[(size_t) i]->setBounds (b.removeFromLeft (knobW));
+    open.setBounds (getWidth() - 12 - 104, 6, 104, 22);
+}
+
+void FmOperatorPanel::mouseUp (const juce::MouseEvent& e)
+{
+    if (getLocalBounds().contains (e.getPosition()))
+        showFmEditor (*this, processor, slot, op);
 }
 
 } // namespace moder

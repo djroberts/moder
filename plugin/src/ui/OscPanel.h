@@ -40,6 +40,10 @@ private:
     bool isNoiseSlot() const { return shownType == params::TypeNoise; }
     bool isFmSlot() const { return shownType == params::TypeFm; }
     bool isMultisampleSlot() const { return shownType == params::TypeMultisample; }
+    bool isSpectralSlot() const { return shownType == params::TypeSpectral; }
+    bool isWaveChainSlot() const { return shownType == params::TypeWaveChain; }
+    bool isGranularSlot() const { return shownType == params::TypeGranular; }
+    bool isSampleLayout() const { return isMultisampleSlot() || isSpectralSlot() || isWaveChainSlot() || isGranularSlot(); }   // loader in the header, big preview
     void ensureFm();   // the FM views are made the first time the slot is FM
 
     ModerProcessor& processor;

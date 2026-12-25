@@ -1,6 +1,7 @@
 #include "WaveDisplay.h"
 #include "Theme.h"
 #include "Widgets.h"
+#include "SpectralEditor.h"
 #include "ZoneEditor.h"
 #include "../Parameters.h"
 
@@ -78,6 +79,27 @@ SlotView readSlot (ModerProcessor& p, int slot)
     v.direction = juce::roundToInt (raw (p, params::keyId (slot, "stack_direction")));
     v.assign = juce::roundToInt (raw (p, params::keyId (slot, "stack_assign")));
     v.curve = juce::roundToInt (raw (p, params::keyId (slot, "detune_curve")));
+    if (v.type == params::TypeSpectral)
+    {
+        v.spectral = p.slotSpectralForDisplay (slot);
+        v.table = nullptr;
+        v.analog = nullptr;
+        v.warp = {};
+    }
+    if (v.type == params::TypeGranular)
+    {
+        v.granular = p.slotGranularForDisplay (slot);
+        v.table = nullptr;
+        v.analog = nullptr;
+        v.warp = {};
+    }
+    if (v.type == params::TypeWaveChain)
+    {
+        v.waveChain = p.slotWaveChainForDisplay (slot);
+        v.table = nullptr;
+        v.analog = nullptr;
+        v.warp = {};
+    }
     if (v.type == params::TypeMultisample)
     {
         v.multisample = p.slotMultisampleForDisplay (slot);
@@ -225,6 +247,12 @@ void WaveDisplay::paint (juce::Graphics& g)
         const auto& v = slots[(size_t) s];
         if (v.type == params::TypeMultisample && v.level > 0.0f && v.multisample != nullptr && ! v.multisample->regions.empty())
             samples.push_back ({ juce::String (s + 1) + "  " + juce::String (v.multisample->name).toUpperCase(), ui::slotAccent (s) });
+        else if (v.type == params::TypeSpectral && v.level > 0.0f && v.spectral != nullptr)
+            samples.push_back ({ juce::String (s + 1) + "  " + juce::String (v.spectral->name).toUpperCase() + " (SPECTRAL)", ui::slotAccent (s) });
+        else if (v.type == params::TypeGranular && v.level > 0.0f && v.granular != nullptr)
+            samples.push_back ({ juce::String (s + 1) + "  " + juce::String (v.granular->name).toUpperCase() + " (GRANULAR)", ui::slotAccent (s) });
+        else if (v.type == params::TypeWaveChain && v.level > 0.0f && v.waveChain != nullptr)
+            samples.push_back ({ juce::String (s + 1) + "  WAVECHAIN, " + juce::String ((int) v.waveChain->sources.size()) + " SOUNDS", ui::slotAccent (s) });
     }
 
     if (! any)
@@ -241,7 +269,7 @@ void WaveDisplay::paint (juce::Graphics& g)
         auto rows = area.withSizeKeepingCentre (area.getWidth(), lineH * (float) (samples.size() + 1));
         g.setColour (theme::textMuted);
         g.setFont (theme::font (11.0f, true));
-        g.drawText ("MULTISAMPLE", rows.removeFromTop (lineH), juce::Justification::centred);
+        g.drawText ("SAMPLES", rows.removeFromTop (lineH), juce::Justification::centred);
         g.setFont (theme::font (14.0f, true));
         for (const auto& t : samples)
         {
@@ -325,6 +353,8 @@ void SlotPreview::update()
         view = std::move (v);
         repaint();
     }
+    else if ((isSpectral() && view.spectral != nullptr) || isWaveChain() || (isGranular() && view.granular != nullptr))
+        repaint();   // scan heads and lens edits; chain playheads and step edits
 }
 
 void SlotPreview::mouseDown (const juce::MouseEvent& e)
@@ -333,16 +363,37 @@ void SlotPreview::mouseDown (const juce::MouseEvent& e)
         onSculpt();
     else if (isMultisample())
         showZoneEditor (*this, processor, slot);
+    else if (isSpectral())
+        showSpectralEditor (*this, processor, slot);
+    else if (isWaveChain())
+        showWaveChainEditor (*this, processor, slot);
+    else if (isGranular())
+        showGranularEditor (*this, processor, slot);
 }
 
 void SlotPreview::mouseMove (const juce::MouseEvent& e)
 {
-    setMouseCursor ((hasSculpt() && sculptButton().contains (e.position)) || isMultisample() ? juce::MouseCursor::PointingHandCursor
+    setMouseCursor ((hasSculpt() && sculptButton().contains (e.position)) || isMultisample() || isSpectral() || isWaveChain() || isGranular() ? juce::MouseCursor::PointingHandCursor
                                                                                             : juce::MouseCursor::NormalCursor);
 }
 
 void SlotPreview::paint (juce::Graphics& g)
 {
+    if (isSpectral())
+    {
+        paintSpectral (g);
+        return;
+    }
+    if (isWaveChain())
+    {
+        paintWaveChain (g);
+        return;
+    }
+    if (isGranular())
+    {
+        paintGranular (g);
+        return;
+    }
     if (! hasSculpt())
     {
         paintKeyMap (g);
@@ -358,6 +409,112 @@ void SlotPreview::paint (juce::Graphics& g)
     g.drawRoundedRectangle (r, r.getHeight() * 0.5f, 1.4f);
     g.setFont (theme::font (11.0f, true));
     g.drawText ("SCULPT", r, juce::Justification::centred);
+}
+
+void SlotPreview::paintSpectral (juce::Graphics& g)
+{
+    const auto accent = ui::slotAccent (slot);
+    auto area = getLocalBounds().toFloat();
+    g.setColour (juce::Colour (0xff0b0e16));
+    g.fillRoundedRectangle (area, 12.0f);
+    const auto& src = view.spectral;
+    const SpectralFrames* frames = src != nullptr && ! src->regions.empty() && src->regions.front().frames >= 0
+                                       ? src->frames[(size_t) src->regions.front().frames].get() : nullptr;
+    if (frames == nullptr)
+    {
+        g.setColour (juce::Colours::white.withAlpha (0.8f));
+        g.setFont (theme::font (12.0f, true));
+        g.drawText ("SPECTRAL  -  CLICK TO LOAD A SOUND", area, juce::Justification::centred);
+        return;
+    }
+    if (frames != spectralImageOf)
+    {
+        spectralImage = spectrogramImage (*frames, 600, 160, accent);
+        spectralImageOf = frames;
+    }
+    const auto plot = area.reduced (6.0f);
+    {
+        juce::Graphics::ScopedSaveState save (g);
+        juce::Path clip;
+        clip.addRoundedRectangle (plot, 8.0f);
+        g.reduceClipRegion (clip);
+        g.setImageResamplingQuality (juce::Graphics::highResamplingQuality);
+        g.drawImage (spectralImage, plot, juce::RectanglePlacement::stretchToFit);
+    }
+    // Lenses as outlines, the Position and the scan heads
+    for (int l = 0; l < kNumSpectralLenses; ++l)
+    {
+        const int type = juce::roundToInt (processor.lensValue (slot, l, params::LnType));
+        if (type == 0)
+            continue;
+        const float t0 = processor.lensValue (slot, l, params::LnT0), t1 = processor.lensValue (slot, l, params::LnT1);
+        const float f0 = processor.lensValue (slot, l, params::LnF0), f1 = processor.lensValue (slot, l, params::LnF1);
+        const auto box = juce::Rectangle<float>::leftTopRightBottom (plot.getX() + plot.getWidth() * juce::jmin (t0, t1),
+                                                                     plot.getBottom() - plot.getHeight() * juce::jmax (f0, f1),
+                                                                     plot.getX() + plot.getWidth() * juce::jmax (t0, t1),
+                                                                     plot.getBottom() - plot.getHeight() * juce::jmin (f0, f1));
+        const auto c = SpectralEditorPanel::lensColour (type);
+        g.setColour (c.withAlpha (0.12f));
+        g.fillRoundedRectangle (box, 4.0f);
+        g.setColour (c.withAlpha (0.9f));
+        g.drawRoundedRectangle (box, 4.0f, 1.2f);
+    }
+    const float x = plot.getX() + plot.getWidth() * view.index;
+    g.setColour (accent);
+    g.fillRect (juce::Rectangle<float> (x - 1.0f, plot.getY(), 2.0f, plot.getHeight()));
+    for (const auto& h : processor.playheads (slot).heads (0))
+    {
+        const float hx = plot.getX() + plot.getWidth() * juce::jlimit (0.0f, 1.0f, h.position);
+        g.setColour (juce::Colours::white.withAlpha (0.9f));
+        g.fillRect (juce::Rectangle<float> (hx - 0.75f, plot.getY(), 1.5f, plot.getHeight()));
+    }
+    g.setColour (juce::Colours::white.withAlpha (0.9f));
+    g.setFont (theme::font (11.0f, true));
+    g.drawText (juce::String (src->name).toUpperCase(), plot.reduced (8.0f, 6.0f), juce::Justification::topLeft);
+    g.setColour (juce::Colours::white.withAlpha (0.6f));
+    g.setFont (theme::font (10.0f));
+    g.drawText ("CLICK TO EDIT", plot.reduced (8.0f, 6.0f), juce::Justification::topRight);
+}
+
+void SlotPreview::paintWaveChain (juce::Graphics& g)
+{
+    const auto accent = ui::slotAccent (slot);
+    auto area = getLocalBounds().toFloat();
+    g.setColour (juce::Colour (0xff0b0e16));
+    g.fillRoundedRectangle (area, 12.0f);
+    if (processor.waveChainSources (slot).isEmpty())
+    {
+        g.setColour (juce::Colours::white.withAlpha (0.8f));
+        g.setFont (theme::font (12.0f, true));
+        g.drawText ("WAVECHAIN  -  CLICK TO BUILD A CHAIN", area, juce::Justification::centred);
+        return;
+    }
+    auto plot = area.reduced (8.0f);
+    auto label = plot.removeFromTop (16.0f);
+    plot.removeFromTop (4.0f);
+    drawChain (g, processor, slot, view.waveChain.get(), chainThumbs, plot, accent, -1, false);
+    const int n = juce::roundToInt (processor.chainValue (slot, params::ChSteps));
+    g.setColour (juce::Colours::white.withAlpha (0.9f));
+    g.setFont (theme::font (11.0f, true));
+    g.drawText (juce::String (n) + (n == 1 ? " STEP  " : " STEPS  ") + params::chainPlayModes[juce::roundToInt (processor.chainValue (slot, params::ChPlay))].toUpperCase(),
+                label, juce::Justification::centredLeft);
+    g.setColour (juce::Colours::white.withAlpha (0.6f));
+    g.setFont (theme::font (10.0f));
+    g.drawText ("CLICK TO EDIT", label, juce::Justification::centredRight);
+}
+
+void SlotPreview::paintGranular (juce::Graphics& g)
+{
+    const auto& src = view.granular;
+    int region = 0;   // the zone the last note played (multisamples)
+    if (src != nullptr && ! src->single && src->ms != nullptr)
+        for (int r = 0; r < (int) src->ms->regions.size(); ++r)
+            if (! processor.playheads (slot).heads (r).empty())
+            {
+                region = r;
+                break;
+            }
+    drawGranular (g, processor, slot, src.get(), grainPeaks, getLocalBounds().toFloat(), ui::slotAccent (slot), region, false);
 }
 
 void SlotPreview::paintKeyMap (juce::Graphics& g)

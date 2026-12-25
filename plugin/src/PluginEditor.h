@@ -113,6 +113,7 @@ private:
     juce::Rectangle<int> cardsArea_;
     std::unique_ptr<moder::Overlay> overlay_, closing_; // closing_: removed, deleted after the callback that closed it
     int shownOsc_ = 1;
+    bool sizeRestored_ = false; // resized() records the width only after the saved one is applied
 
     juce::Rectangle<int> headerArea_, oscArea_, matrixArea_, voiceArea_, envArea_, lfoArea_, modSeqArea_;
 

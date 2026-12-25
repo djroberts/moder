@@ -2,9 +2,12 @@
 
 #include "moder/AnalogModels.h"
 #include "moder/Envelope.h"
+#include "moder/FmImport.h"
 #include "moder/Fft.h"
+#include "moder/Filter.h"
 #include "moder/Oscillator.h"
 #include "moder/Sculpt.h"
+#include "moder/Spectral.h"
 #include "moder/ArpSeq.h"
 #include "moder/Synth.h"
 #include "moder/Warp.h"
@@ -16,6 +19,7 @@
 #include <cmath>
 #include <complex>
 #include <cstdio>
+#include <cstring>
 #include <filesystem>
 #include <numbers>
 #include <random>
@@ -2579,6 +2583,419 @@ void testDx7() {
     }
 }
 
+void testFmImport() {
+    std::puts("fm import: .opm text banks, .tfi / .vgi patches, 4-op algorithms onto classic ones");
+    namespace dx = moder::dx7;
+    namespace fi = moder::fmimport;
+    const std::string opm = "//comment\n@:0 Win Lead\nLFO:   0  64  64  2    0\n// PAN FL CON AMS PMS SLOT NE\n"
+                            "CH: 64  7   4   0   0  127  0\n"
+                            "M1: 20   6   0  6   2  24  0   1   6   0      0\n"
+                            "C1: 20  18   0  8   0   0  0   1   4   0      0\n"
+                            "M2: 20   9   0  9   1  24  0   0   2   0      0\n"
+                            "C2: 31  18   5  8   0  10  0   3   0   2      0\n"
+                            "@:1 CH2\nCH: 64 0 7 0 0 127 0\n";
+    const auto patches = fi::parseOpm(opm);
+    CHECK(patches.size() == 2 && patches[0].name == "Win Lead" && patches[0].algorithm == 4 && patches[0].feedback == 7,
+          "opm: %d patches", static_cast<int>(patches.size()));
+    CHECK(patches[0].ops[0].dt1 == -2 && patches[0].ops[3].mul == 3 && patches[0].ops[3].dt2 == 2, "opm: operator fields");
+    CHECK(patches[0].model == moder::FmChipModel::Arcade4 && patches[0].voice.amd == 64 && patches[0].voice.lfoWave == 2, "opm: arcade, lfo");
+    const auto v = fi::toClassic(patches[0]);
+    // algorithm 4 (two pairs) = classic 5; M1 = op 6 (feedback), C1 = op 5, M2 = op 4, C2 = op 3; ops 1, 2 silent
+    CHECK(v[dx::Algorithm] == 4 && v[dx::Feedback] == 7, "opm: algorithm %d feedback %d", v[dx::Algorithm], v[dx::Feedback]);
+    CHECK(v[static_cast<size_t>(dx::opBase(0) + dx::OpOutputLevel)] == 0 && v[static_cast<size_t>(dx::opBase(1) + dx::OpOutputLevel)] == 0,
+          "opm: unused operators silent");
+    CHECK(v[static_cast<size_t>(dx::opBase(5) + dx::OpOutputLevel)] == 75 && v[static_cast<size_t>(dx::opBase(4) + dx::OpOutputLevel)] == 99,
+          "opm: total level to output level");
+    const auto* c2 = v.data() + dx::opBase(2);
+    CHECK(c2[dx::OpCoarse] == 3 && c2[dx::OpFine] == 57 && c2[dx::OpR1] == 99 && c2[dx::OpL3] == 0 && c2[dx::OpR3] > 0,
+          "opm: ratio, attack, decay 2");
+    CHECK(fi::toClassic(patches[1])[dx::Algorithm] == 31 && dx::voiceName(v) == "Win Lead", "opm: all-carrier algorithm, name");
+    // routing: feedback on M1 (engine op 6), every modulation from a higher operator to a lower one, carriers per algorithm
+    static constexpr std::array<int, 8> carriers4 = {1, 1, 1, 1, 2, 3, 3, 4};
+    for (int a = 0; a < 8; ++a) {
+        fi::ChipPatch p;
+        p.algorithm = a;
+        p.feedback = 7;
+        moder::FmMatrix mod{};
+        std::array<float, moder::kNumFmOps> out{};
+        fi::routing(p, mod, out);
+        int heard = 0;
+        bool downward = true;
+        for (int t = 0; t < 6; ++t) {
+            heard += out[static_cast<size_t>(t)] > 0.0f ? 1 : 0;
+            for (int f = 0; f < 6; ++f)
+                if (f != t && mod[static_cast<size_t>(t)][static_cast<size_t>(f)] > 0.0f)
+                    downward = downward && f > t;
+        }
+        CHECK(std::abs(mod[5][5] - 1.0f) < 1e-6f && downward && heard == carriers4[static_cast<size_t>(a)],
+              "alg %d: feedback %.2f, downward %d, %d carriers", a, double(mod[5][5]), downward ? 1 : 0, heard);
+    }
+
+    std::vector<std::uint8_t> tfi(42, 0);
+    tfi[0] = 2;
+    tfi[1] = 5;
+    for (int i = 0; i < 4; ++i) {
+        auto* o = tfi.data() + 2 + i * 10;
+        o[0] = 1; o[1] = 3; o[2] = static_cast<std::uint8_t>(i == 3 ? 0 : 30); o[4] = 31; o[7] = 10; o[9] = 10;
+    }
+    const auto tv = fi::parseFile(".tfi", tfi.data(), tfi.size(), "PATCH");
+    CHECK(tv.size() == 1 && tv[0].model == moder::FmChipModel::Console4 && tv[0].algorithm == 2 && tv[0].feedback == 5
+              && tv[0].ops[0].ssg == 10 && tv[0].name == "PATCH" && fi::toClassic(tv[0])[dx::Feedback] == 5, "tfi patch");
+    std::vector<std::uint8_t> vgi(47, 0);
+    vgi[0] = 7;
+    vgi[2] = 0x23;
+    const auto vv = fi::parseFile(".vgi", vgi.data(), vgi.size(), "V");
+    CHECK(vv.size() == 1 && vv[0].voice.pms == 3 && vv[0].voice.ams == 2 && fi::parseFile(".vgi", vgi.data(), 40, "V").empty(), "vgi patch");
+    // .sbi: 2-op PC, the chip's register bytes
+    std::vector<std::uint8_t> sbi(52, 0);
+    std::memcpy(sbi.data(), "SBI\x1a", 4);
+    std::memcpy(sbi.data() + 4, "ORGAN", 5);
+    sbi[36] = 0x21;           // mod: EGT, MUL 1
+    sbi[37] = 0xA2;           // car: AM, EGT, MUL 2
+    sbi[38] = 0x8F;           // mod: KSL bits 2, TL 15
+    sbi[40] = 0xF2;           // mod: AR 15, DR 2
+    sbi[43] = 0x5A;           // car: SL 5, RR 10
+    sbi[44] = 1; sbi[45] = 6; // waves
+    sbi[46] = 0x0B;           // FB 5, AM connection
+    const auto sv = fi::parseFile(".sbi", sbi.data(), sbi.size(), "X");
+    CHECK(sv.size() == 1 && sv[0].model == moder::FmChipModel::Pc && sv[0].name == "ORGAN" && sv[0].algorithm == 1 && sv[0].feedback == 5
+              && sv[0].ops[0].tl == 15 && sv[0].ops[0].ar == 15 && sv[0].ops[0].ksl == 1 && sv[0].ops[1].am && sv[0].ops[1].mul == 2
+              && sv[0].ops[1].sl == 5 && sv[0].ops[1].rr == 10 && sv[0].ops[0].wave == 1 && sv[0].ops[1].wave == 6 && sv[0].numOps() == 2,
+          "sbi patch");
+    // the library's packed form round-trips
+    fi::ChipPatch back;
+    CHECK(fi::unpack(fi::pack(sv[0]), back) && back.name == "ORGAN" && back.ops[1].wave == 6 && back.feedback == 5 && back.model == moder::FmChipModel::Pc
+              && fi::unpack(fi::pack(patches[0]), back) && back.ops[0].dt1 == -2 && back.voice.amd == 64,
+          "packed round trip");
+    fi::Packed zero{};
+    CHECK(!fi::unpack(zero, back), "a classic voice's empty chip slot is not a chip patch");
+
+    // .y12: a console register dump
+    std::vector<std::uint8_t> y12(128, 0);
+    for (int i = 0; i < 4; ++i) {
+        auto* o = y12.data() + i * 16;
+        o[0] = static_cast<std::uint8_t>(0x50 | (i + 1)); // DT -1, MUL i + 1
+        o[1] = static_cast<std::uint8_t>(i * 10);          // TL
+        o[2] = 0x9F;                                        // KS 2, AR 31
+        o[3] = 0x85;                                        // AM, D1R 5
+        o[4] = 3;                                           // D2R
+        o[5] = 0x4A;                                        // SL 4, RR 10
+        o[6] = 0x0C;                                        // looping envelope
+    }
+    y12[64] = 5;
+    y12[65] = 6;
+    std::memcpy(y12.data() + 80, "SLAP BASS", 9);
+    const auto yv = fi::parseFile(".y12", y12.data(), y12.size(), "Y");
+    CHECK(yv.size() == 1 && yv[0].algorithm == 5 && yv[0].feedback == 6 && yv[0].name == "SLAP BASS" && yv[0].ops[2].mul == 3
+              && yv[0].ops[2].dt1 == -1 && yv[0].ops[3].tl == 30 && yv[0].ops[0].ks == 2 && yv[0].ops[0].am && yv[0].ops[0].d2r == 3
+              && yv[0].ops[0].sl == 4 && yv[0].ops[0].rr == 10 && yv[0].ops[0].ssg == 12,
+          "y12 patch");
+    // .dmp: tracker FM instrument, version 11
+    std::vector<std::uint8_t> dmp = {11, 2, 1, 3, 4, 6, 1};
+    for (int i = 0; i < 4; ++i)
+        for (int b : {2, 20 + i, 31, 8, 5, 7, 1, 1, 4, 2, 0})
+            dmp.push_back(static_cast<std::uint8_t>(b));
+    const auto dv = fi::parseFile(".dmp", dmp.data(), dmp.size(), "D");
+    CHECK(dv.size() == 1 && dv[0].model == moder::FmChipModel::Console4 && dv[0].algorithm == 6 && dv[0].feedback == 4 && dv[0].voice.pms == 3
+              && dv[0].voice.ams == 1 && dv[0].ops[1].tl == 21 && dv[0].ops[0].mul == 2 && dv[0].ops[0].dt1 == 1 && dv[0].ops[0].d2r == 2,
+          "dmp patch");
+    dmp[1] = 8; // the arcade chip's system id
+    CHECK(fi::parseFile(".dmp", dmp.data(), dmp.size(), "D")[0].model == moder::FmChipModel::Arcade4, "dmp: arcade system");
+    // .op2: 175 PC instruments and names
+    std::vector<std::uint8_t> op2(8 + 175 * 68, 0);
+    std::memcpy(op2.data(), "#OPL_II#", 8);
+    auto* in0 = op2.data() + 8 + 4;
+    in0[0] = 0x21; in0[1] = 0xF3; in0[2] = 0x45; in0[3] = 2; in0[4] = 0x40; in0[5] = 0x10; in0[6] = 0x0E;
+    in0[7] = 0x01; in0[8] = 0xF5; in0[9] = 0x7F; in0[12] = 0x00;
+    std::memcpy(op2.data() + 8 + 175 * 36, "Acoustic Grand", 14);
+    const auto ov = fi::parseFile(".op2", op2.data(), op2.size(), "O");
+    CHECK(ov.size() == 175 && ov[0].name == "Acoustic Grand" && ov[0].model == moder::FmChipModel::Pc && ov[0].ops[0].ar == 15
+              && ov[0].ops[0].d1r == 3 && ov[0].ops[0].sl == 4 && ov[0].ops[0].wave == 2 && ov[0].ops[0].tl == 16 && ov[0].ops[0].ksl == 2
+              && ov[0].feedback == 7 && ov[0].algorithm == 0 && ov[1].name.empty() == false,
+          "op2 bank: %d instruments", static_cast<int>(ov.size()));
+    // .vgm: patches keyed on by the chips; a volume change alone is the same patch
+    std::vector<std::uint8_t> vgm(0x40, 0);
+    std::memcpy(vgm.data(), "Vgm ", 4);
+    vgm[0x08] = 0x50; vgm[0x09] = 0x01; // version 1.50
+    vgm[0x34] = 0x0C;                   // data at 0x40
+    auto w = [&](std::uint8_t cmd, std::uint8_t reg, std::uint8_t val) { vgm.insert(vgm.end(), {cmd, reg, val}); };
+    w(0x52, 0xB0, 0x3A);             // ch 1: feedback 7, algorithm 2
+    w(0x52, 0x30, 0x71);             // M1: DT -3, MUL 1
+    w(0x52, 0x34, 0x02);             // M2 (register slot 4): MUL 2
+    w(0x52, 0x50, 0x1F);             // M1: AR 31
+    w(0x52, 0x4C, 0x10);             // C2 TL 16
+    w(0x52, 0x28, 0xF0);             // key on ch 1
+    vgm.insert(vgm.end(), {0x61, 0x00, 0x10});
+    w(0x52, 0x28, 0x00);
+    w(0x52, 0x4C, 0x30);             // only the carrier's volume changes
+    w(0x52, 0x28, 0xF0);
+    w(0x52, 0xB0, 0x07);             // algorithm 7: a new patch
+    w(0x52, 0x28, 0xF0);
+    w(0x54, 0x20, 0xC4);             // arcade chip ch 1: algorithm 4
+    w(0x54, 0x40, 0x05);             // M1 MUL 5
+    w(0x54, 0x08, 0x78);             // key on
+    w(0x5A, 0xC0, 0x0A);             // PC chip ch 1: feedback 5, FM
+    w(0x5A, 0xB0, 0x20);             // key on
+    vgm.push_back(0x66);
+    const auto gv = fi::parseFile(".vgm", vgm.data(), vgm.size(), "SONIC");
+    CHECK(gv.size() == 4, "vgm: %d patches", static_cast<int>(gv.size()));
+    if (gv.size() == 4) {
+        CHECK(gv[0].model == moder::FmChipModel::Console4 && gv[0].algorithm == 2 && gv[0].feedback == 7 && gv[0].ops[0].dt1 == -3
+                  && gv[0].ops[2].mul == 2 && gv[0].ops[0].ar == 31 && gv[0].ops[3].tl == 0 && gv[0].name == "SONIC 1",
+              "vgm: console patch (register slots to operators, carrier level folded)");
+        CHECK(gv[1].algorithm == 7 && gv[2].model == moder::FmChipModel::Arcade4 && gv[2].algorithm == 4 && gv[2].ops[0].mul == 5
+                  && gv[3].model == moder::FmChipModel::Pc && gv[3].feedback == 5,
+              "vgm: further patches, arcade and PC chips");
+    }
+}
+
+void testFmChip() {
+    std::puts("fm chip models: envelope generator, looping envelopes, tables, waveforms, LFO, render, character, model conversion");
+    namespace fc = moder::fmchip;
+    namespace fi = moder::fmimport;
+    using M = moder::FmChipModel;
+    const double fs = 48000.0;
+    const auto* sine = &moder::builtinWavetable(moder::Waveform::Sine);
+
+    CHECK(fc::Envelope::increment(0, 0) == 0 && fc::Envelope::increment(63, 5) == 8 && fc::Envelope::increment(48, 3) == 1
+              && fc::Envelope::increment(52, 0) == 2 && fc::Envelope::increment(4, 1) == 0 && fc::Envelope::increment(4, 1u << 10) == 1,
+          "rate increments");
+    CHECK(fc::keyCode(60) == 16 && fc::keyCode(0) == 0 && fc::keyCode(127) == 30, "key codes");
+    CHECK(std::abs(fc::mulRatio(M::Pc, 11) - 10.0) < 1e-9 && fc::mulRatio(M::Arcade4, 0) == 0.5 && std::abs(fc::dt2Ratio(1) - 1.41) < 1e-9, "multipliers");
+    CHECK(fc::dt1Hz(M::Console4, 3, 31) > fc::dt1Hz(M::Console4, 3, 0) && fc::dt1Hz(M::Console4, -2, 20) < 0.0 && fc::dt1Hz(M::Pc, 3, 31) == 0.0,
+          "detune 1 table");
+
+    auto seconds = [&](int samples) { return samples / fs; };
+    { // attack 31 = instant; decay to the sustain level and hold (D2R 0); release to silence; faster rates are faster
+        moder::FmOperator::Chip c;
+        c.ar = 31; c.d1r = 20; c.sl = 4; c.d2r = 0; c.rr = 8;
+        fc::Envelope e;
+        e.init(c, M::Arcade4, 16, fs, false);
+        const int first = e.process();
+        int i = 0, reached = -1;
+        for (; i < 48000 * 4; ++i)
+            if (e.process() >= (4 << 5) && reached < 0) { reached = i; break; }
+        int held = 0;
+        for (int j = 0; j < 4800; ++j)
+            held = e.process();
+        CHECK(first == 0 && reached > 0 && held >= (4 << 5) && held < (4 << 5) + 8 && e.state() == fc::Envelope::Sustain,
+              "decay 1 to sustain: first %d, %.3f s, held %d", first, seconds(reached), held);
+        c.d1r = 24;
+        fc::Envelope f;
+        f.init(c, M::Arcade4, 16, fs, false);
+        int fast = 0;
+        for (; fast < 48000 * 4; ++fast)
+            if (f.process() >= (4 << 5))
+                break;
+        CHECK(fast < reached * 0.4, "4 rate steps faster: %.3f s vs %.3f s", seconds(fast), seconds(reached));
+        e.keyOff();
+        int rel = 0;
+        for (; rel < 48000 * 10; ++rel)
+            if (e.process() >= 1023)
+                break;
+        CHECK(rel > 0 && rel < 48000 * 10, "release reaches silence in %.3f s", seconds(rel));
+        CHECK(fc::gain(0) == 1.0f && std::abs(fc::gain(64) - 0.5f) < 1e-6f && fc::gain(1023) == 0.0f, "attenuation to gain");
+    }
+    { // a slow attack is exponential: it covers the loud end quickest
+        moder::FmOperator::Chip c;
+        c.ar = 12;
+        fc::Envelope e;
+        e.init(c, M::Console4, 0, fs, false);
+        int half = -1, full = -1;
+        for (int i = 0; i < 48000 * 20 && full < 0; ++i) {
+            const int a = e.process();
+            if (half < 0 && a <= 512)
+                half = i;
+            if (a == 0)
+                full = i;
+        }
+        CHECK(half > 0 && full > half, "attack: half way %.3f s, full %.3f s", seconds(half), seconds(full));
+    }
+    { // looping envelope (console, 8 = repeating saw down): keeps coming back up while held; 9 holds at the bottom
+        moder::FmOperator::Chip c;
+        c.ar = 31; c.d1r = 26; c.sl = 15; c.ssg = 8;
+        fc::Envelope e;
+        e.init(c, M::Console4, 16, fs, false);
+        int rises = 0, prev = 0;
+        for (int i = 0; i < 48000; ++i) {
+            const int a = e.process();
+            if (a + 200 < prev)
+                ++rises;
+            prev = a;
+        }
+        CHECK(rises >= 3, "repeating envelope restarts %d times", rises);
+        c.ssg = 9;
+        fc::Envelope h;
+        h.init(c, M::Console4, 16, fs, false);
+        int last = 0;
+        rises = 0;
+        prev = 0;
+        for (int i = 0; i < 48000; ++i) {
+            last = h.process();
+            if (last + 200 < prev)
+                ++rises;
+            prev = last;
+        }
+        CHECK(rises == 0 && last >= 0x200, "holding envelope stays down (%d)", last);
+        c.ssg = 8; // off on the other models
+        fc::Envelope o;
+        o.init(c, M::Arcade4, 16, fs, false);
+        for (int i = 0; i < 48000; ++i)
+            last = o.process();
+        CHECK(last >= 0x3e0, "no looping envelope on the arcade model (%d)", last);
+    }
+    { // waveforms
+        CHECK(std::abs(fc::wave(0.25, 0) - 1.0f) < 1e-5f && fc::wave(0.75, 1) == 0.0f && fc::wave(0.75, 2) > 0.99f
+                  && fc::wave(0.1, 6) == 1.0f && fc::wave(0.6, 6) == -1.0f && fc::wave(0.3, 3) == 0.0f && fc::wave(0.7, 4) == 0.0f,
+              "waveforms");
+    }
+    { // LFO: the console's fixed rates, the arcade's waves; depths from the sensitivity tables
+        moder::FmChipVoice v;
+        v.lfoFreq = 6;
+        fc::Lfo l;
+        l.set(v, M::Console4, fs);
+        float am = 0.0f, pm = 0.0f, lo = 1.0f, hi = -1.0f;
+        std::uint32_t rnd = 1;
+        for (int i = 0; i < 4800; ++i) {
+            l.process(am, pm, rnd);
+            lo = std::min(lo, pm);
+            hi = std::max(hi, pm);
+        }
+        CHECK(lo < -0.95f && hi > 0.95f, "console LFO at 48 Hz swings %.2f .. %.2f in 0.1 s", double(lo), double(hi));
+        v.ams = 3;
+        v.pms = 7;
+        CHECK(std::abs(fc::amDepth(v, M::Console4) * 0.09375f - 11.8f) < 0.01f && std::abs(fc::pmCents(v, M::Console4) - 80.0f) < 1e-3f,
+              "console sensitivities");
+    }
+
+    // ---- rendering ---------------------------------------------------------------------------
+    auto settingsOf = [](const fi::ChipPatch& p) {
+        moder::FmSettings f;
+        fi::routing(p, f.mod, f.out);
+        for (auto& op : f.ops)
+            op.level = 0.0f;
+        for (int i = 0; i < p.numOps(); ++i) {
+            auto& op = f.ops[static_cast<size_t>(fi::engineOp(i))];
+            op.chip = p.ops[static_cast<size_t>(i)];
+            op.level = 1.0f;
+        }
+        f.dx.on = true;
+        f.dx.model = p.model;
+        f.dx.chip = p.voice;
+        return f;
+    };
+    auto render = [&](const moder::FmSettings& set, double hz, int len, int releaseAt = -1) {
+        moder::SlotRamps slots{};
+        auto& r = slots[0];
+        r = constantSlot(sine, 1.0f);
+        r.fm = &set;
+        r.fmAmount = 1.0f;
+        r.fmFeedback = 1.0f;
+        for (size_t k = 0; k < r.fmLevel.size(); ++k)
+            r.fmLevel[k] = set.ops[k].level;
+        r.oversample = 1;
+        auto osc = std::make_unique<moder::SlotOscillator>();
+        osc->prepare(fs, 64);
+        osc->setFrequency(hz);
+        osc->resetPhase();
+        osc->noteOn(1.0f);
+        std::vector<float> l(static_cast<size_t>(len), 0.0f), rr(static_cast<size_t>(len), 0.0f);
+        for (int i = 0; i < len; i += 64) {
+            if (releaseAt >= 0 && i == releaseAt)
+                osc->noteOff();
+            osc->render(l.data() + i, rr.data() + i, std::min(64, len - i), slots);
+        }
+        return l;
+    };
+    auto peakOf = [](const std::vector<float>& x, size_t from, size_t to) {
+        float p = 0.0f;
+        for (size_t i = from; i < to && i < x.size(); ++i)
+            p = std::max(p, std::abs(x[i]));
+        return p;
+    };
+    const int n = 1 << 15;
+    { // a lone carrier (algorithm 7, only C2 audible): a sine at the note, MUL 2 an octave up; TL 64 = -48 dB
+        fi::ChipPatch p;
+        p.algorithm = 7;
+        for (auto& o : p.ops)
+            o.tl = 127;
+        p.ops[3].tl = 0;
+        p.ops[3].mul = 2;
+        auto set = settingsOf(p);
+        const auto x = render(set, 220.0, n);
+        CHECK(partialAmp(x, fs, 440.0, 8192, 20.0) > 0.3 && partialAmp(x, fs, 220.0, 8192, 20.0) < 0.01,
+              "carrier at MUL 2: %.3f at 440 Hz", partialAmp(x, fs, 440.0, 8192, 20.0));
+        p.ops[3].tl = 64;
+        const auto q = render(settingsOf(p), 220.0, n);
+        const double ratio = partialAmp(q, fs, 440.0, 8192, 20.0) / partialAmp(x, fs, 440.0, 8192, 20.0);
+        CHECK(ratio > 0.0035 && ratio < 0.0045, "TL 64 = -48 dB: ratio %.5f", ratio);
+    }
+    { // a modulator adds sidebands; feedback 7 on a lone M1 turns it bright; everything finite and bounded
+        fi::ChipPatch p;
+        p.algorithm = 0;
+        p.feedback = 7;
+        for (auto& o : p.ops)
+            o.tl = 10;
+        const auto x = render(settingsOf(p), 220.0, n);
+        bool finite = true;
+        for (float s : x)
+            finite = finite && std::isfinite(s);
+        // (the carrier alone would be 0.21 at 220 Hz: modulation moves its energy into sidebands)
+        CHECK(finite && peakOf(x, 0, x.size()) < 1.01f && partialAmp(x, fs, 220.0, 8192, 20.0) < 0.15
+                  && partialAmp(x, fs, 440.0, 8192, 20.0) > 0.005,
+              "serial algorithm with feedback: sidebands (%.3f at 220, %.3f at 440)", partialAmp(x, fs, 220.0, 8192, 20.0),
+              partialAmp(x, fs, 440.0, 8192, 20.0));
+        // character: clipped and quantised (the console's 9-bit ladder)
+        p.model = moder::FmChipModel::Console4;
+        auto set = settingsOf(p);
+        set.dx.chip.character = true;
+        const auto c = render(set, 220.0, 4096);
+        int offGrid = 0;
+        for (float s : c) { // y = output(...) * 0.5 * equal-power pan at centre (sqrt 1): on the grid of (k + 0.5) / 512
+            const double g = static_cast<double>(s) * 512.0 - 0.5;
+            if (std::abs(g - std::round(g)) > 1e-3 && std::abs(s) > 1e-6f)
+                ++offGrid;
+        }
+        CHECK(offGrid == 0, "character: %d samples off the DAC grid", offGrid);
+    }
+    { // the PC model: a square-wave carrier has strong odd harmonics; half sine has even ones
+        fi::ChipPatch p;
+        p.model = moder::FmChipModel::Pc;
+        p.algorithm = 1; // AM: both heard
+        p.ops[0].tl = 63;
+        p.ops[1].wave = 6;
+        auto x = render(settingsOf(p), 200.0, n);
+        const double f1 = partialAmp(x, fs, 200.0, 8192, 20.0), f3 = partialAmp(x, fs, 600.0, 8192, 20.0);
+        CHECK(f3 > 0.25 * f1 && f1 > 0.1, "square: 3rd harmonic %.3f of %.3f", f3, f1);
+        p.ops[1].wave = 1;
+        x = render(settingsOf(p), 200.0, n);
+        CHECK(partialAmp(x, fs, 400.0, 8192, 20.0) > 0.1 * partialAmp(x, fs, 200.0, 8192, 20.0), "half sine: 2nd harmonic");
+    }
+    { // a note off releases a chip voice
+        fi::ChipPatch p;
+        p.algorithm = 7;
+        for (auto& o : p.ops)
+            o.tl = 127;
+        p.ops[3].tl = 0;
+        p.ops[3].rr = 10;
+        const auto x = render(settingsOf(p), 220.0, n, 8192);
+        CHECK(peakOf(x, 2048, 8192) > 0.2f && peakOf(x, n - 4096, n) < 0.01f, "release: %.3f then %.4f", peakOf(x, 2048, 8192), peakOf(x, n - 4096, n));
+    }
+    { // model conversion: rates halve onto the PC scale and come back; classic operators become chip registers
+        moder::FmOperator::Chip c;
+        c.ar = 31; c.d1r = 20; c.d2r = 0; c.tl = 100; c.ks = 3;
+        const auto pc = fi::convertChip(c, M::Arcade4, M::Pc);
+        const auto back = fi::convertChip(pc, M::Pc, M::Arcade4);
+        CHECK(pc.ar == 15 && pc.d1r == 10 && pc.tl == 63 && pc.ks == 1 && pc.sustain && back.ar == 31 && back.d1r == 20, "PC conversion");
+        moder::FmOperator::Dx d;
+        d.rate = {99, 60, 30, 70};
+        d.level = {99, 80, 0, 0};
+        d.outputLevel = 90;
+        const auto k = fi::chipFromClassic(d, 3, M::Arcade4);
+        CHECK(k.ar == 31 && k.tl == 9 && k.mul == 3 && k.sl == 4 && k.d2r > 0 && k.d1r > 0 && k.rr > 0, "classic to chip");
+    }
+}
+
 void testFm() {
     std::puts("fm slot: routing, sine, index, envelopes, feedback, velocity, unison, matrix, release");
     const double fs = 48000.0;
@@ -3070,10 +3487,759 @@ comment */ lokey=c4 hikey=c5
     }
 }
 
+// Spectral slots: a sine analysed and re-synthesised lands at the played pitch and level; lenses cut; the pool runs out quietly.
+static std::shared_ptr<const moder::SpectralSource> sineSource(double hz, double fs, double seconds) {
+    const int n = static_cast<int>(fs * seconds);
+    moder::Multisample ms;
+    auto buf = std::make_shared<moder::SampleBuffer>();
+    buf->sampleRate = fs;
+    for (int i = 0; i < n; ++i)
+        buf->left.push_back(0.5f * static_cast<float>(std::sin(2.0 * std::numbers::pi * hz * i / fs)));
+    ms.samples.push_back(buf);
+    moder::SampleRegion r;
+    r.end = n - 1;
+    ms.regions.push_back(r);
+    return moder::analyzeSpectral(ms, true);
+}
+
+struct SpectralRun {
+    double hz = 0.0, rms = 0.0;
+};
+static SpectralRun runSpectral(const moder::SpectralSource& src, const moder::SpectralSettings& set, double playHz, int unison = 1) {
+    constexpr double fs = 48000.0;
+    constexpr int block = 64, blocks = 600;
+    moder::SpectralPool pool;
+    pool.prepare();
+    moder::SlotOscillator osc;
+    osc.prepare(fs, block);
+    osc.setSpectralPool(&pool);
+    osc.setFrequency(playHz);
+    osc.noteOn(1.0f);
+    moder::SlotRamps slots{};
+    auto& r = slots[0];
+    r.table = &moder::builtinWavetable(moder::Waveform::Sine);
+    r.levelStart = r.levelEnd = 1.0f;
+    r.spectral = &src;
+    r.spectralSettings = &set;
+    r.unison = unison;
+    r.detuneCents = 20.0f;
+    std::vector<float> out;
+    std::vector<float> l(block), rr(block);
+    for (int b = 0; b < blocks; ++b) {
+        std::fill(l.begin(), l.end(), 0.0f);
+        std::fill(rr.begin(), rr.end(), 0.0f);
+        osc.render(l.data(), rr.data(), block, slots);
+        out.insert(out.end(), l.begin(), l.end());
+    }
+    SpectralRun res;
+    const size_t from = out.size() / 3; // past the start
+    int crossings = 0;
+    double sum = 0.0;
+    for (size_t i = from; i < out.size(); ++i) {
+        sum += static_cast<double>(out[i]) * out[i];
+        if (i > from && out[i - 1] < 0.0f && out[i] >= 0.0f)
+            ++crossings;
+    }
+    const double seconds = static_cast<double>(out.size() - from) / fs;
+    res.hz = crossings / seconds;
+    res.rms = std::sqrt(sum / static_cast<double>(out.size() - from));
+    return res;
+}
+
+static void testSpectral() {
+    std::puts("spectral");
+    const auto src = sineSource(440.0, 44100.0, 2.0);
+    CHECK(src->frames.size() == 1 && src->frames[0]->frames > 10, "frames %d", src->frames.empty() ? 0 : src->frames[0]->frames);
+    {
+        const auto& f = *src->frames[0];
+        const int mid = f.frames / 2;
+        int best = 1;
+        for (int k = 1; k < moder::kSpectralBins; ++k)
+            if (f.amp(mid, k) > f.amp(mid, best))
+                best = k;
+        const double hz = f.bin(mid, best) * f.binHz();
+        CHECK(std::abs(hz - 440.0) < 1.0, "peak at %.2f Hz", hz);
+        CHECK(std::abs(f.amp(mid, best) - 0.5f) < 0.08f, "peak amplitude %.3f", static_cast<double>(f.amp(mid, best)));
+    }
+    moder::SpectralSettings set;
+    set.root = 69; // A4: plays the sample at its pitch
+    {
+        const auto r = runSpectral(*src, set, 440.0);
+        CHECK(std::abs(r.hz - 440.0) < 6.0, "plays %.1f Hz", r.hz);
+        CHECK(std::abs(r.rms - 0.5 / std::sqrt(2.0)) < 0.08, "rms %.3f", r.rms);
+        const auto up = runSpectral(*src, set, 660.0);
+        CHECK(std::abs(up.hz - 660.0) < 8.0, "a fifth up plays %.1f Hz", up.hz);
+        auto fixed = set;
+        fixed.keyTrack = 0.0f;
+        const auto still = runSpectral(*src, fixed, 660.0);
+        CHECK(std::abs(still.hz - 440.0) < 6.0, "no key track plays %.1f Hz", still.hz);
+    }
+    {
+        auto cut = set;
+        cut.lenses[0].type = moder::LensType::Cut;
+        cut.lenses[0].t0 = 0.0f;
+        cut.lenses[0].t1 = 1.0f;
+        cut.lenses[0].f0 = moder::spectralHzToY(200.0f);
+        cut.lenses[0].f1 = moder::spectralHzToY(1000.0f);
+        cut.lenses[0].feather = 0.0f;
+        const auto r = runSpectral(*src, cut, 440.0);
+        CHECK(r.rms < 0.02, "cut leaves rms %.4f", r.rms);
+        auto keep = cut;
+        keep.lenses[0].type = moder::LensType::Keep;
+        CHECK(runSpectral(*src, keep, 440.0).rms > 0.25, "keep");
+        keep.lenses[0].f0 = moder::spectralHzToY(2000.0f);
+        keep.lenses[0].f1 = moder::spectralHzToY(5000.0f);
+        CHECK(runSpectral(*src, keep, 440.0).rms < 0.02, "keep elsewhere removes it");
+    }
+    {
+        auto wash = set;
+        wash.diffuse = 1.0f;
+        wash.contrast = 0.5f;
+        wash.play = moder::SpectralPlay::Freeze;
+        const auto r = runSpectral(*src, wash, 440.0, 5);
+        CHECK(std::isfinite(r.rms) && r.rms > 0.05 && r.rms < 2.0, "diffuse unison rms %.3f", r.rms);
+    }
+    {
+        // Loop crossfade: a tone for the first half, silence after; looping 0.2..0.8 the silent end fades into the
+        // tone before the loop start instead of jumping back to it
+        moder::Multisample ms;
+        auto buf = std::make_shared<moder::SampleBuffer>();
+        buf->sampleRate = 44100.0;
+        for (int i = 0; i < 88200; ++i)
+            buf->left.push_back(i < 44100 ? 0.5f * static_cast<float>(std::sin(2.0 * std::numbers::pi * 440.0 * i / 44100.0)) : 0.0f);
+        ms.samples.push_back(buf);
+        moder::SampleRegion reg;
+        reg.end = 88199;
+        ms.regions.push_back(reg);
+        const auto half = moder::analyzeSpectral(ms, true);
+        auto loop = set;
+        loop.speed = 4.0f;
+        loop.loopLength = 0.6f;
+        loop.loopFade = 0.0f;
+        const double hard = runSpectral(*half, loop, 440.0).rms; // (Position 0: runSpectral leaves index at 0)
+        loop.loopFade = 0.8f;
+        const double soft = runSpectral(*half, loop, 440.0).rms;
+        CHECK(std::isfinite(soft) && soft > hard * 1.08, "crossfaded loop end carries the tone: %.3f vs %.3f", soft, hard);
+    }
+    {
+        // Painted Cut over the sine's band silences it; erased, it plays again; painted Boost raises it
+        auto paint = std::make_unique<moder::SpectralPaint>();
+        auto painted = set;
+        painted.paint = paint.get();
+        const float y = moder::spectralHzToY(440.0f);
+        for (float t = 0.0f; t <= 1.0f; t += 0.01f)
+            paint->dab(static_cast<int>(moder::LensType::Cut), t, y, 0.02f, 0.06f, 1.0f, 0.8f, false);
+        CHECK(runSpectral(*src, painted, 440.0).rms < 0.03, "painted cut");
+        for (float t = 0.0f; t <= 1.0f; t += 0.01f)
+            paint->dab(static_cast<int>(moder::LensType::Cut), t, y, 0.02f, 0.06f, 1.0f, 0.8f, true);
+        CHECK(paint->used.load() == 0u, "erased paint is empty");
+        CHECK(runSpectral(*src, painted, 440.0).rms > 0.25, "erased cut plays");
+        paint->dab(static_cast<int>(moder::LensType::Boost), 0.5f, y, 1.0f, 0.1f, 1.0f, 1.0f, false);
+        CHECK(runSpectral(*src, painted, 440.0).rms > 0.6, "painted boost");
+    }
+    {
+        moder::SpectralPool pool;
+        pool.prepare();
+        std::vector<moder::SpectralVoice*> got;
+        for (int k = 0; k < moder::SpectralPool::kVoices + 2; ++k)
+            got.push_back(pool.claim());
+        CHECK(got[moder::SpectralPool::kVoices] == nullptr, "pool exhausted");
+        pool.release(got[0]);
+        CHECK(pool.claim() != nullptr, "released state is reused");
+    }
+}
+
+// A one-zone multisample of `buffer` (root C4, covering every key).
+std::shared_ptr<const moder::Multisample> oneZone(const moder::SampleBuffer& buffer) {
+    moder::SampleMap map;
+    map.name = "zone";
+    map.samples.push_back(moder::MapSample{.path = "x.wav"});
+    map.zones.push_back(moder::MapZone{});
+    return moder::buildMultisample(map, [&](const std::string&, std::string&) { return std::make_shared<moder::SampleBuffer>(buffer); });
+}
+
+void testWaveChain() {
+    std::puts("wavechain");
+    constexpr double sr = 48000.0;
+    moder::WaveChain chain;
+    chain.sources.push_back(oneZone(dcSample(0.5f, 96000)));  // 0: +0.5
+    chain.sources.push_back(oneZone(dcSample(-0.5f, 96000))); // 1: -0.5
+    moder::SampleBuffer ramp;
+    ramp.sampleRate = sr;
+    for (int i = 0; i < 96000; ++i)
+        ramp.left.push_back(static_cast<float>(i) * 1.0e-5f);
+    chain.sources.push_back(oneZone(ramp)); // 2: value = frame * 1e-5 (shows the playback rate)
+    chain.names = {"pos", "neg", "ramp"};
+
+    moder::WaveChainChunk c;
+    c.sampleRate = sr;
+    c.levelStart = c.levelEnd = 1.0f;
+    auto render = [&](moder::WaveChainVoice& v, const moder::WaveChainSettings& set, int n) {
+        std::vector<float> l(static_cast<size_t>(n)), r(static_cast<size_t>(n));
+        int done = 0;
+        while (done < n) { // in blocks of 256, as a host would
+            const int len = std::min(256, n - done);
+            v.render(chain, set, c, l.data() + done, r.data() + done, nullptr, len);
+            done += len;
+        }
+        return l;
+    };
+    auto twoSteps = [](moder::WaveChainPlay play) {
+        moder::WaveChainSettings set;
+        set.numSteps = 2;
+        set.play = play;
+        set.loopStart = 0;
+        set.loopEnd = 1;
+        set.steps[0].source = 0;
+        set.steps[0].seconds = 0.010f;
+        set.steps[1].source = 1;
+        set.steps[1].seconds = 0.010f;
+        return set;
+    };
+
+    // Loop: +, -, + again; the steps switch on the sample (with a short declick)
+    {
+        const auto set = twoSteps(moder::WaveChainPlay::Loop);
+        moder::WaveChainVoice v;
+        v.noteOn();
+        const auto out = render(v, set, 1440);
+        CHECK(std::abs(out[100] - 0.5f) < 1.0e-4f, "step 1 plays source 0: %f", out[100]);
+        CHECK(std::abs(out[700] + 0.5f) < 1.0e-4f, "step 2 plays source 1: %f", out[700]);
+        CHECK(std::abs(out[1100] - 0.5f) < 1.0e-4f, "loops back to step 1: %f", out[1100]);
+        CHECK(out[481] > -0.45f && out[540] < out[481], "the old step fades out over the declick (%f, %f)", out[481], out[540]);
+    }
+    // Once: the last step plays on after the chain ends
+    {
+        const auto set = twoSteps(moder::WaveChainPlay::Once);
+        moder::WaveChainVoice v;
+        v.noteOn();
+        const auto out = render(v, set, 4800);
+        CHECK(std::abs(out[4000] + 0.5f) < 1.0e-4f, "once: the last step plays out: %f", out[4000]);
+        CHECK(v.step() == 1, "once: stays on the last step (%d)", v.step());
+    }
+    // A full crossfade into step 2: half way through it, both steps are at half level and cancel out
+    {
+        auto set = twoSteps(moder::WaveChainPlay::Once);
+        set.steps[1].fade = 1.0f;
+        moder::WaveChainVoice v;
+        v.noteOn();
+        const auto out = render(v, set, 960);
+        CHECK(std::abs(out[720]) < 0.02f, "crossfade midpoint: %f", out[720]);
+        CHECK(std::abs(out[959] + 0.5f) < 0.02f, "crossfade ends on the new step: %f", out[959]);
+    }
+    // Rests are silent
+    {
+        auto set = twoSteps(moder::WaveChainPlay::Once);
+        set.steps[1].source = -1;
+        moder::WaveChainVoice v;
+        v.noteOn();
+        const auto out = render(v, set, 960);
+        CHECK(std::abs(out[800]) < 1.0e-6f, "rest: %f", out[800]);
+    }
+    // Fixed pitch ignores the played note, key tracking follows it
+    {
+        moder::WaveChainSettings set;
+        set.numSteps = 1;
+        set.steps[0].source = 2;
+        set.steps[0].seconds = 1.0f;
+        c.playedNote = 72.0; // an octave above the root
+        for (const bool track : {false, true}) {
+            set.steps[0].keyTrack = track;
+            set.steps[0].fixedKey = 60;
+            moder::WaveChainVoice v;
+            v.noteOn();
+            const auto out = render(v, set, 101);
+            const float want = (track ? 200.0f : 100.0f) * 1.0e-5f;
+            CHECK(std::abs(out[100] - want) < 1.0e-5f, "%s: frame %f (want %f)", track ? "key tracked" : "fixed", out[100] / 1.0e-5f, want / 1.0e-5f);
+        }
+        set.steps[0].keyTrack = false;
+        set.steps[0].fixedKey = 72; // a fixed key above the root plays the sample up an octave on every key
+        c.playedNote = 40.0;
+        moder::WaveChainVoice v;
+        v.noteOn();
+        const auto out = render(v, set, 101);
+        CHECK(std::abs(out[100] - 200.0e-5f) < 1.0e-5f, "fixed key 72: frame %f", out[100] / 1.0e-5f);
+        set.steps[0].start = 0.5f; // start offset: half way into the sample
+        moder::WaveChainVoice w;
+        w.noteOn();
+        const auto half = render(w, set, 101); // (past the step's 0.5 ms declick fade in)
+        CHECK(std::abs(half[100] - (0.47999f + 100 * 2.0e-5f)) < 1.0e-3f, "start offset: %f", half[100]);
+        CHECK(std::abs(half[0]) < 0.05f, "a step starts from silence (declick): %f", half[0]);
+        c.playedNote = 60.0;
+    }
+    // Step order: Ping-Pong bounces inside the range; Loop leaves it after release and ends
+    {
+        auto order = [&](moder::WaveChainSettings set, int count, int releaseAfter) {
+            for (int k = 0; k < set.numSteps; ++k) {
+                set.steps[static_cast<size_t>(k)].source = 0;
+                set.steps[static_cast<size_t>(k)].seconds = 0.01f;
+            }
+            moder::WaveChainVoice v;
+            v.noteOn();
+            std::vector<int> seen;
+            for (int i = 0; i < count; ++i) {
+                if (i == releaseAfter)
+                    v.noteOff();
+                std::vector<float> l(480), r(480);
+                seen.push_back(v.step());
+                v.render(chain, set, c, l.data(), r.data(), nullptr, 480);
+            }
+            seen.push_back(v.step());
+            return seen;
+        };
+        moder::WaveChainSettings pp;
+        pp.numSteps = 4;
+        pp.play = moder::WaveChainPlay::PingPong;
+        pp.loopStart = 0;
+        pp.loopEnd = 3;
+        const auto a = order(pp, 7, 100);
+        const std::vector<int> wantA{-1, 1, 2, 3, 2, 1, 0, 1};
+        CHECK(a == wantA, "ping-pong order %d %d %d %d %d %d %d %d", a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7]);
+
+        moder::WaveChainSettings lp;
+        lp.numSteps = 3;
+        lp.play = moder::WaveChainPlay::Loop;
+        lp.loopStart = lp.loopEnd = 0;
+        const auto b = order(lp, 6, 2);
+        const std::vector<int> wantB{-1, 0, 0, 1, 2, 2, 2};
+        CHECK(b == wantB, "loop then release %d %d %d %d %d %d %d", b[0], b[1], b[2], b[3], b[4], b[5], b[6]);
+    }
+    // A new chain published under a playing step (a sound added): the step moves over to the new chain's sound,
+    // and the old chain can be freed
+    {
+        moder::WaveChainSettings set;
+        set.numSteps = 1;
+        set.steps[0].source = 0;
+        set.steps[0].seconds = 1.0f;
+        auto before = std::make_unique<moder::WaveChain>();
+        before->sources.push_back(oneZone(dcSample(0.5f, 96000)));
+        moder::WaveChainVoice v;
+        v.noteOn();
+        std::vector<float> l(256), r(256);
+        v.render(*before, set, c, l.data(), r.data(), nullptr, 256);
+        moder::WaveChain after;
+        after.sources.push_back(oneZone(dcSample(0.25f, 96000)));
+        before.reset(); // freed, as the loader does two blocks after publishing
+        std::fill(l.begin(), l.end(), 0.0f);
+        v.render(after, set, c, l.data(), r.data(), nullptr, 256);
+        CHECK(std::abs(l[100] - 0.25f) < 1.0e-4f, "plays the new chain's sound: %f", l[100]);
+    }
+    // Oscillator sources (wavetables): a phase accumulator at the step's pitch, Start picks the frame
+    {
+        std::vector<float> sine(2048), square(2048);
+        for (int i = 0; i < 2048; ++i) {
+            sine[static_cast<size_t>(i)] = static_cast<float>(std::sin(2.0 * std::numbers::pi * i / 2048.0));
+            square[static_cast<size_t>(i)] = i < 1024 ? 0.8f : -0.8f;
+        }
+        moder::WaveChain osc;
+        osc.sources.push_back(nullptr);
+        osc.tables.push_back(moder::makeWavetable("sine-square", {sine, square}));
+        moder::WaveChainSettings set;
+        set.numSteps = 1;
+        set.steps[0].source = 0;
+        set.steps[0].seconds = 1.0f;
+        auto crossings = [&](bool track, int fixedKey, double played, float start) {
+            set.steps[0].keyTrack = track;
+            set.steps[0].fixedKey = fixedKey;
+            set.steps[0].start = start;
+            c.playedNote = played;
+            moder::WaveChainVoice v;
+            v.noteOn();
+            std::vector<float> l(4800), r(4800);
+            v.render(osc, set, c, l.data(), r.data(), nullptr, 4800);
+            int n = 0;
+            float peak = 0.0f;
+            for (size_t i = 1; i < l.size(); ++i) {
+                n += (l[i - 1] < 0.0f) != (l[i] < 0.0f) ? 1 : 0;
+                peak = std::max(peak, std::abs(l[i]));
+            }
+            return std::pair<int, float>{n, peak};
+        };
+        // 0.1 s: C4 crosses zero ~52 times, C5 ~105
+        const auto fixed = crossings(false, 60, 72.0, 0.0f);
+        const auto tracked = crossings(true, 60, 72.0, 0.0f);
+        CHECK(std::abs(fixed.first - 52) <= 2, "fixed C4 oscillator: %d crossings", fixed.first);
+        CHECK(std::abs(tracked.first - 105) <= 2, "key-tracked oscillator at C5: %d crossings", tracked.first);
+        CHECK(fixed.second > 0.5f, "it sounds (%f)", fixed.second);
+        const auto squareFrame = crossings(false, 60, 60.0, 1.0f); // Start 100 %: the last frame
+        CHECK(std::abs(squareFrame.first - 52) <= 2 && squareFrame.second > fixed.second * 0.9f, "the square frame: %d, peak %f",
+              squareFrame.first, squareFrame.second);
+
+        // The macros: Wave shifts the frame live, Rate scales every step length
+        auto squareness = [&](float waveMacro, float rateMacro, double* length) {
+            set.steps[0].keyTrack = false;
+            set.steps[0].start = 0.0f; // the sine frame
+            c.macros = {rateMacro, waveMacro, 0.5f, 0.5f};
+            moder::WaveChainVoice v;
+            v.noteOn();
+            std::vector<float> l(4800), r(4800);
+            v.render(osc, set, c, l.data(), r.data(), nullptr, 4800);
+            float peak = 0.0f;
+            for (float x : l)
+                peak = std::max(peak, std::abs(x));
+            int high = 0;
+            for (size_t i = 480; i < l.size(); ++i)
+                high += std::abs(l[i]) > 0.7f * peak ? 1 : 0;
+            if (length != nullptr)
+                *length = v.stepLength();
+            return static_cast<float>(high) / static_cast<float>(l.size() - 480);
+        };
+        double asSet = 0.0, faster = 0.0;
+        const float sineShape = squareness(0.5f, 0.5f, &asSet);
+        const float shifted = squareness(1.0f, 1.0f, &faster); // Wave +100 %: the square frame; Rate x4
+        CHECK(sineShape < 0.6f && shifted > 0.85f, "Wave macro moves the frame: %f -> %f", sineShape, shifted);
+        CHECK(std::abs(asSet - 1.0) < 1.0e-6 && std::abs(faster - 0.25) < 1.0e-6, "Rate macro: %f s -> %f s", asSet, faster);
+        c.macros = {0.5f, 0.5f, 0.5f, 0.5f};
+        CHECK(std::abs(moder::chainMacroFade(0.3f, 0.5f) - 0.3f) < 1.0e-6f && moder::chainMacroFade(0.3f, 0.0f) == 0.0f
+                  && std::abs(moder::chainMacroFade(0.3f, 1.0f) - 1.0f) < 1.0e-6f && std::abs(moder::chainMacroRate(0.0f) - 0.25) < 1.0e-9,
+              "X-Fade and Rate macro curves");
+        c.playedNote = 60.0;
+    }
+    // Tempo sync: four sixteenths at 120 BPM are half a second; Rate speeds every step up
+    {
+        moder::WaveChainSettings set;
+        set.sync = true;
+        set.bpm = 120.0;
+        set.steps[0].sixteenths = 4.0f;
+        CHECK(std::abs(set.stepSeconds(0) - 0.5) < 1.0e-9, "synced length %f", set.stepSeconds(0));
+        set.rate = 2.0f;
+        CHECK(std::abs(set.stepSeconds(0) - 0.25) < 1.0e-9, "rate x2 %f", set.stepSeconds(0));
+    }
+    // In a slot: Index picks the start step
+    {
+        moder::WaveChainSettings set = twoSteps(moder::WaveChainPlay::Loop);
+        moder::SlotOscillator osc;
+        osc.prepare(sr, 256);
+        moder::WaveChainPool pool;
+        osc.setWaveChainPool(&pool);
+        osc.setFrequency(261.6255653);
+        osc.resetPhase();
+        osc.noteOn(1.0f);
+        moder::SlotRamps slots{};
+        auto& s = slots[0];
+        s.table = &moder::builtinWavetable(moder::Waveform::Sine);
+        s.waveChain = &chain;
+        s.waveChainSettings = &set;
+        s.levelStart = s.levelEnd = 1.0f;
+        s.indexStart = s.indexEnd = 1.0f; // the last step
+        std::vector<float> l(256), r(256);
+        osc.render(l.data(), r.data(), 256, slots);
+        CHECK(l[100] < -0.3f, "index starts on step 2: %f", l[100]);
+        CHECK(pool.inUse() == 1, "the slot took one chain state (%d)", pool.inUse());
+        s.waveChain = nullptr; // switched to another type: the state goes back to the pool
+        osc.render(l.data(), r.data(), 256, slots);
+        CHECK(pool.inUse() == 0, "released (%d)", pool.inUse());
+    }
+}
+
+void testGranular() {
+    std::puts("granular");
+    constexpr double sr = 48000.0;
+    // Windows and pitch quantising
+    CHECK(std::abs(moder::grainWindow(moder::GrainWindow::Hann, 0.0f, 0.5f) - 1.0f) < 1.0e-3f, "hann peaks in the middle");
+    CHECK(moder::grainWindow(moder::GrainWindow::Hann, 0.0f, 0.0f) == 0.0f && moder::grainWindow(moder::GrainWindow::Gauss, 0.0f, 0.999f) < 0.01f,
+          "windows close at the ends");
+    CHECK(moder::grainWindow(moder::GrainWindow::Hann, 0.8f, 0.86f) > 0.99f, "skew moves the peak later");
+    CHECK(moder::grainWindow(moder::GrainWindow::Perc, 0.0f, 0.05f) > moder::grainWindow(moder::GrainWindow::Perc, 0.0f, 0.6f), "perc decays");
+    for (int w = 0; w < static_cast<int>(moder::GrainWindow::Count); ++w)
+        CHECK(moder::grainWindow(static_cast<moder::GrainWindow>(w), 0.0f, 0.999f) < 0.2f, "window %d closes", w);
+    CHECK(moder::quantiseGrainPitch(moder::GrainQuant::Octaves, 7.0f) == 12.0f, "octaves");
+    CHECK(moder::quantiseGrainPitch(moder::GrainQuant::Fifths, 5.0f) == 7.0f, "fifths");
+    CHECK(moder::quantiseGrainPitch(moder::GrainQuant::Fifths, -4.0f) == -5.0f, "fifths below");
+    CHECK(moder::quantiseGrainPitch(moder::GrainQuant::Minor, 4.2f) == 5.0f, "minor scale");
+    CHECK(moder::quantiseGrainPitch(moder::GrainQuant::Semitones, 2.4f) == 2.0f, "semitones");
+
+    moder::SampleBuffer ramp; // value = frame * 1e-5: shows where grains read
+    ramp.sampleRate = sr;
+    for (int i = 0; i < 96000; ++i)
+        ramp.left.push_back(static_cast<float>(i) * 1.0e-5f);
+    moder::GranularSource rampSrc{.name = "ramp", .single = true, .ms = oneZone(ramp)};
+    moder::GranularSource dcSrc{.name = "dc", .single = true, .ms = oneZone(dcSample(0.5f, 96000))};
+
+    moder::GranularChunk c;
+    c.sampleRate = sr;
+    c.levelStart = c.levelEnd = 1.0f;
+    c.playedNote = 60.0;
+    auto quiet = [] {
+        moder::GranularSettings s;
+        s.spray = 0.0f;
+        s.jitter = 0.0f;
+        s.panRand = 0.0f;
+        return s;
+    };
+    auto render = [&](moder::GranularVoice& v, const moder::GranularSource& src, const moder::GranularSettings& set, int n) {
+        std::vector<float> l(static_cast<size_t>(n)), r(static_cast<size_t>(n));
+        for (int done = 0; done < n; done += 256)
+            v.render(src, set, c, l.data() + done, r.data() + done, nullptr, std::min(256, n - done));
+        return l;
+    };
+
+    // A steady cloud: grains overlap about Density deep, and the output is steady
+    {
+        auto set = quiet();
+        set.scan = moder::GrainScan::Freeze;
+        moder::GranularVoice v;
+        v.noteOn();
+        const auto out = render(v, dcSrc, set, 24000);
+        CHECK(v.activeGrains() >= 4 && v.activeGrains() <= 6, "density 4 overlaps about 4 grains: %d", v.activeGrains());
+        float lo = 1.0e9f, hi = 0.0f;
+        for (size_t i = 12000; i < out.size(); ++i) {
+            lo = std::min(lo, out[i]);
+            hi = std::max(hi, out[i]);
+        }
+        CHECK(lo > 0.1f && hi < 1.5f && hi - lo < 0.5f * hi, "a steady level (%f .. %f)", lo, hi);
+    }
+    // Key tracking: an octave up reads twice as fast; reverse grains read backwards
+    for (const bool reverse : {false, true}) {
+        auto set = quiet();
+        set.scan = moder::GrainScan::Freeze;
+        set.maxGrains = 1;
+        set.sizeMs = 200.0f;
+        set.reverse = reverse ? 1.0f : 0.0f;
+        c.posStart = c.posEnd = 0.5f;
+        c.playedNote = 72.0;
+        moder::GranularVoice v;
+        v.noteOn();
+        render(v, rampSrc, set, 1);
+        std::array<moder::GranularVoice::GrainView, 4> g{};
+        CHECK(v.grains(g.data(), 4) == 1, "one grain");
+        const float p0 = g[0].position;
+        render(v, rampSrc, set, 480);
+        v.grains(g.data(), 4);
+        const float moved = (g[0].position - p0) * 95999.0f;
+        CHECK(std::abs(moved - (reverse ? -960.0f : 960.0f)) < 4.0f, "an octave up moves 2 frames per sample (%s): %f", reverse ? "reverse" : "forward", moved);
+        if (!reverse)
+            CHECK(std::abs(p0 - 0.5f) < 1.0e-3f, "the grain starts at Position: %f", p0);
+        c.playedNote = 60.0;
+        c.posStart = c.posEnd = 0.0f;
+    }
+    // Sync: one grain per sixteenth at 120 bpm (8 a second)
+    {
+        auto set = quiet();
+        set.scan = moder::GrainScan::Freeze;
+        set.emit = moder::GrainEmit::Sync;
+        set.rateSixteenths = 1.0f;
+        set.bpm = 120.0;
+        set.sizeMs = 20.0f;
+        set.window = moder::GrainWindow::Rect;
+        moder::GranularVoice v;
+        v.noteOn();
+        const auto out = render(v, dcSrc, set, 48000);
+        int onsets = 0;
+        for (size_t i = 1; i < out.size(); ++i)
+            onsets += out[i - 1] == 0.0f && out[i] != 0.0f ? 1 : 0;
+        onsets += out[0] != 0.0f ? 1 : 0;
+        CHECK(onsets == 8, "8 grains in a second: %d", onsets);
+    }
+    // The scan head moves at Speed through the sample (2 s long) and loops
+    {
+        auto set = quiet();
+        set.scan = moder::GrainScan::Loop;
+        set.speed = 1.0f;
+        moder::GranularVoice v;
+        v.noteOn();
+        render(v, dcSrc, set, 24000);
+        CHECK(std::abs(v.position() - 0.25f) < 0.01f, "half a second in: 25%%: %f", v.position());
+        render(v, dcSrc, set, 96000);
+        CHECK(std::abs(v.position() - 0.25f) < 0.01f, "looped round: %f", v.position());
+        set.scan = moder::GrainScan::PingPong;
+        set.loopLength = 0.5f;
+        moder::GranularVoice p;
+        p.noteOn();
+        render(p, dcSrc, set, 72000); // 1.5 s: up to 50 % at 1 s, back to 25 %
+        CHECK(std::abs(p.position() - 0.25f) < 0.01f, "ping-pong turns at the loop end: %f", p.position());
+    }
+    // Max grains caps the cloud; the Density macro scales it
+    {
+        auto set = quiet();
+        set.scan = moder::GrainScan::Freeze;
+        set.density = 16.0f;
+        set.maxGrains = 3;
+        moder::GranularVoice v;
+        v.noteOn();
+        render(v, dcSrc, set, 9600);
+        CHECK(v.activeGrains() == 3, "capped at 3: %d", v.activeGrains());
+        set.maxGrains = 64;
+        set.density = 2.0f;
+        c.macros[1] = 1.0f; // x4
+        moder::GranularVoice w;
+        w.noteOn();
+        render(w, dcSrc, set, 9600);
+        CHECK(w.activeGrains() >= 7 && w.activeGrains() <= 9, "the macro quadruples the density: %d", w.activeGrains());
+        c.macros[1] = 0.5f;
+    }
+    // Pitch emission: grains at the played frequency
+    {
+        auto set = quiet();
+        set.scan = moder::GrainScan::Freeze;
+        set.emit = moder::GrainEmit::Pitch;
+        set.sizeMs = 2.0f;
+        set.window = moder::GrainWindow::Rect;
+        c.playedNote = 69.0 - 24.0; // 110 Hz: a grain every 436 samples
+        moder::GranularVoice v;
+        v.noteOn();
+        const auto out = render(v, dcSrc, set, 48000);
+        int onsets = 0;
+        for (size_t i = 1; i < out.size(); ++i)
+            onsets += out[i - 1] == 0.0f && out[i] != 0.0f ? 1 : 0;
+        CHECK(std::abs(onsets - 109) <= 2, "110 grains a second: %d", onsets + 1);
+        c.playedNote = 60.0;
+    }
+    // Randomness stays in range and stays finite
+    {
+        moder::GranularSettings set;
+        set.spray = 1.0f;
+        set.pitchRand = 24.0f;
+        set.panRand = 1.0f;
+        set.levelRand = 1.0f;
+        set.sizeRand = 1.0f;
+        set.reverse = 0.5f;
+        set.jitter = 1.0f;
+        set.glide = 12.0f;
+        c.macros = {1.0f, 1.0f, 1.0f, 1.0f};
+        moder::GranularVoice v;
+        v.noteOn();
+        const auto out = render(v, rampSrc, set, 48000);
+        bool finite = true;
+        float peak = 0.0f;
+        for (const float x : out) {
+            finite = finite && std::isfinite(x);
+            peak = std::max(peak, std::abs(x));
+        }
+        CHECK(finite && peak > 0.01f && peak < 4.0f, "chaos is finite and bounded: %f", peak);
+        c.macros = {0.5f, 0.5f, 0.5f, 0.5f};
+    }
+    // No clicks: the largest sample-to-sample jump stays tiny where grains run off the sample, across the loop seam
+    // (a ramp jumps from its end back to 0 there) and when a sounding note is retriggered
+    {
+        auto maxJump = [](const std::vector<float>& x, size_t from = 1) {
+            float j = 0.0f;
+            for (size_t i = std::max<size_t>(from, 1); i < x.size(); ++i)
+                j = std::max(j, std::abs(x[i] - x[i - 1]));
+            return j;
+        };
+        auto set = quiet();
+        set.sizeMs = 200.0f;
+        set.window = moder::GrainWindow::Rect; // (the flattest window: an edge cut would show fully)
+        c.posStart = c.posEnd = 0.97f;         // grains run past the end of the 2 s sample
+        for (const auto scan : {moder::GrainScan::Freeze, moder::GrainScan::Once, moder::GrainScan::PingPong}) {
+            set.scan = scan;
+            moder::GranularVoice v;
+            v.noteOn();
+            const auto out = render(v, dcSrc, set, 48000);
+            CHECK(maxJump(out) < 0.01f, "grains fade at the sample's end (scan %d): %f", static_cast<int>(scan), maxJump(out));
+        }
+        set.reverse = 1.0f; // reversed grains an octave up run off the start
+        set.scan = moder::GrainScan::Freeze;
+        c.posStart = c.posEnd = 0.01f;
+        c.playedNote = 72.0;
+        {
+            moder::GranularVoice v;
+            v.noteOn();
+            const auto out = render(v, dcSrc, set, 48000);
+            CHECK(maxJump(out) < 0.01f, "reversed grains fade at the sample's start: %f", maxJump(out));
+        }
+        c.playedNote = 60.0;
+        set.reverse = 0.0f;
+        set.window = moder::GrainWindow::Hann;
+        set.scan = moder::GrainScan::Loop;
+        c.posStart = c.posEnd = 0.9f;
+        for (const float seam : {0.05f, 0.0f}) {
+            set.seamFade = seam;
+            moder::GranularVoice v;
+            v.noteOn();
+            const auto out = render(v, rampSrc, set, 96000); // the head crosses the seam
+            CHECK(maxJump(out) < 0.01f, "the loop seam (x-fade %g) doesn't click: %f", static_cast<double>(seam), maxJump(out));
+        }
+        set.seamFade = 0.05f;
+        {
+            moder::GranularVoice v;
+            v.noteOn();
+            auto out = render(v, dcSrc, set, 9600);
+            v.noteOn(); // retrigger while grains sound
+            const auto more = render(v, dcSrc, set, 4800);
+            out.insert(out.end(), more.begin(), more.end());
+            CHECK(maxJump(out, 9000) < 0.01f, "a retrigger fades the old grains: %f", maxJump(out, 9000));
+        }
+        c.posStart = c.posEnd = 0.0f;
+    }
+    // Through the oscillator: the slot plays, and reports its head and grains
+    {
+        moder::SlotOscillator osc;
+        osc.prepare(sr, 256);
+        moder::GranularPool pool;
+        osc.setGranularPool(&pool);
+        osc.setFrequency(261.6255653005986);
+        auto set = quiet();
+        moder::SlotRamps slots{};
+        auto& slot = slots[0];
+        slot.table = &moder::builtinWavetable(moder::Waveform::Sine);
+        slot.granular = &dcSrc;
+        slot.granularSettings = &set;
+        slot.levelStart = slot.levelEnd = 1.0f;
+        slot.warpEnd = {0.5f, 0.5f, 0.5f, 0.5f};
+        moder::SamplePlayheads heads;
+        slot.playheads = &heads;
+        osc.noteOn(1.0f);
+        std::vector<float> l(256), r(256);
+        float peak = 0.0f;
+        for (int b = 0; b < 40; ++b) {
+            std::fill(l.begin(), l.end(), 0.0f);
+            std::fill(r.begin(), r.end(), 0.0f);
+            heads.beginBlock();
+            osc.render(l.data(), r.data(), 256, slots);
+            for (const float x : l)
+                peak = std::max(peak, std::abs(x));
+        }
+        CHECK(peak > 0.05f, "the granular slot sounds: %f", peak);
+        CHECK(pool.inUse() == 1 && osc.granularVoice(0) != nullptr, "it took state from the pool");
+        CHECK(heads.heads(0).size() == 1 && !heads.heads(moder::kGrainHeadTag).empty(), "head and grains reported");
+    }
+}
+
+// The display's impulse response: a 24 dB low-pass at 1 kHz passes the bass, cuts the top, peaks with resonance,
+// and the ladders stay finite at full resonance.
+void testFilterImpulseResponse() {
+    std::puts("filter impulse response");
+    constexpr int n = 8192;
+    constexpr double rate = 48000.0;
+    auto magAt = [](const std::vector<float>& ir, double hz) {
+        std::vector<std::complex<double>> spec(ir.begin(), ir.end());
+        moder::Fft(n).forward(spec.data());
+        return std::abs(spec[static_cast<size_t>(std::lround(hz / rate * n))]);
+    };
+    std::vector<float> ir(n);
+    moder::FilterSettings s;
+    s.type = moder::FilterLp24;
+    s.cutoff = 1000.0f;
+    moder::FilterSlot::impulseResponse(s, rate, ir.data(), n);
+    const double pass = magAt(ir, 100.0), stop = magAt(ir, 10000.0);
+    CHECK(std::abs(pass - 1.0) < 0.05, "passband %f\n", pass);
+    CHECK(stop < 0.001, "stopband %f (24 dB/oct: ~-80 dB)\n", stop);
+    s.res = 0.9f;
+    moder::FilterSlot::impulseResponse(s, rate, ir.data(), n);
+    CHECK(magAt(ir, 1000.0) > 2.0, "resonant peak %f\n", magAt(ir, 1000.0));
+    for (int type : {moder::FilterJunoLp, moder::FilterMoogLp24, moder::FilterMs20Lp, moder::FilterSteinerLp,
+                     moder::FilterJp4Lp, moder::FilterCombPos}) {
+        s.type = type;
+        s.res = 1.0f;
+        moder::FilterSlot::impulseResponse(s, rate, ir.data(), n);
+        bool finite = true;
+        for (float v : ir)
+            finite = finite && std::isfinite(v) && std::abs(v) < 1.0e4f;
+        CHECK(finite, "type %d blew up at full resonance\n", type);
+    }
+}
+
 int main() {
+    testFilterImpulseResponse();
+    testGranular();
+    testWaveChain();
     testMultisample();
     testFm();
     testDx7();
+    testFmImport();
+    testFmChip();
     testLanes();
     testDistortionAndRing();
     testResonatorFlangerFormant();
@@ -3100,6 +4266,7 @@ int main() {
     testTuning();
     testSynthSmoke();
     testNoise();
+    testSpectral();
 
     if (failures == 0)
         std::puts("\nALL TESTS PASSED");
