@@ -1,0 +1,12 @@
+// Converted from FlapBass.talsmpl (TAL-Sampler). One <group> per TAL sample layer; layers sound together.
+// TAL amp envelope, normalized 0..1 in TAL units (not converted): attack=0.0000 decay=0.0000 sustain=1.0000 release=0.2610
+
+<group> // layer A
+<region> sample=FlapBass_S1.flac pitch_keycenter=42 lokey=0 hikey=47 offset=0 end=176383 loop_mode=loop_continuous loop_start=124030 loop_end=176383 loop_crossfade=0.589960
+<region> sample=FlapBass_S2.flac pitch_keycenter=48 lokey=48 hikey=53 offset=0 end=176383 loop_mode=loop_continuous loop_start=118935 loop_end=176367 loop_crossfade=0.647194
+<region> sample=FlapBass_S3.flac pitch_keycenter=54 lokey=54 hikey=59 offset=0 end=176383 loop_mode=loop_continuous loop_start=117589 loop_end=176367 loop_crossfade=0.717077
+<region> sample=FlapBass_S4.flac pitch_keycenter=60 lokey=60 hikey=65 offset=0 end=176383 loop_mode=loop_continuous loop_start=104002 loop_end=176367 loop_crossfade=0.984571
+<region> sample=FlapBass_S5.flac pitch_keycenter=66 lokey=66 hikey=71 offset=0 end=176383 loop_mode=loop_continuous loop_start=92056 loop_end=176367 loop_crossfade=0.634730
+<region> sample=FlapBass_S6.flac pitch_keycenter=72 lokey=72 hikey=77 offset=0 end=176383 loop_mode=loop_continuous loop_start=100489 loop_end=176367 loop_crossfade=0.855056
+<region> sample=FlapBass_S7.flac pitch_keycenter=101 lokey=78 hikey=83 offset=0 end=176383 loop_mode=loop_continuous loop_start=109624 loop_end=176367 loop_crossfade=0.777923
+<region> sample=FlapBass_S8.flac pitch_keycenter=84 lokey=84 hikey=127 offset=0 end=176383 loop_mode=loop_continuous loop_start=97326 loop_end=176367 loop_crossfade=0.890699

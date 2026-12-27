@@ -7,6 +7,7 @@
 #include "NoiseView.h"
 #include "SculptEditor.h"
 #include "TabBar.h"
+#include "Vco64Table.h"
 #include "WaveDisplay.h"
 #include "Widgets.h"
 
@@ -34,6 +35,8 @@ private:
     int currentType() const;
     ModerProcessor::SourceKind currentKind() const;
     void showSourceMenu();
+    void buildSourceMenu (ModerProcessor::SourceKind, juce::PopupMenu&, std::vector<juce::File>& targets);   // the library list, menu order
+    void stepSource (int dir);   // ‹ › on the source pill: previous / next in the library, wrapping
     void browse (ModerProcessor::SourceKind);
     void showPage (bool warp);
     void applyNoiseLayout();
@@ -43,6 +46,7 @@ private:
     bool isSpectralSlot() const { return shownType == params::TypeSpectral; }
     bool isWaveChainSlot() const { return shownType == params::TypeWaveChain; }
     bool isGranularSlot() const { return shownType == params::TypeGranular; }
+    bool isVco64Slot() const { return shownType == params::TypeVco64; }   // no warp: the bottom band is the unison page alone
     bool isSampleLayout() const { return isMultisampleSlot() || isSpectralSlot() || isWaveChainSlot() || isGranularSlot(); }   // loader in the header, big preview
     void ensureFm();   // the FM views are made the first time the slot is FM
 
@@ -63,6 +67,19 @@ private:
     // bottom band OPERATOR (operator editor) | UNISON (the unison / stack wells)
     Selector fmPreset;
     Knob fmAmount, fmFeedback;
+    // VCO64: waveform (header), RING switch (above the status), Ring pitch (knob row, in Phase's place); Width is the pulse width
+    // and its own unison in the bottom band (Voices 1..3, Detune) in place of the unison / stack wells
+    Selector vcoWave, vcoRingMode;                   // ring mode: Track (Ring knob, semitones) / Fixed (Ring Hz knob)
+    Knob vcoRingSemis, vcoRingHz, vcoVoices, vcoDetune;
+    Selector vcoArp;   // VCO64Arp's arpeggiator (in the unison well): Off / Up / Down / Ping-Pong, and its Speed
+    Knob vcoArpSpeed;
+    Vco64Table vcoTable;           // VCO64Arp's table: the left of the bottom band, unison + arp on the right
+    juce::Rectangle<int> vcoArpLabel, vcoUnisonArea, vcoUnisonTitle;
+    bool shownVcoArp = false;
+    bool shownRingFixed = false;
+    juce::ToggleButton vcoRing { "RING MOD" };
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> vcoRingAttachment;
+    bool shownVcoUnison = false;
     std::unique_ptr<FmMatrixView> fmView;
     std::unique_ptr<FmOperatorPanel> fmOps;
     std::unique_ptr<DxVoicePill> dxPill;   // the DX7 voice (shown once a sysex library is set, or in DX7 mode)

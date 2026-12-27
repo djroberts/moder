@@ -1,0 +1,29 @@
+// Converted from PluckedBelt.talsmpl (TAL-Sampler). One <group> per TAL sample layer; layers sound together.
+// TAL amp envelope, normalized 0..1 in TAL units (not converted): attack=0.0000 decay=0.0000 sustain=1.0000 release=0.6977
+
+<group> // layer A
+<region> sample=PluckedBelt_S1.flac pitch_keycenter=24 lokey=24 hikey=35 offset=0 end=88188 loop_mode=loop_continuous loop_start=52914 loop_end=88188
+<region> sample=PluckedBelt_S2.flac pitch_keycenter=36 lokey=36 hikey=47 offset=0 end=88188 loop_mode=loop_continuous loop_start=52914 loop_end=88188
+<region> sample=PluckedBelt_S3.flac pitch_keycenter=48 lokey=48 hikey=59 offset=0 end=88188 loop_mode=loop_continuous loop_start=52914 loop_end=88188
+<region> sample=PluckedBelt_S4.flac pitch_keycenter=60 lokey=60 hikey=71 offset=0 end=88188 loop_mode=loop_continuous loop_start=52914 loop_end=88188
+<region> sample=PluckedBelt_S5.flac pitch_keycenter=72 lokey=72 hikey=83 offset=0 end=88188 loop_mode=loop_continuous loop_start=52914 loop_end=88188
+<region> sample=PluckedBelt_S6.flac pitch_keycenter=84 lokey=84 hikey=95 offset=0 end=88188 loop_mode=loop_continuous loop_start=52914 loop_end=88188
+<region> sample=PluckedBelt_S7.flac pitch_keycenter=96 lokey=96 hikey=107 offset=0 end=88188 loop_mode=loop_continuous loop_start=52914 loop_end=88188
+
+<group> // layer B
+<region> sample=PluckedBelt_S8.flac pitch_keycenter=24 lokey=24 hikey=35 offset=0 end=107589 loop_mode=loop_continuous loop_start=59175 loop_end=107589
+<region> sample=PluckedBelt_S9.flac pitch_keycenter=36 lokey=36 hikey=47 offset=0 end=107589 loop_mode=loop_continuous loop_start=59175 loop_end=107589
+<region> sample=PluckedBelt_S10.flac pitch_keycenter=48 lokey=48 hikey=59 offset=0 end=107589 loop_mode=loop_continuous loop_start=59175 loop_end=107589
+<region> sample=PluckedBelt_S11.flac pitch_keycenter=60 lokey=60 hikey=71 offset=0 end=107589 loop_mode=loop_continuous loop_start=59175 loop_end=107589
+<region> sample=PluckedBelt_S12.flac pitch_keycenter=72 lokey=72 hikey=83 offset=0 end=107589 loop_mode=loop_continuous loop_start=59175 loop_end=107589
+<region> sample=PluckedBelt_S13.flac pitch_keycenter=84 lokey=84 hikey=95 offset=0 end=107589 loop_mode=loop_continuous loop_start=59175 loop_end=107589
+<region> sample=PluckedBelt_S14.flac pitch_keycenter=96 lokey=96 hikey=107 offset=0 end=107589 loop_mode=loop_continuous loop_start=59175 loop_end=107589
+
+<group> // layer C
+<region> sample=PluckedBelt_S15.flac pitch_keycenter=24 lokey=24 hikey=35 offset=0 end=107589 loop_mode=loop_continuous loop_start=59175 loop_end=107589
+<region> sample=PluckedBelt_S16.flac pitch_keycenter=36 lokey=36 hikey=47 offset=0 end=107589 loop_mode=loop_continuous loop_start=59175 loop_end=107589
+<region> sample=PluckedBelt_S17.flac pitch_keycenter=48 lokey=48 hikey=59 offset=0 end=107589 loop_mode=loop_continuous loop_start=59175 loop_end=107589
+<region> sample=PluckedBelt_S18.flac pitch_keycenter=60 lokey=60 hikey=71 offset=0 end=107589 loop_mode=loop_continuous loop_start=59175 loop_end=107589
+<region> sample=PluckedBelt_S19.flac pitch_keycenter=72 lokey=72 hikey=83 offset=0 end=107589 loop_mode=loop_continuous loop_start=59175 loop_end=107589
+<region> sample=PluckedBelt_S20.flac pitch_keycenter=84 lokey=84 hikey=95 offset=0 end=107589 loop_mode=loop_continuous loop_start=59175 loop_end=107589
+<region> sample=PluckedBelt_S21.flac pitch_keycenter=96 lokey=96 hikey=107 offset=0 end=107589 loop_mode=loop_continuous loop_start=59175 loop_end=107589

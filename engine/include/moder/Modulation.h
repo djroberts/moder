@@ -30,34 +30,38 @@ enum class ModSource : int {
     ModSeq1, ModSeq2, ModSeq3,
     ArpSeq1, ArpSeq2, ArpSeq3, // the arp sequencers' current step, -1..1 = -24..+24 semitones
     EnvSeq1, EnvSeq2, EnvSeq3, // the envelope sequencers: 0..1, or -1..1 when set bipolar (see EnvSeq.h)
+    ModSeq4, ArpSeq4, EnvSeq4, // the fourth of each (appended: sources are saved by index)
     Count
 };
 
-constexpr int kNumModSeqs = 3;
+constexpr int kNumModSeqs = 4;
 constexpr int kModSeqMaxSteps = 32;
 
 // Mod sequencer index (0..kNumModSeqs-1) of a source, -1 if it is not a mod sequencer.
 inline int modSourceModSeq(ModSource s) noexcept {
+    if (s == ModSource::ModSeq4) return 3;
     return s >= ModSource::ModSeq1 && s <= ModSource::ModSeq3 ? static_cast<int>(s) - static_cast<int>(ModSource::ModSeq1) : -1;
 }
 inline ModSource modSeqSource(int modSeq) noexcept {
-    return static_cast<ModSource>(static_cast<int>(ModSource::ModSeq1) + modSeq);
+    return modSeq == 3 ? ModSource::ModSeq4 : static_cast<ModSource>(static_cast<int>(ModSource::ModSeq1) + modSeq);
 }
 
-// Arp sequencer index (0..2) of a source, -1 if it is not one.
+// Arp sequencer index (0..3) of a source, -1 if it is not one.
 inline int modSourceArpSeq(ModSource s) noexcept {
+    if (s == ModSource::ArpSeq4) return 3;
     return s >= ModSource::ArpSeq1 && s <= ModSource::ArpSeq3 ? static_cast<int>(s) - static_cast<int>(ModSource::ArpSeq1) : -1;
 }
 inline ModSource arpSeqModSource(int arpSeq) noexcept {
-    return static_cast<ModSource>(static_cast<int>(ModSource::ArpSeq1) + arpSeq);
+    return arpSeq == 3 ? ModSource::ArpSeq4 : static_cast<ModSource>(static_cast<int>(ModSource::ArpSeq1) + arpSeq);
 }
 
-// Envelope sequencer index (0..2) of a source, -1 if it is not one.
+// Envelope sequencer index (0..3) of a source, -1 if it is not one.
 inline int modSourceEnvSeq(ModSource s) noexcept {
+    if (s == ModSource::EnvSeq4) return 3;
     return s >= ModSource::EnvSeq1 && s <= ModSource::EnvSeq3 ? static_cast<int>(s) - static_cast<int>(ModSource::EnvSeq1) : -1;
 }
 inline ModSource envSeqModSource(int envSeq) noexcept {
-    return static_cast<ModSource>(static_cast<int>(ModSource::EnvSeq1) + envSeq);
+    return envSeq == 3 ? ModSource::EnvSeq4 : static_cast<ModSource>(static_cast<int>(ModSource::EnvSeq1) + envSeq);
 }
 
 // Envelope index (0..kNumEnvelopes-1) of a source, -1 if it is not an envelope.
@@ -96,6 +100,7 @@ enum class ModParam : std::uint8_t {
     SlotLevel, SlotPan, SlotIndex, SlotPhase, SlotWidth, SlotDetune, SlotBlend, SlotSpread,
     SlotWarp1, SlotWarp2, SlotWarp3, SlotWarp4, SlotNoiseTone,
     SlotFmAmount, SlotFmFeedback, SlotFmLevel1, SlotFmLevel2, SlotFmLevel3, SlotFmLevel4, SlotFmLevel5, SlotFmLevel6,
+    SlotVcoRing, SlotVcoRingHz, // VCO64 ring pitch: semitones above the note (Track) / Hz (Fixed)
     // lane (a = path, b = lane)
     LaneVolume, LanePan,
     // insert (a = path, b = insert)
@@ -110,7 +115,7 @@ enum class ModParam : std::uint8_t {
     Count
 };
 
-inline bool isSlotParam(ModParam p) noexcept { return p >= ModParam::SlotLevel && p <= ModParam::SlotFmLevel6; }
+inline bool isSlotParam(ModParam p) noexcept { return p >= ModParam::SlotLevel && p <= ModParam::SlotVcoRingHz; }
 inline bool isOscParam(ModParam p) noexcept { return p >= ModParam::OscPitch && p <= ModParam::OscLevel; }
 inline bool isPathParam(ModParam p) noexcept { return p >= ModParam::LaneVolume && p <= ModParam::FmSharp; } // lanes and inserts
 inline bool isLaneParam(ModParam p) noexcept { return p >= ModParam::LaneVolume && p <= ModParam::LanePan; }
@@ -183,7 +188,9 @@ inline ModScale modScale(ModParam p) noexcept {
     case ModParam::DistDrive: return {0.0f, 48.0f};
     case ModParam::DistOut: return {-24.0f, 12.0f};
     case ModParam::RingRatio: return {0.125f, 16.0f, K::Log};
-    case ModParam::RingHz: return {1.0f, 5000.0f, K::Log};
+    case ModParam::RingHz:
+    case ModParam::SlotVcoRingHz: return {1.0f, 5000.0f, K::Log};
+    case ModParam::SlotVcoRing: return {-24.0f, 24.0f};
     case ModParam::ResTune: return {-24.0f, 24.0f};
     case ModParam::ResDecay: return {10.0f, 5000.0f, K::Log};
     case ModParam::FlRate: return {0.02f, 10.0f, K::Log};
@@ -406,7 +413,7 @@ private:
 };
 
 // ---------------------------------------------------------------------------------------------
-// Mod sequencer: up to 32 steps (0..1 each, a unipolar source like an envelope), a free rate or a tempo
+// Mod sequencer: up to 32 steps (0..1 each with a shape and width, a unipolar source like an envelope), a free rate or a tempo
 // division per step, free-running (one clock, locks to the host beat when synced) or retriggered per note,
 // swing (every second step is late), glide into the next step, and an amount. Stateless: the value is a
 // function of the pattern phase, so voices and displays agree.
@@ -414,8 +421,60 @@ private:
 enum class ModSeqTrigger : int { Free = 0, Retrigger, Count };
 inline constexpr int kModSeqDefaultDivision = 21; // 1/16
 
+// Per-step shape across its width (then 0 until the next step), times its level; the ramps bend by a curve.
+enum class ModSeqShape : int { Flat = 0, RampUp, RampDown, Triangle, Count };
+inline constexpr float kModSeqMinWidth = 0.05f;
+
+// A bend 0..1 over t 0..1: curve 0 is a line; the bend is exponential, as a synth envelope's (and the
+// envelope sequencer's segments).
+inline float bentCurve(float t, float curve) noexcept {
+    t = std::clamp(t, 0.0f, 1.0f);
+    const float a = std::clamp(curve, -1.0f, 1.0f) * 12.0f;
+    if (std::abs(a) < 1.0e-3f)
+        return t;
+    return (std::exp(a * t) - 1.0f) / (std::exp(a) - 1.0f);
+}
+
+// A pattern: per step a level (0..1), a shape, a width (kModSeqMinWidth..1 of the step) and a curve (-1..1).
+// The defaults (flat, full width, straight) play plain steps; [] reaches the levels.
+struct ModSeqPattern {
+    std::array<float, kModSeqMaxSteps> levels{};
+    std::array<ModSeqShape, kModSeqMaxSteps> shapes{};
+    std::array<float, kModSeqMaxSteps> widths = [] {
+        std::array<float, kModSeqMaxSteps> w{};
+        w.fill(1.0f);
+        return w;
+    }();
+    std::array<float, kModSeqMaxSteps> curves{};
+    float& operator[](size_t k) noexcept { return levels[k]; }
+    float operator[](size_t k) const noexcept { return levels[k]; }
+    bool operator==(const ModSeqPattern&) const = default;
+};
+
+// The shape (0..1) at x (0..1) through its width. The triangle's halves mirror each other.
+inline float modSeqShapeAt(ModSeqShape shape, float curve, double x) noexcept {
+    const auto t = static_cast<float>(std::clamp(x, 0.0, 1.0));
+    switch (shape) {
+        case ModSeqShape::RampUp: return bentCurve(t, curve);
+        case ModSeqShape::RampDown: return 1.0f - bentCurve(t, curve);
+        case ModSeqShape::Triangle: return bentCurve(t < 0.5f ? 2.0f * t : 2.0f - 2.0f * t, curve);
+        case ModSeqShape::Flat:
+        case ModSeqShape::Count: break;
+    }
+    return 1.0f;
+}
+
+// One step's value (0..1) at t (0..1) into it: its shape squeezed into its width, 0 after.
+inline float modSeqStepValue(const ModSeqPattern& p, int step, double t) noexcept {
+    const auto k = static_cast<size_t>(step);
+    const double w = std::clamp(static_cast<double>(p.widths[k]), static_cast<double>(kModSeqMinWidth), 1.0);
+    if (t >= w)
+        return 0.0f;
+    return std::clamp(p.levels[k], 0.0f, 1.0f) * modSeqShapeAt(p.shapes[k], p.curves[k], t / w);
+}
+
 struct ModSeqSettings {
-    std::array<float, kModSeqMaxSteps> steps{};
+    ModSeqPattern steps{};
     int length = 16;       // 1..kModSeqMaxSteps
     float rateHz = 8.0f;   // steps per second (not synced)
     bool sync = true;
@@ -463,10 +522,10 @@ inline float modSeqValueAt(const ModSeqSettings& s, double p) noexcept {
     const int len = modSeqLength(s);
     double t = 0.0;
     const int step = modSeqStepAt(s, p, &t);
-    float v = std::clamp(s.steps[static_cast<size_t>(step)], 0.0f, 1.0f);
+    float v = modSeqStepValue(s.steps, step, t);
     const double glide = std::clamp(static_cast<double>(s.glide), 0.0, 1.0);
     if (glide > 0.0 && t > 1.0 - glide) {
-        const float next = std::clamp(s.steps[static_cast<size_t>((step + 1) % len)], 0.0f, 1.0f);
+        const float next = modSeqStepValue(s.steps, (step + 1) % len, 0.0);
         double k = (t - (1.0 - glide)) / glide;
         k = k * k * (3.0 - 2.0 * k);
         v += (next - v) * static_cast<float>(k);

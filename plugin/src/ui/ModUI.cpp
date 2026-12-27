@@ -33,6 +33,7 @@ juce::Colour modSourceColour (int s)
         case S::ModSeq1: case S::ModSeq2: case S::ModSeq3:
         case S::ArpSeq1: case S::ArpSeq2: case S::ArpSeq3:
         case S::EnvSeq1: case S::EnvSeq2: case S::EnvSeq3:
+        case S::ModSeq4: case S::ArpSeq4: case S::EnvSeq4:
         case S::Count:      break;
     }
     return theme::textMuted;
@@ -418,6 +419,55 @@ void CrossButton::paintButton (juce::Graphics& g, bool highlighted, bool down)
 }
 
 //==============================================================================
+// Whether a slot destination does anything for the slot's current generator (the same rules as the
+// slot card's visible knobs). Non-slot destinations always apply. The parameters themselves stay
+// fixed (hosts need a static list); only the menu follows the slot.
+static bool slotDestApplies (ModerProcessor& processor, const params::ModDest& dest)
+{
+    using P = ModParam;
+    const auto p = dest.target.param;
+    const int pi = (int) p;
+    const bool slotParam = p == P::SlotLevel || p == P::SlotPan || p == P::SlotIndex || p == P::SlotPhase || p == P::SlotWidth
+                           || p == P::SlotDetune || p == P::SlotBlend || p == P::SlotSpread || p == P::SlotNoiseTone
+                           || p == P::SlotFmAmount || p == P::SlotFmFeedback || p == P::SlotVcoRing || p == P::SlotVcoRingHz
+                           || (pi >= (int) P::SlotWarp1 && pi < (int) P::SlotWarp1 + moder::kNumWarpStages)
+                           || (pi >= (int) P::SlotFmLevel1 && pi < (int) P::SlotFmLevel1 + params::kNumFmOps);
+    if (! slotParam)
+        return true;
+
+    const int key = params::slotKey (dest.target.a + 1, dest.target.b);
+    auto raw = [&] (const juce::String& id) { return processor.state().getRawParameterValue (id)->load(); };
+    const int t = juce::roundToInt (raw (params::keyId (key, "type")));
+    if (t == params::TypeOff)
+        return false;   // an unused slot has no sub-menu at all
+    const bool noise = t == params::TypeNoise, fm = t == params::TypeFm, vco = t == params::TypeVco64;
+    const bool sampleLayout = t == params::TypeMultisample || t == params::TypeSpectral || t == params::TypeWaveChain || t == params::TypeGranular;
+
+    if (pi >= (int) P::SlotWarp1 && pi < (int) P::SlotWarp1 + moder::kNumWarpStages)
+        return ! fm && ! vco && ! sampleLayout
+               && juce::roundToInt (raw (params::warpModeId (key, pi - (int) P::SlotWarp1))) != 0;   // a stage that's off moves nothing
+    if (pi >= (int) P::SlotFmLevel1 && pi < (int) P::SlotFmLevel1 + params::kNumFmOps)
+        return fm;
+    switch (p)
+    {
+        case P::SlotLevel:
+        case P::SlotPan:        return true;
+        case P::SlotPhase:      return ! noise && ! fm && ! vco && ! sampleLayout;
+        case P::SlotIndex:      return t == params::TypeWavetable || t == params::TypeSpectral || t == params::TypeWaveChain || t == params::TypeGranular
+                                       || (t == params::TypeCustom && processor.customFrameCount (key) > 1);
+        case P::SlotWidth:      return vco || (t == params::TypeBasic && juce::roundToInt (raw (params::keyId (key, "shape"))) == params::ShapePulse);
+        case P::SlotDetune:
+        case P::SlotBlend:
+        case P::SlotSpread:     return ! noise && ! vco;   // the unison page (VCO64 has its own)
+        case P::SlotNoiseTone:  return noise;
+        case P::SlotFmAmount:
+        case P::SlotFmFeedback: return fm;
+        case P::SlotVcoRing:    return vco && juce::roundToInt (raw (params::keyId (key, "vco64_ring_mode"))) != 1;
+        case P::SlotVcoRingHz:  return vco && juce::roundToInt (raw (params::keyId (key, "vco64_ring_mode"))) == 1;
+        default:                return true;
+    }
+}
+
 juce::PopupMenu buildModDestMenu (ModerProcessor& processor, const juce::String& current)
 {
     // A tree of sub-menus following each destination's menu path ("Osc 1/Slot 2"); a path's lanes and
@@ -457,6 +507,8 @@ juce::PopupMenu buildModDestMenu (ModerProcessor& processor, const juce::String&
             node->lanesOfPath = p;
             continue;
         }
+        if (dest.id != current && ! slotDestApplies (processor, dest))
+            continue;
         Node* node = &root;
         for (const auto& part : juce::StringArray::fromTokens (dest.menu, "/", {}))
             node = &node->child (part);

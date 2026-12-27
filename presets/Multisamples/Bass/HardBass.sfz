@@ -1,0 +1,26 @@
+// Converted from HardBass.talsmpl (TAL-Sampler). One <group> per TAL sample layer; layers sound together.
+// TAL amp envelope, normalized 0..1 in TAL units (not converted): attack=0.0000 decay=0.0000 sustain=1.0000 release=0.2610
+
+<group> // layer A
+<region> sample=HardBass_S1.flac pitch_keycenter=36 lokey=0 hikey=47 offset=0 end=176383 loop_mode=loop_continuous loop_start=117589 loop_end=176367 loop_crossfade=0.662362
+<region> sample=HardBass_S2.flac pitch_keycenter=48 lokey=48 hikey=59 offset=0 end=176383 loop_mode=loop_continuous loop_start=117589 loop_end=176367 loop_crossfade=0.662362
+<region> sample=HardBass_S3.flac pitch_keycenter=60 lokey=60 hikey=71 offset=0 end=176383 loop_mode=loop_continuous loop_start=117589 loop_end=176367 loop_crossfade=0.662362
+<region> sample=HardBass_S4.flac pitch_keycenter=72 lokey=72 hikey=83 offset=0 end=176383 loop_mode=loop_continuous loop_start=117589 loop_end=176367 loop_crossfade=0.662362
+<region> sample=HardBass_S5.flac pitch_keycenter=84 lokey=84 hikey=127 offset=0 end=176383 loop_mode=loop_continuous loop_start=117589 loop_end=176367 loop_crossfade=0.662362
+
+<group> // layer B
+<region> sample=HardBass_S15.flac pitch_keycenter=36 lokey=0 hikey=47 offset=0 end=176383 loop_mode=loop_continuous loop_start=117589 loop_end=176367 loop_crossfade=0.662362
+<region> sample=HardBass_S16.flac pitch_keycenter=48 lokey=48 hikey=59 offset=0 end=176383 loop_mode=loop_continuous loop_start=117589 loop_end=176367 loop_crossfade=0.662362
+<region> sample=HardBass_S6.flac pitch_keycenter=60 lokey=60 hikey=71 offset=0 end=176383 loop_mode=loop_continuous loop_start=117589 loop_end=176367 loop_crossfade=0.662362
+<region> sample=HardBass_S17.flac pitch_keycenter=72 lokey=72 hikey=83 offset=0 end=176383 loop_mode=loop_continuous loop_start=117589 loop_end=176367 loop_crossfade=0.662362
+<region> sample=HardBass_S18.flac pitch_keycenter=84 lokey=84 hikey=127 offset=0 end=176383 loop_mode=loop_continuous loop_start=117589 loop_end=176367 loop_crossfade=0.662362
+
+<group> // layer C
+<region> sample=HardBass_S7.flac pitch_keycenter=42 lokey=0 hikey=47 offset=0 end=132095 loop_mode=loop_continuous loop_start=88064 loop_end=132079 loop_crossfade=0.496002
+<region> sample=HardBass_S8.flac pitch_keycenter=48 lokey=48 hikey=53 offset=0 end=132095 loop_mode=loop_continuous loop_start=88064 loop_end=132079 loop_crossfade=0.496002
+<region> sample=HardBass_S9.flac pitch_keycenter=54 lokey=54 hikey=59 offset=0 end=132095 loop_mode=loop_continuous loop_start=88064 loop_end=132079
+<region> sample=HardBass_S10.flac pitch_keycenter=60 lokey=60 hikey=65 offset=0 end=132095 loop_mode=loop_continuous loop_start=88064 loop_end=132079 loop_crossfade=0.496002
+<region> sample=HardBass_S11.flac pitch_keycenter=66 lokey=66 hikey=71 offset=0 end=132095 loop_mode=loop_continuous loop_start=88064 loop_end=132079
+<region> sample=HardBass_S12.flac pitch_keycenter=72 lokey=72 hikey=77 offset=0 end=132095 loop_mode=loop_continuous loop_start=88064 loop_end=132079 loop_crossfade=0.496002
+<region> sample=HardBass_S13.flac pitch_keycenter=78 lokey=78 hikey=83 offset=0 end=132095 loop_mode=loop_continuous loop_start=88064 loop_end=132079
+<region> sample=HardBass_S14.flac pitch_keycenter=84 lokey=84 hikey=127 offset=0 end=132095 loop_mode=loop_continuous loop_start=88064 loop_end=132079 loop_crossfade=0.496002

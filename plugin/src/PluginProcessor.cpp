@@ -178,6 +178,15 @@ ModerProcessor::ModerProcessor()
         p.noiseKeyTrack = raw(params::keyId(key, "noise_keytrack"));
         p.fmAmount = raw(params::keyId(key, "fm_amount"));
         p.fmFeedback = raw(params::keyId(key, "fm_feedback"));
+        p.vcoWave = raw(params::keyId(key, "vco64_wave"));
+        p.vcoRing = raw(params::keyId(key, "vco64_ring"));
+        p.vcoRingSemis = raw(params::keyId(key, "vco64_ring_semis"));
+        p.vcoRingMode = raw(params::keyId(key, "vco64_ring_mode"));
+        p.vcoRingHz = raw(params::keyId(key, "vco64_ring_hz"));
+        p.vcoVoices = raw(params::keyId(key, "vco64_voices"));
+        p.vcoDetune = raw(params::keyId(key, "vco64_detune"));
+        p.vcoArp = raw(params::keyId(key, "vco64_arp"));
+        p.vcoArpSpeed = raw(params::keyId(key, "vco64_arp_speed"));
     }
     for (int path = 0; path < params::kNumPaths; ++path) {
         auto& pp = paths_[static_cast<size_t>(path)];
@@ -240,6 +249,7 @@ ModerProcessor::ModerProcessor()
     clearSpectral();
     clearWaveChain();
     clearGranular();
+    clearVco64Tables();
     clearInserts();
     clearBusFx();
     for (int i = 0; i < params::kNumAutomationSlots; ++i) {
@@ -568,6 +578,43 @@ juce::AudioProcessorValueTreeState::ParameterLayout ModerProcessor::createLayout
                                                          NormalisableRange<float>{0.0f, 1.0f}, 1.0f, percent));
         layout.add(std::make_unique<AudioParameterFloat>(ParameterID{params::slotId(kOsc, s, "fm_feedback"), 6}, slot + "FM Feedback",
                                                          NormalisableRange<float>{0.0f, 1.0f}, 1.0f, percent));
+        // VCO64 generator (version 7): waveform and ring modulation; width / unison / octave are the slot's own
+        layout.add(std::make_unique<AudioParameterChoice>(ParameterID{params::slotId(kOsc, s, "vco64_wave"), 7}, slot + "SID Wave",
+                                                          params::vco64Waves, 1));
+        layout.add(std::make_unique<AudioParameterBool>(ParameterID{params::slotId(kOsc, s, "vco64_ring"), 7}, slot + "SID Ring", false));
+        layout.add(std::make_unique<AudioParameterFloat>(ParameterID{params::slotId(kOsc, s, "vco64_ring_semis"), 7}, slot + "SID Ring Pitch",
+                                                         NormalisableRange<float>{-24.0f, 24.0f, 0.01f}, 7.0f,
+                                                         Attr().withStringFromValueFunction([](float v, int) {
+                                                             return (v > 0.004f ? "+" : "") + String(v, 2) + " st";
+                                                         }).withValueFromStringFunction([](const String& t) { return t.getFloatValue(); })));
+        layout.add(std::make_unique<AudioParameterChoice>(ParameterID{params::slotId(kOsc, s, "vco64_arp"), 7}, slot + "SID Arp",
+                                                          params::vco64ArpModes, 0));
+        layout.add(std::make_unique<AudioParameterFloat>(ParameterID{params::slotId(kOsc, s, "vco64_arp_speed"), 7}, slot + "SID Arp Speed",
+                                                         NormalisableRange<float>{0.0f, 1.0f}, 0.5f,
+                                                         Attr().withStringFromValueFunction([](float v, int) {
+                                                             const double hz = moder::vco64::arpRateHz(v);
+                                                             return String(hz, hz >= 100.0 ? 0 : hz >= 10.0 ? 1 : 2) + " Hz";
+                                                         }).withValueFromStringFunction([](const String& t) {
+                                                             const double hz = std::clamp(static_cast<double>(t.getFloatValue()), 0.5, 128.0);
+                                                             return static_cast<float>(std::log2(hz / 0.5) / 8.0);
+                                                         })));
+        layout.add(std::make_unique<AudioParameterChoice>(ParameterID{params::slotId(kOsc, s, "vco64_ring_mode"), 7}, slot + "SID Ring Mode",
+                                                          params::vco64RingModes, 0));
+        layout.add(std::make_unique<AudioParameterFloat>(ParameterID{params::slotId(kOsc, s, "vco64_ring_hz"), 7}, slot + "SID Ring Freq",
+                                                         hzRange(1.0f, 5000.0f), 261.6256f,
+                                                         Attr().withStringFromValueFunction([](float v, int) {
+                                                             return v < 10.0f ? String(v, 2) + " Hz" : v < 1000.0f ? String(v, 1) + " Hz" : hzText(v);
+                                                         }).withValueFromStringFunction([](const String& t) { return hzFromText(t); })));
+        layout.add(std::make_unique<AudioParameterInt>(ParameterID{params::slotId(kOsc, s, "vco64_voices"), 7}, slot + "SID Unison",
+                                                       1, params::kVco64MaxVoices, 1,
+                                                       AudioParameterIntAttributes().withStringFromValueFunction([](int v, int) {
+                                                           return v == 1 ? String("Off") : String(v) + " voices";
+                                                       })));
+        layout.add(std::make_unique<AudioParameterFloat>(ParameterID{params::slotId(kOsc, s, "vco64_detune"), 7}, slot + "SID Unison Detune",
+                                                         NormalisableRange<float>{0.0f, 1.0f}, 0.1f,
+                                                         Attr().withStringFromValueFunction([](float v, int) {
+                                                             return String(roundToInt(v * 100.0f)) + " ct";
+                                                         }).withValueFromStringFunction([](const String& t) { return t.getFloatValue() / 100.0f; })));
     }
     } // oscillators
 
@@ -891,6 +938,23 @@ void ModerProcessor::readPath(int path, moder::PathParameters& out) const {
         }
 }
 
+bool ModerProcessor::monitorSilenced(int osc, int slot) const noexcept {
+    if (slot < 0) {
+        if (monitor(Monitor::Mute, osc))
+            return true;
+        for (int o = 0; o < moder::kNumOscillators; ++o)
+            if (monitor(Monitor::Solo, o))
+                return !monitor(Monitor::Solo, osc);
+        return false;
+    }
+    if (monitor(Monitor::Mute, osc, slot))
+        return true;
+    for (int s = 0; s < moder::kNumGeneratorSlots; ++s)
+        if (monitor(Monitor::Solo, osc, s))
+            return !monitor(Monitor::Solo, osc, slot);
+    return false;
+}
+
 void ModerProcessor::pullParameters() {
     auto& p = synthParams_;
 
@@ -901,10 +965,10 @@ void ModerProcessor::pullParameters() {
     osc.semitones = static_cast<int>(op.semitones->load());
     osc.fineCents = op.fine->load();
     osc.level = op.level->load();
+    osc.muted = monitorSilenced(o);
     osc.lanes = static_cast<std::uint8_t>(juce::jlimit(0, params::kAllLanes, static_cast<int>(op.lanes->load())));
     {
-        const int e = juce::jlimit(0, params::kAmpEnvNone, static_cast<int>(op.ampEnv->load()));
-        osc.ampEnv = e == params::kAmpEnvNone ? -1 : e;
+        osc.ampEnv = juce::jlimit(0, params::kAmpEnvNone - 1, static_cast<int>(op.ampEnv->load()));
     }
     for (size_t l = 0; l < osc.laneGain.size(); ++l)
         osc.laneGain[l] = op.sends[l]->load();
@@ -917,6 +981,7 @@ void ModerProcessor::pullParameters() {
         slot = moder::GeneratorSlot{};
         slot.index = sp.index->load();
         slot.level = sp.level->load();
+        slot.muted = monitorSilenced(o, si);
         slot.pan = sp.pan->load();
         slot.lanes = static_cast<std::uint8_t>(juce::jlimit(0, params::kAllLanes, static_cast<int>(sp.lanes->load())));
         for (size_t l = 0; l < slot.laneGain.size(); ++l)
@@ -966,6 +1031,25 @@ void ModerProcessor::pullParameters() {
             readFm(s, slot.fmSettings);
             slot.fmSettings.amount = sp.fmAmount->load();
             slot.fmSettings.feedback = sp.fmFeedback->load();
+            break;
+        case params::TypeVco64:
+            // As noise: the engine plays the chip oscillator; the table only marks the slot as active.
+            slot.table = &moder::builtinWavetable(moder::Waveform::Sine);
+            slot.vco64 = true;
+            slot.vco64Settings.wave = juce::jlimit(1, moder::kNumVco64Waves, static_cast<int>(sp.vcoWave->load()) + 1);
+            slot.vco64Settings.ring = sp.vcoRing->load() > 0.5f;
+            slot.vco64Settings.ringSemis = sp.vcoRingSemis->load();
+            slot.vco64Settings.ringFixed = static_cast<int>(sp.vcoRingMode->load()) == 1;
+            slot.vco64Settings.ringHz = sp.vcoRingHz->load();
+            slot.pulseWidth = sp.width->load(); // (> 0: the width is a modulation destination, see ModParam::SlotWidth)
+            slot.vco64Settings.voices = juce::jlimit(1, params::kVco64MaxVoices, static_cast<int>(sp.vcoVoices->load()));
+            slot.vco64Settings.detuneSemis = sp.vcoDetune->load();
+            slot.vco64Settings.arp = juce::jlimit(0, params::vco64ArpModes.size() - 1, static_cast<int>(sp.vcoArp->load()));
+            slot.vco64Settings.arpSpeed = sp.vcoArpSpeed->load();
+            readVco64Table(s, slot.vco64Settings);
+            slot.playheads = &playheads_[static_cast<size_t>(s)]; // (the table reports its step)
+            slot.unison = 1; // (its own unison, above)
+            slot.stack = 0;
             break;
         case params::TypeSpectral:
             // As noise: the engine resynthesises the analysed source; the table only marks the slot as active.
@@ -1027,8 +1111,8 @@ void ModerProcessor::pullParameters() {
             slot.warp.second[w] = sp.warpSecond[w]->load();
             slot.warp.src[w] = juce::jlimit(0, moder::kNumGeneratorSlots - 1, static_cast<int>(sp.warpSource[w]->load()));
         }
-        if (slot.multisample != nullptr)
-            slot.warp = moder::WarpStack{}; // warps don't apply to samples (yet)
+        if (slot.multisample != nullptr || slot.vco64)
+            slot.warp = moder::WarpStack{}; // warps don't apply to samples (yet) or the VCO64 chip oscillator
         if (slot.spectral != nullptr || slot.granular != nullptr || slot.waveChain != nullptr)
             slot.warp.mode.fill(moder::WarpMode::Off); // no warps: the amounts are the spectral / granular / chain macros
         // Spectral stages play a baked copy of the source once it's ready (until then the plain source).
@@ -1570,6 +1654,7 @@ juce::File ModerProcessor::presetRoot() {
 
 juce::File ModerProcessor::wavetableRoot() { return presetRoot().getChildFile("Wavetables"); }
 juce::File ModerProcessor::multisampleRoot() { return presetRoot().getChildFile("Multisamples"); }
+juce::File ModerProcessor::oneShotRoot() { return presetRoot().getChildFile("OneShots"); }
 
 juce::Identifier ModerProcessor::pathProperty(int slot, SourceKind kind) {
     if (kind == SourceKind::Spectral)
@@ -1663,6 +1748,9 @@ juce::File ModerProcessor::resolveStoredPath(const juce::String& stored) {
         // Older states point into the folder's previous lowercase name.
         if (relative.startsWith("wavetables/"))
             relative = "Wavetables/" + relative.substring(11);
+        // The one-shots used to live under Multisamples.
+        if (relative.startsWith("Multisamples/OneShots/"))
+            relative = "OneShots/" + relative.substring(22);
         return presetRoot().getChildFile(relative);
     }
     return juce::File{stored};
@@ -1883,6 +1971,7 @@ void ModerProcessor::getStateInformation(juce::MemoryBlock& destData) {
     saveSpectralToState();
     saveWaveChainToState();
     saveGranularToState();
+    saveVco64TablesToState();
     if (auto xml = apvts_.copyState().createXml()) {
         // Editor view state (window size, selected tabs) travels with the session, not the preset
         auto* view = xml->createNewChildElement("VIEW");
@@ -1916,6 +2005,7 @@ void ModerProcessor::setStateInformation(const void* data, int sizeInBytes) {
             loadSpectralFromState();
             loadWaveChainFromState();
             loadGranularFromState();
+            loadVco64TablesFromState();
             loadCurvesFromState();
             loadModFromState();
             loadLfoPullsFromState();
@@ -1967,24 +2057,46 @@ void ModerProcessor::loadLfoPullsFromState() {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Mod sequencer patterns: a state property per pattern ("seq1_pat3" = 32 space separated values;
-// absent = the default), mirrored in atomics for the audio thread.
+// Mod sequencer patterns: a state property per pattern ("seq1_pat3" = 32 space separated levels, then 32
+// shapes, 32 widths and 32 curves when any step is shaped; absent = the default), mirrored in atomics for the audio thread.
 
 ModerProcessor::ModSeqPattern ModerProcessor::defaultModSeqPattern() {
     ModSeqPattern out{};
-    for (size_t k = 0; k < out.size(); ++k)
+    for (size_t k = 0; k < out.levels.size(); ++k)
         out[k] = k % 4 == 0 ? 1.0f : 0.4f; // accents on the beat, so routing one is audible at once
     return out;
 }
+
+namespace {
+ModerProcessor::ModSeqPattern clampedModSeqPattern(const ModerProcessor::ModSeqPattern& in) {
+    auto out = in;
+    for (size_t k = 0; k < out.levels.size(); ++k) {
+        out.levels[k] = juce::jlimit(0.0f, 1.0f, in.levels[k]);
+        out.widths[k] = juce::jlimit(moder::kModSeqMinWidth, 1.0f, in.widths[k]);
+        out.curves[k] = juce::jlimit(-1.0f, 1.0f, in.curves[k]);
+        out.shapes[k] = static_cast<moder::ModSeqShape>(
+            juce::jlimit(0, static_cast<int>(moder::ModSeqShape::Count) - 1, static_cast<int>(in.shapes[k])));
+    }
+    return out;
+}
+} // namespace
 
 ModerProcessor::ModSeqPattern ModerProcessor::modSeqPatternFromState(int modSeq, int pattern) const {
     auto out = defaultModSeqPattern();
     juce::StringArray tokens;
     tokens.addTokens(apvts_.state.getProperty(params::modSeqPatternProperty(modSeq + 1, pattern)).toString(), " ", "");
-    if (tokens.size() == static_cast<int>(out.size()))
-        for (size_t k = 0; k < out.size(); ++k)
-            out[k] = juce::jlimit(0.0f, 1.0f, tokens[static_cast<int>(k)].getFloatValue());
-    return out;
+    constexpr int n = moder::kModSeqMaxSteps;
+    if (tokens.size() == n || tokens.size() == 4 * n)
+        for (int k = 0; k < n; ++k) {
+            const auto i = static_cast<size_t>(k);
+            out.levels[i] = tokens[k].getFloatValue();
+            if (tokens.size() == 4 * n) {
+                out.shapes[i] = static_cast<moder::ModSeqShape>(tokens[n + k].getIntValue());
+                out.widths[i] = tokens[2 * n + k].getFloatValue();
+                out.curves[i] = tokens[3 * n + k].getFloatValue();
+            }
+        }
+    return clampedModSeqPattern(out);
 }
 
 ModerProcessor::ModSeqPattern ModerProcessor::modSeqPattern(int modSeq, int pattern) const {
@@ -1992,29 +2104,44 @@ ModerProcessor::ModSeqPattern ModerProcessor::modSeqPattern(int modSeq, int patt
     if (modSeq < 0 || modSeq >= moder::kNumModSeqs || pattern < 0 || pattern >= params::kModSeqPatterns)
         return out;
     const auto& src = modSeqPatterns_[static_cast<size_t>(modSeq)][static_cast<size_t>(pattern)];
-    for (size_t k = 0; k < out.size(); ++k)
-        out[k] = src[k].load(std::memory_order_relaxed);
+    for (size_t k = 0; k < out.levels.size(); ++k) {
+        out.levels[k] = src[k].level.load(std::memory_order_relaxed);
+        out.widths[k] = src[k].width.load(std::memory_order_relaxed);
+        out.curves[k] = src[k].curve.load(std::memory_order_relaxed);
+        out.shapes[k] = static_cast<moder::ModSeqShape>(src[k].shape.load(std::memory_order_relaxed));
+    }
     return out;
 }
 
 void ModerProcessor::setModSeqPattern(int modSeq, int pattern, const ModSeqPattern& steps) {
     if (modSeq < 0 || modSeq >= moder::kNumModSeqs || pattern < 0 || pattern >= params::kModSeqPatterns)
         return;
-    ModSeqPattern clamped{};
-    for (size_t k = 0; k < clamped.size(); ++k)
-        clamped[k] = juce::jlimit(0.0f, 1.0f, steps[k]);
+    const auto clamped = clampedModSeqPattern(steps);
     const auto id = params::modSeqPatternProperty(modSeq + 1, pattern);
     if (clamped == defaultModSeqPattern()) {
         apvts_.state.removeProperty(id, nullptr);
     } else {
         juce::StringArray tokens;
-        for (float v : clamped)
+        for (float v : clamped.levels)
             tokens.add(juce::String(v, 4));
+        const ModSeqPattern plain{};
+        if (clamped.shapes != plain.shapes || clamped.widths != plain.widths || clamped.curves != plain.curves) {
+            for (auto sh : clamped.shapes)
+                tokens.add(juce::String(static_cast<int>(sh)));
+            for (float w : clamped.widths)
+                tokens.add(juce::String(w, 4));
+            for (float c : clamped.curves)
+                tokens.add(juce::String(c, 4));
+        }
         apvts_.state.setProperty(id, tokens.joinIntoString(" "), nullptr);
     }
     auto& dst = modSeqPatterns_[static_cast<size_t>(modSeq)][static_cast<size_t>(pattern)];
-    for (size_t k = 0; k < clamped.size(); ++k)
-        dst[k].store(clamped[k], std::memory_order_relaxed);
+    for (size_t k = 0; k < clamped.levels.size(); ++k) {
+        dst[k].level.store(clamped.levels[k], std::memory_order_relaxed);
+        dst[k].width.store(clamped.widths[k], std::memory_order_relaxed);
+        dst[k].curve.store(clamped.curves[k], std::memory_order_relaxed);
+        dst[k].shape.store(static_cast<int>(clamped.shapes[k]), std::memory_order_relaxed);
+    }
 }
 
 void ModerProcessor::setModSeqStep(int modSeq, int pattern, int step, float value) {
@@ -2058,8 +2185,12 @@ void ModerProcessor::loadModSeqPatternsFromState() {
         for (int n = 0; n < params::kModSeqPatterns; ++n) {
             const auto steps = modSeqPatternFromState(q, n);
             auto& dst = modSeqPatterns_[static_cast<size_t>(q)][static_cast<size_t>(n)];
-            for (size_t k = 0; k < steps.size(); ++k)
-                dst[k].store(steps[k], std::memory_order_relaxed);
+            for (size_t k = 0; k < steps.levels.size(); ++k) {
+                dst[k].level.store(steps.levels[k], std::memory_order_relaxed);
+                dst[k].width.store(steps.widths[k], std::memory_order_relaxed);
+                dst[k].curve.store(steps.curves[k], std::memory_order_relaxed);
+                dst[k].shape.store(static_cast<int>(steps.shapes[k]), std::memory_order_relaxed);
+            }
         }
 }
 
@@ -3905,6 +4036,79 @@ void ModerProcessor::loadGranularFromState() {
         for (int f = 0; f < params::kNumGranularFields; ++f)
             if (const juce::Identifier id{params::granularFields[f].name}; t.hasProperty(id))
                 setGranularValue(s, f, t.getProperty(id));
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// VCO64 table store
+
+float ModerProcessor::vco64TableValue(int slot, int field) const {
+    if (slot < 0 || slot >= params::kNumSlotKeys || field < 0 || field >= params::kNumVco64TableFields)
+        return 0.0f;
+    return (*vco64Table_)[static_cast<size_t>(slot)][static_cast<size_t>(field)].load(std::memory_order_relaxed);
+}
+
+void ModerProcessor::setVco64TableValue(int slot, int field, float value) {
+    if (slot < 0 || slot >= params::kNumSlotKeys || field < 0 || field >= params::kNumVco64TableFields)
+        return;
+    const auto& f = params::vco64TableFields[field];
+    const float v = field == params::VtSpeed ? value : std::round(value); // (every field but the speed is a step)
+    (*vco64Table_)[static_cast<size_t>(slot)][static_cast<size_t>(field)].store(juce::jlimit(f.min, f.max, v), std::memory_order_relaxed);
+}
+
+void ModerProcessor::readVco64Table(int slot, moder::Vco64Settings& into) const {
+    auto v = [&](int f) { return vco64TableValue(slot, f); };
+    auto i = [&](int f) { return juce::roundToInt(v(f)); };
+    into.tableOn = v(params::VtOn) > 0.5f;
+    into.tableMode = juce::jlimit(0, 2, i(params::VtMode));
+    into.tableSpeed = v(params::VtSpeed);
+    into.tableLength = juce::jlimit(2, moder::kVco64TableRows, i(params::VtLength));
+    for (int r = 0; r < moder::kVco64TableRows; ++r) {
+        auto& row = into.rows[static_cast<size_t>(r)];
+        const int base = params::VtRows + 3 * r;
+        row.semis = i(base + params::VtSemis);
+        row.wave = params::vco64TableWaveBits[juce::jlimit(0, 7, i(base + params::VtWave))];
+        row.pw = i(base + params::VtPw);
+    }
+}
+
+void ModerProcessor::resetVco64Table(int slot) {
+    for (int f = 0; f < params::kNumVco64TableFields; ++f)
+        setVco64TableValue(slot, f, params::vco64TableFields[f].def);
+}
+
+void ModerProcessor::clearVco64Tables() {
+    for (int s = 0; s < params::kNumSlotKeys; ++s)
+        resetVco64Table(s);
+}
+
+// As the granular store: a VCO64TABLE child with one SLOT per slot that differs from the defaults.
+void ModerProcessor::saveVco64TablesToState() {
+    static const juce::Identifier type{"VCO64TABLE"}, slotType{"SLOT"};
+    apvts_.state.removeChild(apvts_.state.getChildWithName(type), nullptr);
+    juce::ValueTree root{type};
+    for (int s = 0; s < params::kNumSlotKeys; ++s) {
+        juce::ValueTree t{slotType};
+        for (int f = 0; f < params::kNumVco64TableFields; ++f)
+            if (const float v = vco64TableValue(s, f); !juce::approximatelyEqual(v, params::vco64TableFields[f].def))
+                t.setProperty(params::vco64TableFields[f].name, v, nullptr);
+        if (t.getNumProperties() == 0)
+            continue;
+        t.setProperty("key", s, nullptr);
+        root.appendChild(t, nullptr);
+    }
+    apvts_.state.appendChild(root, nullptr);
+}
+
+void ModerProcessor::loadVco64TablesFromState() {
+    clearVco64Tables();
+    for (const auto& t : apvts_.state.getChildWithName("VCO64TABLE")) {
+        const int s = t.getProperty("key", -1);
+        if (s < 0 || s >= params::kNumSlotKeys)
+            continue;
+        for (int f = 0; f < params::kNumVco64TableFields; ++f)
+            if (const juce::Identifier id{params::vco64TableFields[f].name}; t.hasProperty(id))
+                setVco64TableValue(s, f, t.getProperty(id));
     }
 }
 

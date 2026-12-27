@@ -10,6 +10,7 @@
 #include "moder/Oversample.h"
 #include "moder/Spectral.h"
 #include "moder/Unison.h"
+#include "moder/Vco64.h"
 #include "moder/WaveChain.h"
 #include "moder/Warp.h"
 #include "moder/Wavetable.h"
@@ -43,6 +44,7 @@ struct GeneratorSlot {
                                          // (`table` must still be set, e.g. to the ideal shape)
     float index = 0.0f;      // 0..1 position across the table's frames (morphs between neighbours)
     float level = 0.0f;      // linear gain
+    bool muted = false;      // mute / solo: silent output (still feeds later slots as a source)
     float pan = 0.0f;        // -1 (left) .. 1 (right), equal-power balance of the whole slot
     int octave = 0;          // kMinSlotOctave..kMaxSlotOctave, relative to the oscillator
     int semitones = 0;       // 0..11 on top of the octave, just intonation (stays phase-locked, see kJustRatios)
@@ -98,6 +100,12 @@ struct GeneratorSlot {
     // (region) and the grains (kGrainHeadTag + region). Needs the oscillator's GranularPool (setGranularPool).
     const GranularSource* granular = nullptr;
     const GranularSettings* granularSettings = nullptr; // set with `granular`; must outlive the render
+    // VCO64: plays the C64-style chip oscillator (see Vco64.h) instead of `table` (which must still be non-null so the
+    // slot counts as active). Octave / semitones and pulseWidth (> 0: the pulse's width) apply; its unison is its own
+    // (Vco64Settings::voices / detuneSemis): the slot's unison, stack, phase and warps do not apply. Oversampled
+    // 2x..16x, picked from the pitch at the note start (or at `oversample`).
+    bool vco64 = false;
+    Vco64Settings vco64Settings;
     std::uint8_t lanes = 1;     // the oscillator lanes this slot feeds (bit l = lane l; 0 = none)
     std::array<float, kNumLanes> laneGain{1.0f, 1.0f, 1.0f, 1.0f}; // send level into each lane it feeds
 };
@@ -109,6 +117,7 @@ struct SlotRamp {
     const AnalogTable* analog = nullptr;
     float indexStart = 0.0f, indexEnd = 0.0f;
     float levelStart = 0.0f, levelEnd = 0.0f;
+    bool muted = false;
     float panStart = 0.0f, panEnd = 0.0f;
     float phaseStart = 0.0f, phaseEnd = 0.0f;
     float widthStart = 0.0f, widthEnd = 0.0f; // 0 = not a pulse
@@ -141,6 +150,8 @@ struct SlotRamp {
     const WaveChainSettings* waveChainSettings = nullptr; // set with `waveChain`
     const GranularSource* granular = nullptr;             // as GeneratorSlot::granular
     const GranularSettings* granularSettings = nullptr;   // set with `granular`
+    const Vco64Settings* vco64 = nullptr;                 // set: a VCO64 slot (GeneratorSlot::vco64). The two below override its
+    float vcoRingSemis = 7.0f, vcoRingHz = 261.6256f;     // ring pitches (the modulation matrix moves them)
     std::uint8_t lanes = 1; // as GeneratorSlot::lanes
     std::array<float, kNumLanes> laneGain{1.0f, 1.0f, 1.0f, 1.0f}; // as GeneratorSlot::laneGain
 
@@ -187,6 +198,7 @@ public:
         for (auto& m : mono_)
             m.assign(n, 0.0f);
         sineTable(); // build the lookup now, not on the audio thread
+        (void)vco64::tables(); // likewise the VCO64 DAC / waveform tables
         noiseBuf_.assign(n, 0.0f);
         setNoiseSeed(noiseSeed_);
         scratch_.prepare(static_cast<int>(n));
@@ -249,6 +261,39 @@ public:
 
     void setFrequency(double hz) noexcept { increment_ = hz / sampleRate_; }
 
+    // The held chord for VCO64 slots with their arp on: the notes as semitone offsets from this voice's own note,
+    // low to high, and whether this voice plays the arp (one voice does; in the others those slots are silent).
+    // count 0 (no key held: a release tail) keeps the last chord and role. Before rendering.
+    void setArpChord(const float* offsets, int count, bool owner) noexcept {
+        if (count <= 0)
+            return;
+        chordCount_ = std::min(count, kMaxArpNotes);
+        std::copy_n(offsets, chordCount_, chord_.begin());
+        arpOwner_ = owner;
+    }
+    // Takes over another voice's arps (it hands them on: its key is up, this one's is held): the step clock, the
+    // chord note, and the VCO64 phases, so the hand-over (a crossfade of the two) doesn't jump.
+    void adoptArp(const SlotOscillator& from) noexcept {
+        for (size_t si = 0; si < vco_.size(); ++si) {
+            auto& to = vco_[si];
+            const auto& f = from.vco_[si];
+            to.arpPhase = f.arpPhase;
+            to.arpIndex = f.arpIndex;
+            to.arpDir = f.arpDir;
+            to.tablePhase = f.tablePhase;
+            to.tableIndex = f.tableIndex;
+            to.tableDir = f.tableDir;
+            to.tableDone = f.tableDone;
+            to.lfsr = f.lfsr;
+            to.lfsrFresh = f.lfsrFresh;
+            to.voices = f.voices;
+            to.phase = f.phase;
+            to.ring = f.ring;
+            to.dcX = f.dcX;
+            to.dcY = f.dcY;
+        }
+    }
+
     // Where spectral slots take their per-note state (the voice's; shared by its oscillators). Before rendering.
     void setSpectralPool(SpectralPool* pool) noexcept {
         releaseSpectral();
@@ -295,6 +340,26 @@ public:
         for (auto& f : fm_) {
             f.voices = 0;
             f.primed = false;
+        }
+        for (auto& v : vco_) {
+            v.voices = 0;
+            v.arpPhase = 0.0;
+            v.arpIndex = 0;
+            v.arpDir = 1;
+            v.arpPrimed = false;
+            v.tablePhase = 0.0;
+            v.tableIndex = 0;
+            v.tableDir = 1;
+            v.tableDone = false;
+        }
+    }
+    // A new note on a sounding voice (mono retrigger): the VCO64 tables back to their first row, nothing else.
+    void restartTables() noexcept {
+        for (auto& v : vco_) {
+            v.tablePhase = 0.0;
+            v.tableIndex = 0;
+            v.tableDir = 1;
+            v.tableDone = false;
         }
     }
     double phase() const noexcept { return phase_; }
@@ -363,7 +428,7 @@ public:
                 grain_[si] = nullptr;
             }
             const unsigned mask = merged ? (s.lanes != 0 ? 1u : 0u) : (s.lanes & kAllLanes);
-            const bool sounds = mask != 0 && (s.levelStart > 0.0f || s.levelEnd > 0.0f);
+            const bool sounds = mask != 0 && !s.muted && (s.levelStart > 0.0f || s.levelEnd > 0.0f);
             if (s.table == nullptr || s.table->frames.empty() || (!sounds && !isSource[si])) {
                 wasOversampled_[si] = false;
                 continue;
@@ -401,6 +466,12 @@ public:
 
             if (s.fm != nullptr) {
                 renderFm(si, s, left, right, n, isSource[si]);
+                spread();
+                continue;
+            }
+
+            if (s.vco64 != nullptr) {
+                renderVco64(si, s, left, right, n, isSource[si]);
                 spread();
                 continue;
             }
@@ -1384,6 +1455,230 @@ private:
         }
     }
 
+    // A VCO64 slot's voices: phase and ring phase (0..1) and the DC blocker after the DAC (x, y) per unison voice.
+    struct Vco64State {
+        int voices = 0;
+        std::array<double, kMaxVco64Voices> phase{}, ring{};
+        std::array<float, kMaxVco64Voices> dcX{}, dcY{};
+        std::array<std::uint32_t, kMaxVco64Voices> lfsr{vco64::kNoiseSeed, vco64::kNoiseSeed, vco64::kNoiseSeed}; // noise rows
+        std::array<bool, kMaxVco64Voices> lfsrFresh{true, true, true};
+        // arp: step clock (0..1), the chord note playing, ping-pong direction; the slot's gain (fades when this
+        // voice starts / stops being the arp's voice)
+        double arpPhase = 0.0;
+        int arpIndex = 0, arpDir = 1;
+        float arpGain = 1.0f;
+        bool arpPrimed = false; // false: the gain starts at its target (a note start)
+        // table: row clock (0..1), row playing, ping-pong direction, one-shot finished
+        double tablePhase = 0.0;
+        int tableIndex = 0, tableDir = 1;
+        bool tableDone = false;
+    };
+
+    // Adds a VCO64 slot's output (see GeneratorSlot::vco64) to left / right; with `source`, its unpanned output to mono_.
+    void renderVco64(size_t si, const SlotRamp& s, float* left, float* right, int n, bool source) noexcept {
+        const Vco64Settings& vs = *s.vco64;
+        const auto& tables = vco64::tables();
+        auto& st = vco_[si];
+        const int octave = std::clamp(s.octave, kMinSlotOctave, kMaxSlotOctave);
+        const int semitone = std::clamp(s.semitones, 0, kNumSlotSemitones - 1);
+        const double slotInc = increment_ * std::exp2(static_cast<double>(octave)) * kJustRatios[static_cast<size_t>(semitone)];
+        // Ring accumulator: Track = an interval above each voice, Fixed = one rate for every voice (cycles per 1x sample)
+        const double ringMul = std::exp2(static_cast<double>(std::clamp(s.vcoRingSemis, -24.0f, 24.0f)) / 12.0);
+        const double ringFixedInc = static_cast<double>(std::clamp(s.vcoRingHz, 1.0f, 5000.0f)) / sampleRate_;
+
+        // VCO64's unison: the voice, then a copy detuneSemis above, then one as far below; summed as they are
+        const int voices = std::clamp(vs.voices, 1, kMaxVco64Voices);
+        const double det = std::exp2(static_cast<double>(std::clamp(vs.detuneSemis, 0.0f, 1.0f)) / 12.0);
+        const std::array<double, kMaxVco64Voices> rate{1.0, det, 1.0 / det};
+        if (st.voices != voices) {
+            // Voices that are new (all of them at a note start) start at the slot's place in the shared phase (where
+            // the locked main voice is), so they detune away from it; ring accumulators at 0
+            double startPh = base_[0] * std::exp2(static_cast<double>(octave)) * kJustRatios[static_cast<size_t>(semitone)];
+            startPh -= std::floor(startPh);
+            for (int v = st.voices; v < kMaxVco64Voices; ++v) {
+                const auto k = static_cast<size_t>(v);
+                st.phase[k] = startPh;
+                st.ring[k] = 0.0;
+                st.dcX[k] = st.dcY[k] = 0.0f;
+                st.lfsr[k] = vco64::kNoiseSeed;
+                st.lfsrFresh[k] = true;
+            }
+            st.voices = voices;
+        }
+
+        // Arp: one voice cycles the held chord (setArpChord); in the others this slot fades out over the chunk
+        const bool arp = vs.arp != kVco64ArpOff && chordCount_ > 0;
+        const float gainTo = !arp || arpOwner_ ? 1.0f : 0.0f;
+        const float gainFrom = st.arpPrimed ? st.arpGain : gainTo;
+        st.arpGain = gainTo;
+        st.arpPrimed = true;
+        if (gainFrom <= 0.0f && gainTo <= 0.0f) {
+            wasOversampled_[si] = false;
+            return;
+        }
+        if (arp)
+            st.arpIndex = std::clamp(st.arpIndex, 0, chordCount_ - 1); // (the chord may have shrunk)
+        const double arpInc = arp ? vco64::arpRateHz(vs.arpSpeed) / sampleRate_ : 0.0;
+        // Table: its own row clock from the note start; the row's offset adds to the (chord) note
+        const bool table = vs.tableOn;
+        const int tableLen = std::clamp(vs.tableLength, 2, kVco64TableRows);
+        const int tableMode = std::clamp(vs.tableMode, kVco64TableOneShot, kVco64TablePingPong);
+        const double tableInc = table ? vco64::arpRateHz(vs.tableSpeed) / sampleRate_ : 0.0;
+        if (table)
+            st.tableIndex = std::clamp(st.tableIndex, 0, tableLen - 1);
+        auto row = [&]() -> const Vco64Settings::Row& { return vs.rows[static_cast<size_t>(st.tableIndex)]; };
+        int tableTop = 0;
+        if (table)
+            for (int r = 0; r < tableLen; ++r)
+                tableTop = std::max(tableTop, vs.rows[static_cast<size_t>(r)].semis);
+        auto noteMul = [&] {
+            const float semis = (arp ? chord_[static_cast<size_t>(st.arpIndex)] : 0.0f)
+                                + (table ? static_cast<float>(std::clamp(row().semis, -24, 24)) : 0.0f);
+            return semis != 0.0f ? std::exp2(static_cast<double>(semis) / 12.0) : 1.0;
+        };
+        // Phase lock: with no arp and no table semitone steps, voice 1 plays an exact slot ratio of the shared
+        // accumulator, so it reads its phase from it (as every other slot) and stays sample-locked to them.
+        // Detuned voices, the arp and table steps run free (their ratios aren't just); so does the ring accumulator.
+        bool tableSemis = false;
+        if (table)
+            for (int r = 0; r < tableLen; ++r)
+                tableSemis = tableSemis || vs.rows[static_cast<size_t>(r)].semis != 0;
+        const bool locked = !arp && !tableSemis;
+        const double lockMul = std::exp2(static_cast<double>(octave)) * kJustRatios[static_cast<size_t>(semitone)];
+        const double chordTop = (arp ? std::exp2(static_cast<double>(std::max(0.0f, chord_[static_cast<size_t>(chordCount_ - 1)])) / 12.0) : 1.0)
+                                * std::exp2(static_cast<double>(tableTop) / 12.0);
+
+        // Oversampling. Auto: from the highest rate this slot runs (a voice, or its ring accumulator while the ring is on),
+        // with the warp model's curve plus 6 dB for the chip's hard, unfiltered steps: about 4x at A2, 8x at C4,
+        // 16x from C5. Locked for the note and only ever raised (as for warps: a glide must not flip it).
+        int os = 1;
+        if (s.oversample > 0) {
+            os = std::clamp(s.oversample, 1, kMaxOversample);
+        } else {
+            const double maxRate = (voices > 1 ? det : 1.0) * chordTop; // (the arp's highest note)
+            const double voiceHz = slotInc * sampleRate_ * maxRate;
+            const double topHz = !vs.ring        ? voiceHz
+                                 : vs.ringFixed ? std::max(voiceHz, ringFixedInc * sampleRate_)
+                                                : voiceHz * std::max(1.0, ringMul);
+            autoOs_[si] = std::max({autoOs_[si], 2, autoOversample(topHz, 3)});
+            os = autoOs_[si];
+        }
+        const double osInv = 1.0 / os;
+        float* outL = left;
+        float* outR = right;
+        if (os > 1) {
+            for (auto& c : dec_[si]) {
+                if (!wasOversampled_[si])
+                    c.reset();
+                c.setFactor(os);
+            }
+            std::fill_n(osBuf_[0].begin(), n * os, 0.0f);
+            std::fill_n(osBuf_[1].begin(), n * os, 0.0f);
+            outL = osBuf_[0].data();
+            outR = osBuf_[1].data();
+        }
+        wasOversampled_[si] = os > 1;
+
+        std::array<double, kMaxVco64Voices> inc{}, ringInc{};
+        auto setIncrements = [&] {
+            const double mul = noteMul();
+            for (int v = 0; v < voices; ++v) {
+                const auto k = static_cast<size_t>(v);
+                inc[k] = std::min(slotInc * mul * rate[k] * osInv, 0.5);
+                ringInc[k] = std::min(vs.ringFixed ? ringFixedInc * osInv : inc[k] * ringMul, 0.5);
+            }
+        };
+        setIncrements();
+        // DC blocker (one pole at ~8 Hz, at the rendering rate): the DAC is unipolar and pulse widths move its mean
+        const float dcR = static_cast<float>(std::exp(-2.0 * 3.14159265358979 * 8.0 / (sampleRate_ * os)));
+
+        const float invN = 1.0f / static_cast<float>(n);
+        const float dLevel = (s.levelEnd - s.levelStart) * invN;
+        const float dPan = (s.panEnd - s.panStart) * invN;
+        const float w0 = s.widthStart > 0.0f ? s.widthStart : 0.5f, w1 = s.widthEnd > 0.0f ? s.widthEnd : 0.5f;
+        const float dWidth = (w1 - w0) * invN;
+        const int slotWave = std::clamp(vs.wave, 1, 7);
+        const float dGain = (gainTo - gainFrom) * invN;
+        for (int i = 0; i < n; ++i) {
+            const float fi = static_cast<float>(i);
+            bool stepped = false;
+            if (table) { // the table clock: the next row
+                st.tablePhase += tableInc;
+                if (st.tablePhase >= 1.0) {
+                    st.tablePhase -= std::floor(st.tablePhase);
+                    vco64::tableStep(tableMode, tableLen, st.tableIndex, st.tableDir, st.tableDone);
+                    stepped = true;
+                }
+            }
+            if (arp) { // the arp clock: the next chord note (VCO64Arp keeps the oscillator's phase running across steps)
+                st.arpPhase += arpInc;
+                if (st.arpPhase >= 1.0) {
+                    st.arpPhase -= std::floor(st.arpPhase);
+                    vco64::arpStep(vs.arp, chordCount_, st.arpIndex, st.arpDir);
+                    stepped = true;
+                }
+            }
+            if (stepped)
+                setIncrements();
+            const int rowWave = table ? std::clamp(row().wave, 0, kVco64Noise) : 0;
+            const int rowPw = table ? std::clamp(row().pw, -7, 7) : 0;
+            const int wave = rowWave != 0 ? rowWave : slotWave;
+            const bool noisy = wave == kVco64Noise;
+            const float level = (s.levelStart + dLevel * fi) * (gainFrom + dGain * fi);
+            const float pan = std::clamp(s.panStart + dPan * fi, -1.0f, 1.0f);
+            const float panL = level * std::sqrt(1.0f - pan), panR = level * std::sqrt(1.0f + pan);
+            const std::uint32_t pw = vco64::pulseWidth(rowPw != 0 ? vco64::tablePulseWidth(rowPw) : w0 + dWidth * fi);
+            float monoAcc = 0.0f;
+            for (int v = 0; v < voices; ++v) {
+                const auto k = static_cast<size_t>(v);
+                const float mixL = panL, mixR = panR, monoGain = 1.0f;
+                double ph = st.phase[k], rp = st.ring[k];
+                float x1 = st.dcX[k], y1 = st.dcY[k];
+                for (int j = 0; j < os; ++j) {
+                    if (locked && (v == 0 || rate[k] == 1.0)) { // the main voice (and its copies at Detune 0, which are the same voice)
+                        ph = (base_[static_cast<size_t>(i)] + increment_ * osInv * j) * lockMul;
+                        ph -= std::floor(ph);
+                    }
+                    const std::uint32_t acc = vco64::accumulator(ph);
+                    const float x = vco64::toAudio(noisy ? vco64::noise(tables, st.lfsr[k])
+                                                         : vco64::sample(tables, wave, acc, vco64::accumulator(rp), vs.ring, pw));
+                    const float y = x - x1 + dcR * y1;
+                    x1 = x;
+                    y1 = y;
+                    outL[i * os + j] += y * mixL;
+                    outR[i * os + j] += y * mixR;
+                    monoAcc += y * monoGain;
+                    ph += inc[k];
+                    ph -= std::floor(ph);
+                    if (noisy) // the LFSR clocks on each rise of accumulator bit 19 (the 5 bits above it count, mod 32)
+                        for (std::uint32_t t = ((vco64::accumulator(ph) >> 19) - (acc >> 19)) & 31u; t > 0; --t)
+                            vco64::clockNoise(st.lfsr[k], st.lfsrFresh[k]);
+                    rp += ringInc[k];
+                    rp -= std::floor(rp);
+                }
+                st.phase[k] = ph;
+                st.ring[k] = rp;
+                st.dcX[k] = x1;
+                st.dcY[k] = y1;
+            }
+            if (source)
+                mono_[si][static_cast<size_t>(i)] += monoAcc * static_cast<float>(osInv);
+        }
+        // The table's step for the editor's indicator (sample = row, position = clock 0..1), from the sounding voice
+        if (table && gainTo > 0.0f && s.playheads != nullptr)
+            s.playheads->report(st.tableIndex, st.tablePhase, tableInc * sampleRate_);
+
+        if (os > 1) {
+            auto& d = dec_[si];
+            d[0].process(osBuf_[0].data(), decOut_.data(), n, scratch_);
+            for (int i = 0; i < n; ++i)
+                left[i] += decOut_[static_cast<size_t>(i)];
+            d[1].process(osBuf_[1].data(), decOut_.data(), n, scratch_);
+            for (int i = 0; i < n; ++i)
+                right[i] += decOut_[static_cast<size_t>(i)];
+        }
+    }
+
     std::vector<double> base_, voicePhase_;
     std::vector<float> panL_, panR_, decOut_, noiseBuf_;
     std::vector<float> slotL_, slotR_; // a slot feeding several lanes (or none) renders here first
@@ -1398,6 +1693,10 @@ private:
     std::array<std::array<std::array<double, kNumWarpStages>, kMaxUnison>, kNumGeneratorSlots> adaaPrev_{}; // [slot][voice][stage]
     std::array<UnisonState, kNumGeneratorSlots> unison_{};
     std::array<FmState, kNumGeneratorSlots> fm_{};
+    std::array<Vco64State, kNumGeneratorSlots> vco_{};
+    std::array<float, kMaxArpNotes> chord_{}; // see setArpChord
+    int chordCount_ = 0;
+    bool arpOwner_ = true;
     std::array<SampleState, kNumGeneratorSlots> samples_{};
     SpectralPool* spectralPool_ = nullptr;
     std::array<SpectralVoice*, kNumGeneratorSlots> spectral_{};

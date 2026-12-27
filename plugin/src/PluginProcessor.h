@@ -57,6 +57,8 @@ public:
     static juce::File wavetableRoot();
     // presetRoot()/Multisamples, where the multisample (.sfz) menu and file browser start.
     static juce::File multisampleRoot();
+    // presetRoot()/OneShots: single-sound .sfz one-shots (WaveChain steps, ideas); offered beside the multisamples.
+    static juce::File oneShotRoot();
     // The state property holding a slot's file for `kind`.
     static juce::Identifier pathProperty(int slot, SourceKind kind);
     void setSlotSource(int slot, SourceKind kind, const juce::File& file);
@@ -134,6 +136,13 @@ public:
     void resetGranular(int slot); // every setting back to its default
     // The slot's loaded source (null unless it's a Granular slot with one loaded).
     std::shared_ptr<const moder::GranularSource> slotGranularForDisplay(int slot) const;
+
+    // VCO64 slots: the table (params::Vco64TableField, plain values). Not host parameters; saved in the state.
+    // Reads from any thread, writes from the message thread.
+    float vco64TableValue(int slot, int field) const;
+    void setVco64TableValue(int slot, int field, float value);
+    void readVco64Table(int slot, moder::Vco64Settings& into) const;
+    void resetVco64Table(int slot);
 
     // Multisample slots: the zone map the slot plays, saved in the state (an .sfz is only read into one). Sample paths
     // are as stored ("@presets/..." or absolute; see storedPath / resolveStoredPath). nullopt: the slot has none.
@@ -274,7 +283,7 @@ public:
     // Mod sequencer patterns (modSeq 0.., pattern 0..params::kModSeqPatterns-1), saved in the state. Reads are
     // safe from any thread; writes and selectModSeqPattern belong to the message thread. A MIDI CC
     // (the modSeqN_cc parameter) also selects the pattern, see params::modSeqPatternFromCc.
-    using ModSeqPattern = std::array<float, moder::kModSeqMaxSteps>;
+    using ModSeqPattern = moder::ModSeqPattern; // levels, shapes, widths, curves
     static ModSeqPattern defaultModSeqPattern();
     ModSeqPattern modSeqPattern(int modSeq, int pattern) const;
     void setModSeqPattern(int modSeq, int pattern, const ModSeqPattern& steps);
@@ -358,6 +367,15 @@ private:
         std::atomic<float>* noiseKeyTrack = nullptr;
         std::atomic<float>* fmAmount = nullptr;
         std::atomic<float>* fmFeedback = nullptr;
+        std::atomic<float>* vcoWave = nullptr;      // VCO64: params::vco64Waves index
+        std::atomic<float>* vcoRing = nullptr;      // VCO64: ring modulation on
+        std::atomic<float>* vcoRingSemis = nullptr; // VCO64: ring accumulator interval
+        std::atomic<float>* vcoRingMode = nullptr;  // VCO64: params::vco64RingModes index
+        std::atomic<float>* vcoRingHz = nullptr;    // VCO64: Fixed ring frequency
+        std::atomic<float>* vcoVoices = nullptr;    // VCO64: unison voices 1..3
+        std::atomic<float>* vcoDetune = nullptr;    // VCO64: unison detune 0..1 semitone
+        std::atomic<float>* vcoArp = nullptr;       // VCO64: params::vco64ArpModes index
+        std::atomic<float>* vcoArpSpeed = nullptr;  // VCO64: arp speed 0..1
     };
 
     // The FM slots' own store (see fmValue), by slot key.
@@ -400,6 +418,11 @@ private:
     std::unique_ptr<GranularStore> granular_ = std::make_unique<GranularStore>();
     std::unique_ptr<std::array<moder::GranularSettings, SourceManager::kNumSlots>> granularLive_ =
         std::make_unique<std::array<moder::GranularSettings, SourceManager::kNumSlots>>(); // audio thread: what the slots play
+    using Vco64TableStore = std::array<std::array<std::atomic<float>, params::kNumVco64TableFields>, SourceManager::kNumSlots>;
+    std::unique_ptr<Vco64TableStore> vco64Table_ = std::make_unique<Vco64TableStore>();
+    void clearVco64Tables();
+    void saveVco64TablesToState();
+    void loadVco64TablesFromState();
     void clearGranular();
     void saveGranularToState();
     void loadGranularFromState();
@@ -471,6 +494,25 @@ private:
     void updateWarpBakes();
     std::array<WarpKey, SourceManager::kNumSlots> warpKeys_{};
     WarpPoller warpPoller_{*this};
+
+public:
+    // Mute / solo (monitoring state, not saved with presets or sessions). Oscillator solo spans the
+    // oscillators; slot solo is scoped to its oscillator. osc / slot are 0-based.
+    enum class Monitor { Mute, Solo };
+    bool monitor(Monitor m, int osc, int slot = -1) const noexcept {
+        return (m == Monitor::Mute ? mute_ : solo_)[idx(osc, slot)].load(std::memory_order_relaxed);
+    }
+    void setMonitor(Monitor m, int osc, int slot, bool on) noexcept {
+        (m == Monitor::Mute ? mute_ : solo_)[idx(osc, slot)].store(on, std::memory_order_relaxed);
+    }
+    void clearMonitor() noexcept { for (auto& a : mute_) a = false; for (auto& a : solo_) a = false; }
+    /** True when the oscillator (slot < 0) or slot is silenced by mute / solo. */
+    bool monitorSilenced(int osc, int slot = -1) const noexcept;
+private:
+    static constexpr size_t idx(int osc, int slot) noexcept {
+        return static_cast<size_t>(osc * (moder::kNumGeneratorSlots + 1) + slot + 1);
+    }
+    std::array<std::atomic<bool>, moder::kNumOscillators * (moder::kNumGeneratorSlots + 1)> mute_{}, solo_{};
 
     static juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
     static std::vector<std::unique_ptr<juce::RangedAudioParameter>> makeInsertFieldTemplates();
@@ -643,7 +685,11 @@ private:
     };
     std::array<ModSeqParams, moder::kNumModSeqs> modSeqs_{};
     std::array<juce::RangedAudioParameter*, moder::kNumModSeqs> modSeqPatternParams_{};
-    std::array<std::array<std::array<std::atomic<float>, moder::kModSeqMaxSteps>, params::kModSeqPatterns>, moder::kNumModSeqs>
+    struct ModSeqStepAtomics {
+        std::atomic<float> level{0.0f}, width{1.0f}, curve{0.0f};
+        std::atomic<int> shape{0};
+    };
+    std::array<std::array<std::array<ModSeqStepAtomics, moder::kModSeqMaxSteps>, params::kModSeqPatterns>, moder::kNumModSeqs>
         modSeqPatterns_{}; // audio-thread copy of the state properties
     ModSeqPattern modSeqPatternFromState(int modSeq, int pattern) const;
     ModSeqPattern playingModSeqSteps(int modSeq) const;            // the steps of the selected pattern

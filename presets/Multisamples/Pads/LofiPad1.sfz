@@ -1,0 +1,12 @@
+// Converted from LofiPad1.talsmpl (TAL-Sampler). One <group> per TAL sample layer; layers sound together.
+// TAL amp envelope, normalized 0..1 in TAL units (not converted): attack=0.1305 decay=0.0000 sustain=1.0000 release=0.6827
+
+<group> // layer A
+<region> sample=LofiPad1_S1.flac pitch_keycenter=60 lokey=24 hikey=96 offset=0 end=16383 loop_mode=loop_continuous loop_start=2960 loop_end=16383 loop_crossfade=0.036155
+
+<group> // layer B
+<region> sample=LofiPad1_S2.flac pitch_keycenter=43 lokey=36 hikey=49 offset=0 end=45716 loop_mode=loop_continuous loop_start=14447 loop_end=45712 loop_crossfade=0.030000
+<region> sample=LofiPad1_S3.flac pitch_keycenter=55 lokey=50 hikey=61 offset=0 end=50310 loop_mode=loop_continuous loop_start=613 loop_end=50306 loop_crossfade=0.022068
+<region> sample=LofiPad1_S4.flac pitch_keycenter=67 lokey=62 hikey=73 offset=0 end=31925 loop_mode=loop_continuous loop_start=10796 loop_end=31921 loop_crossfade=0.030000
+<region> sample=LofiPad1_S5.flac pitch_keycenter=79 lokey=74 hikey=85 offset=0 end=47466 loop_mode=loop_continuous loop_start=15307 loop_end=47462 loop_crossfade=0.030000
+<region> sample=LofiPad1_S6.flac pitch_keycenter=89 lokey=86 hikey=96 offset=0 end=14599 loop_mode=loop_continuous loop_start=5947 loop_end=14595 loop_crossfade=0.030000

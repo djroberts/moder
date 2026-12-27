@@ -1,0 +1,9 @@
+// Converted from SynthPad2.talsmpl (TAL-Sampler). One <group> per TAL sample layer; layers sound together.
+// TAL amp envelope, normalized 0..1 in TAL units (not converted): attack=0.0000 decay=0.0000 sustain=1.0000 release=0.2610
+
+<group> // layer A
+<region> sample=SynthPad2_S1.flac pitch_keycenter=36 lokey=0 hikey=47 offset=0 end=264447 loop_mode=loop_continuous loop_start=176298 loop_end=264431 loop_crossfade=0.993154
+<region> sample=SynthPad2_S2.flac pitch_keycenter=48 lokey=48 hikey=59 offset=0 end=264447 loop_mode=loop_continuous loop_start=176298 loop_end=264431 loop_crossfade=0.993154
+<region> sample=SynthPad2_S3.flac pitch_keycenter=60 lokey=60 hikey=71 offset=0 end=264447 loop_mode=loop_continuous loop_start=176298 loop_end=264431 loop_crossfade=0.993154
+<region> sample=SynthPad2_S4.flac pitch_keycenter=72 lokey=72 hikey=83 offset=0 end=264447 loop_mode=loop_continuous loop_start=176298 loop_end=264431 loop_crossfade=0.993154
+<region> sample=SynthPad2_S5.flac pitch_keycenter=84 lokey=84 hikey=127 offset=0 end=264447 loop_mode=loop_continuous loop_start=176298 loop_end=264431 loop_crossfade=0.993154

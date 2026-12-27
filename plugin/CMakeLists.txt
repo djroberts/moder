@@ -33,6 +33,7 @@ target_sources(Moder PRIVATE
     src/ui/NoiseView.cpp
     src/ui/SculptEditor.cpp
     src/ui/OscPanel.cpp
+    src/ui/Vco64Table.cpp
     src/ui/FmPanel.cpp
     src/ui/CurveEditor.cpp
     src/ui/LanePanel.cpp

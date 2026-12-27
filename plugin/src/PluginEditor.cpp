@@ -18,17 +18,17 @@ constexpr int kHeight = 910 + kModSeqHeight + kGap;
 constexpr int kMatrixHeight = 300;
 constexpr int kModTabsHeight = 26;
 constexpr int kOscTabsX = 88;    // from the OSC card's left edge, after the title
-constexpr int kOscTabsWidth = 300;
+constexpr int kOscTabsWidth = 440; // wide enough for each tab's M / S toggles
 constexpr int kAmpEnvWidth = 96;  // the amp envelope selector, right of the OSC title row
 constexpr int kVoiceTabsWidth = 190; // the voice card's Voice lanes | Buses tabs, in its title row
-constexpr int kModSeqTabsWidth = 600; // MOD 1..3, ARP 1..3, ENV 1..3
+constexpr int kModSeqTabsWidth = 780; // MOD 1..4, ARP 1..4, MS ENV 1..4
 constexpr int kModSeqHandleWidth = 96;
-constexpr int kModSeqPatternsWidth = 340; // pattern + CC selectors, right of the MOD title row
+constexpr int kModSeqPatternsWidth = 460; // copy / paste, pattern + CC selectors, right of the MOD title row
 
 const juce::StringArray kEnvNames{"ENV 1", "ENV 2", "ENV 3", "ENV 4", "ENV 5", "ENV 6", "ENV 7", "ENV 8"};
 const juce::StringArray kLfoNames{"LFO 1", "LFO 2", "LFO 3", "LFO 4", "LFO 5", "LFO 6", "LFO 7", "LFO 8"};
-const juce::StringArray kStepPageNames{"MOD 1", "MOD 2", "MOD 3", "ARP 1", "ARP 2", "ARP 3",
-                                       "MS ENV 1", "MS ENV 2", "MS ENV 3"}; // mod seqs, arp seqs, envelope seqs
+const juce::StringArray kStepPageNames{"MOD 1", "MOD 2", "MOD 3", "MOD 4", "ARP 1", "ARP 2", "ARP 3", "ARP 4",
+                                       "MS ENV 1", "MS ENV 2", "MS ENV 3", "MS ENV 4"}; // mod seqs, arp seqs, envelope seqs
 
 // The matrix source a MOD card page drags (params::modSources index), 0 for the matrix page.
 int pageSource(int page) {
@@ -71,7 +71,19 @@ ModerEditor::ModerEditor(ModerProcessor& p)
         [] { juce::StringArray l; for (int o = 1; o <= params::kNumOscs; ++o) l.add(juce::String(o)); return l; }(),
         std::vector<juce::Colour>{moder::theme::saw});
     oscTabs_->onChange = [this](int i) { showOsc(i + 1); setUiProp(kUiOsc, i); };
-    oscTabs_->setTooltip("Oscillators: each has 8 slots on one shared phase, then lanes");
+    oscTabs_->setTooltip("Oscillators: each has 8 slots on one shared phase, then lanes. "
+                         "M / S: mute / solo (also right-click, Alt-click, Alt+Shift-click)");
+    oscTabs_->monitorCount = params::kNumOscs;
+    oscTabs_->onMonitor = [this](int o, int action) {
+        using M = ModerProcessor::Monitor;
+        if (action == 2)
+            for (int i = 0; i < params::kNumOscs; ++i) { processor_.setMonitor(M::Mute, i, -1, false); processor_.setMonitor(M::Solo, i, -1, false); }
+        else {
+            const M m = action == 0 ? M::Mute : M::Solo;
+            processor_.setMonitor(m, o, -1, !processor_.monitor(m, o));
+        }
+        timerCallback();
+    };
 
     // Envelope and LFO cards: tabs, and a title handle that drags the shown source onto a knob
     envTabs_ = std::make_unique<moder::TabBar>(kEnvNames, std::vector<juce::Colour>{moder::theme::env});
@@ -149,9 +161,9 @@ ModerEditor::ModerEditor(ModerProcessor& p)
         envSeqPatterns_[static_cast<size_t>(q)] = moder::makeEnvSeqPatternBar(p, q, envSeqColour);
         addChildComponent(*envSeqPatterns_[static_cast<size_t>(q)]);
     }
-    modSeqTabs_ = std::make_unique<moder::TabBar>(kStepPageNames, std::vector<juce::Colour>{modSeqColour, modSeqColour, modSeqColour,
-                                                                                             arpSeqColour, arpSeqColour, arpSeqColour,
-                                                                                             envSeqColour, envSeqColour, envSeqColour});
+    modSeqTabs_ = std::make_unique<moder::TabBar>(kStepPageNames, std::vector<juce::Colour>{modSeqColour, modSeqColour, modSeqColour, modSeqColour,
+                                                                                             arpSeqColour, arpSeqColour, arpSeqColour, arpSeqColour,
+                                                                                             envSeqColour, envSeqColour, envSeqColour, envSeqColour});
     modSeqTabs_->onChange = [this](int i) { showStepPage(i); setUiProp(kUiStep, i); };
     addAndMakeVisible(*modSeqTabs_);
     modSeqHandle_ = std::make_unique<moder::ModSourceHandle>();
@@ -356,7 +368,11 @@ void ModerEditor::applyVoiceTab(int tab) {
 void ModerEditor::timerCallback() {
     // Dot on the oscillators that play something (the shown one has no dot: it is selected)
     for (int o = 1; o <= params::kNumOscs; ++o)
+    {
         oscTabs_->setBadge(o - 1, moder::OscPanel::anySlotOn(processor_, o), moder::theme::saw);
+        oscTabs_->setMonitorState(o - 1, processor_.monitor(ModerProcessor::Monitor::Mute, o - 1),
+                                  processor_.monitor(ModerProcessor::Monitor::Solo, o - 1), processor_.monitorSilenced(o - 1));
+    }
     voiceTabs_->setBadge(0, moder::LanePanel::anyActive(processor_, params::kVoicePath), moder::theme::filter2);
     voiceTabs_->setBadge(1, moder::BusPanel::anyActive(processor_), moder::busColour(0));
     refreshModulation();
@@ -688,7 +704,7 @@ void ModerEditor::paint(juce::Graphics& g) {
     const bool envPage = stepPage >= params::kNumModSeqs + params::kNumArpSeqs;
     g.drawText(envPage   ? "draw, drag points / curve handles  -  right-click for shapes"
                : seqPage ? "drag onto an envelope gate to play  -  wheel nudges, right-click rests"
-                         : "drag onto a knob  -  draw the steps, double-click one to reset it",
+                         : "drag onto a knob  -  draw levels, drag a step's edge for width, its dot to bend, a shape onto steps",
                modSeqTabs_->getBounds().withX(modSeqTabs_->getRight() + 14).withRight(modSeqPatterns_[0]->getX() - 14),
                juce::Justification::centredLeft);
 

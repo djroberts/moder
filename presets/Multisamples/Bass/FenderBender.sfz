@@ -1,0 +1,10 @@
+// Converted from FenderBender.talsmpl (TAL-Sampler). One <group> per TAL sample layer; layers sound together.
+// TAL amp envelope, normalized 0..1 in TAL units (not converted): attack=0.0005 decay=0.6737 sustain=1.0000 release=0.1204
+
+<group> // layer A
+<region> sample=FenderBender_S1.flac pitch_keycenter=40 lokey=0 hikey=42 offset=0 end=7837 loop_mode=loop_continuous loop_start=7498 loop_end=7833 loop_crossfade=0.030000
+<region> sample=FenderBender_S2.flac pitch_keycenter=46 lokey=43 hikey=49 offset=0 end=6651 loop_mode=loop_continuous loop_start=6411 loop_end=6647 loop_crossfade=0.030000
+<region> sample=FenderBender_S3.flac pitch_keycenter=53 lokey=50 hikey=56 offset=0 end=8082 loop_mode=loop_continuous loop_start=7920 loop_end=8078 loop_crossfade=0.030000
+<region> sample=FenderBender_S4.flac pitch_keycenter=60 lokey=57 hikey=63 offset=0 end=7877 loop_mode=loop_continuous loop_start=7555 loop_end=7873 loop_crossfade=0.030000
+<region> sample=FenderBender_S5.flac pitch_keycenter=67 lokey=64 hikey=70 offset=0 end=6509 loop_mode=loop_continuous loop_start=6435 loop_end=6505 loop_crossfade=0.030000
+<region> sample=FenderBender_S6.flac pitch_keycenter=74 lokey=71 hikey=127 offset=0 end=8172 loop_mode=loop_continuous loop_start=8027 loop_end=8168 loop_crossfade=0.030000

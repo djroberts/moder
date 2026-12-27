@@ -119,6 +119,28 @@ SlotView readSlot (ModerProcessor& p, int slot)
         v.stack = 0;
         v.warp = {};
     }
+    if (v.type == params::TypeVco64)
+    {
+        v.vco = true;
+        v.vcoSet.wave = juce::jlimit (1, kNumVco64Waves, juce::roundToInt (raw (p, params::keyId (slot, "vco64_wave"))) + 1);
+        v.vcoSet.ring = raw (p, params::keyId (slot, "vco64_ring")) > 0.5f;
+        v.vcoSet.ringSemis = raw (p, params::keyId (slot, "vco64_ring_semis"));
+        v.vcoSet.ringFixed = juce::roundToInt (raw (p, params::keyId (slot, "vco64_ring_mode"))) == 1;
+        v.vcoSet.ringHz = raw (p, params::keyId (slot, "vco64_ring_hz"));
+        v.vcoWidth = raw (p, params::keyId (slot, "width"));
+        v.table = nullptr;
+        v.analog = nullptr;
+        v.pulseWidth = 0.0f;
+        v.phase = 0.0f;
+        // its own unison (the copies above / below) drawn like the slot's: no blend, no spread
+        v.unison = juce::jlimit (1, params::kVco64MaxVoices, juce::roundToInt (raw (p, params::keyId (slot, "vco64_voices"))));
+        v.detune = raw (p, params::keyId (slot, "vco64_detune")) * 100.0f;
+        v.blend = 1.0f;
+        v.spread = 0.0f;
+        v.curve = 0;
+        v.stack = 0;
+        v.warp = {};
+    }
     return v;
 }
 
@@ -162,6 +184,8 @@ float SlotView::valueAt (double t, double extraPhase) const
         const double ph = t * std::exp2 ((double) octave) + extraPhase;
         return fmValueAt (fmSet, ph, displayHz());
     }
+    if (vco)
+        return vco64::valueAt (vcoSet, t * std::exp2 ((double) octave) + extraPhase, vcoWidth, displayHz());
     if (table == nullptr)
         return 0.0f;
     double ph = t * std::exp2 ((double) octave) + (double) phase + extraPhase;
@@ -394,6 +418,11 @@ void SlotPreview::paint (juce::Graphics& g)
         paintGranular (g);
         return;
     }
+    if (view.vco)   // the chip waveform, no sculpting
+    {
+        paintContent (g);
+        return;
+    }
     if (! hasSculpt())
     {
         paintKeyMap (g);
@@ -591,7 +620,7 @@ void SlotPreview::paintContent (juce::Graphics& g)
     auto plot = area.reduced (12.0f, 12.0f);
     drawBackground (g, area, plot, 4);
 
-    if (view.table == nullptr)
+    if (view.table == nullptr && ! view.vco)
     {
         g.setColour (theme::textMuted);
         g.setFont (theme::font (12.0f, true));
@@ -599,7 +628,8 @@ void SlotPreview::paintContent (juce::Graphics& g)
         return;
     }
 
-    const auto& table = *view.table;
+    // (a VCO64 slot has no table: one frame, its values come from the chip model below)
+    const auto& table = view.table != nullptr ? *view.table : builtinWavetable (Waveform::Sine);
     const int frames = table.numFrames();
     const int numPoints = juce::jmax (48, (int) plot.getWidth() / 2);
 
@@ -626,6 +656,8 @@ void SlotPreview::paintContent (juce::Graphics& g)
     // One cycle of the slot itself (after its octave), starting at its phase offset
     auto slotValue = [&] (float idx, double t, double extra)
     {
+        if (view.vco)
+            return vco64::valueAt (view.vcoSet, t + extra, view.vcoWidth, view.displayHz());
         double ph = t + (double) view.phase + extra;
         return ui::sampleSlot (table, idx, ph - std::floor (ph), view.pulseWidth, view.analog, view.displayHz(), view.warp.active() ? &view.warp : nullptr) * view.displayScale();
     };
@@ -694,6 +726,11 @@ void SlotPreview::paintContent (juce::Graphics& g)
                                      + juce::String (juce::roundToInt (view.warp.amount[w] * 100.0f)) + " %", accent);
     if (view.pulseWidth > 0.0f)
         badges.emplace_back ("PW " + juce::String (juce::roundToInt (view.pulseWidth * 100.0f)) + " %", accent);
+    if (view.vco && (view.vcoSet.wave & kVco64Pulse) != 0)
+        badges.emplace_back ("PW " + juce::String (juce::roundToInt (view.vcoWidth * 100.0f)) + " %", accent);
+    if (view.vco && view.vcoSet.ring)
+        badges.emplace_back (view.vcoSet.ringFixed ? "RING " + juce::String (juce::roundToInt (view.vcoSet.ringHz)) + " HZ"
+                                                   : "RING " + juce::String (view.vcoSet.ringSemis, 1) + " ST", accent);
 
     constexpr float badgeH = 20.0f, badgeGap = 6.0f, rowGap = 4.0f;
     auto badgeWidth = [] (const juce::String& text)

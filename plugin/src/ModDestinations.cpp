@@ -53,6 +53,8 @@ Registry build() {
             add(slotId(o, s, "noise_tone"), menu, group, "Noise Tone", P::SlotNoiseTone, a, s);
             add(slotId(o, s, "fm_amount"), menu, group, "FM Amount", P::SlotFmAmount, a, s);
             add(slotId(o, s, "fm_feedback"), menu, group, "FM Feedback", P::SlotFmFeedback, a, s);
+            add(slotId(o, s, "vco64_ring_semis"), menu, group, "SID Ring Pitch", P::SlotVcoRing, a, s);
+            add(slotId(o, s, "vco64_ring_hz"), menu, group, "SID Ring Freq", P::SlotVcoRingHz, a, s);
             for (int k = 0; k < kNumFmOps; ++k)
                 add(fmOpId(slotKey(o, s), k, "level"), menu, group, "FM Op " + juce::String(k + 1) + " Level",
                     static_cast<P>(static_cast<int>(P::SlotFmLevel1) + k), a, s);

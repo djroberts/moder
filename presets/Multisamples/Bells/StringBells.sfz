@@ -1,0 +1,12 @@
+// Converted from StringBells.talsmpl (TAL-Sampler). One <group> per TAL sample layer; layers sound together.
+// TAL amp envelope, normalized 0..1 in TAL units (not converted): attack=0.0000 decay=0.0000 sustain=1.0000 release=0.7078
+
+<group> // layer A
+<region> sample=StringBells1.flac pitch_keycenter=48 lokey=0 hikey=54 offset=0 end=37095 loop_mode=no_loop
+<region> sample=StringBells2.flac pitch_keycenter=67 lokey=55 hikey=76 offset=0 end=7878 loop_mode=loop_continuous loop_start=3368 loop_end=7874 loop_crossfade=0.030000
+<region> sample=StringBells3.flac pitch_keycenter=84 lokey=77 hikey=127 offset=0 end=26414 loop_mode=no_loop
+
+<group> // layer B
+<region> sample=StringBells4.flac pitch_keycenter=48 lokey=0 hikey=54 offset=0 end=13653 loop_mode=loop_continuous loop_start=4195 loop_end=13649 loop_crossfade=0.030000
+<region> sample=StringBells5.flac pitch_keycenter=67 lokey=55 hikey=76 offset=0 end=36164 loop_mode=no_loop
+<region> sample=StringBells6.flac pitch_keycenter=84 lokey=77 hikey=127 offset=0 end=8365 loop_mode=loop_continuous loop_start=3969 loop_end=8361 loop_crossfade=0.030000

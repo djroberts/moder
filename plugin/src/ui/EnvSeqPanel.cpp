@@ -2,9 +2,11 @@
 
 #include "Theme.h"
 #include "moder/EnvSeq.h"
+#include "moder/Modulation.h"
 
 #include <cmath>
 #include <optional>
+#include <vector>
 
 namespace moder {
 
@@ -15,6 +17,19 @@ constexpr double kMinViewLen = 0.125, kMaxViewLen = static_cast<double>(kEnvSeqM
 juce::String unitFraction(int num, int den) {
     const int g = std::gcd(num, den);
     return juce::String(num / g) + "/" + juce::String(den / g);
+}
+
+// A position in beats as a note value of a whole (\"3/8\", \"1\", \"5/4\"); empty if no simple fraction fits.
+juce::String noteFraction(double beats) {
+    const double wholes = beats / 4.0;
+    for (int den : {1, 2, 4, 8, 16, 32, 64, 3, 6, 12, 24, 48, 96, 128, 192}) {
+        const double n = wholes * den;
+        if (std::abs(n - std::round(n)) < 1.0e-6) {
+            const int num = static_cast<int>(std::round(n));
+            return den == 1 || num % den == 0 ? juce::String(num / den) : unitFraction(num, den);
+        }
+    }
+    return {};
 }
 } // namespace
 
@@ -46,9 +61,11 @@ void EnvSeqEditor::timerCallback() {
     const int g = params::kEnvSeqGridSteps[static_cast<size_t>(juce::jlimit(0, static_cast<int>(params::kEnvSeqGridSteps.size()) - 1,
                                                                              juce::roundToInt(raw("grid"))))];
     const bool bi = raw("bipolar") > 0.5f, lp = raw("mode") > 0.5f;
+    const double sb = raw("sync") > 0.5f ? moder::lfoBeatsPerCycle(juce::roundToInt(raw("division"))) : 0.0;
     const float pos = processor.uiVoices().envSeqPos[static_cast<size_t>(index)].load(std::memory_order_relaxed);
-    if (g != gridSteps || bi != bipolar || lp != loop || std::abs(pos - playPos) > 1.0e-5f) {
+    if (g != gridSteps || sb != syncBeats || bi != bipolar || lp != loop || std::abs(pos - playPos) > 1.0e-5f) {
         gridSteps = g;
+        syncBeats = sb;
         bipolar = bi;
         loop = lp;
         playPos = pos;
@@ -407,30 +424,30 @@ void EnvSeqEditor::paint(juce::Graphics& g) {
     const int subs = gridSteps > 0 ? gridSteps : 4;
     const bool showSubs = unitPx / static_cast<float>(subs) >= 6.0f;
     const bool labelSubs = unitPx / static_cast<float>(subs) >= 34.0f;
-    g.setFont(theme::font(10.0f));
+    // X-axis labels (drawn after the clip is lifted, below the well): units, or note values when synced
+    struct AxisLabel { float x; juce::String text; bool strong; };
+    std::vector<AxisLabel> axisLabels;
+    auto label = [&](double pos, int k, int den) {
+        if (syncBeats > 0.0)
+            if (auto t = noteFraction(pos * syncBeats); t.isNotEmpty())
+                return t;
+        return k == 0 ? juce::String(juce::roundToInt(pos)) : unitFraction(k, den);
+    };
     for (int u = static_cast<int>(std::floor(v0)); u <= static_cast<int>(std::ceil(v1)); ++u) {
         if (showSubs)
             for (int k = 1; k < subs; ++k) {
                 const float x = xToPx(u + static_cast<double>(k) / subs);
                 g.setColour(theme::textMuted.withAlpha(0.08f));
                 g.drawVerticalLine(juce::roundToInt(x), p.getY(), p.getBottom());
-                if (labelSubs) {
-                    g.setColour(theme::textMuted.withAlpha(0.8f));
-                    g.drawText(unitFraction(k, subs), juce::Rectangle<float>(x - 20.0f, bounds.getBottom() + 2.0f, 40.0f, 14.0f),
-                               juce::Justification::centred);
-                }
+                if (labelSubs)
+                    axisLabels.push_back({x, label(u + static_cast<double>(k) / subs, k, subs), false});
             }
         if (u % unitEvery == 0) {
             const float x = xToPx(u);
             g.setColour(theme::textMuted.withAlpha(0.28f));
             g.drawVerticalLine(juce::roundToInt(x), p.getY(), p.getBottom());
-            if (u > 0) {
-                g.setColour(theme::text);
-                g.setFont(theme::font(10.5f, true));
-                g.drawText(juce::String(u), juce::Rectangle<float>(x - 20.0f, bounds.getBottom() + 2.0f, 40.0f, 14.0f),
-                           juce::Justification::centred);
-                g.setFont(theme::font(10.0f));
-            }
+            if (u > 0)
+                axisLabels.push_back({x, label(u, 0, 1), true});
         }
     }
 
@@ -540,6 +557,13 @@ void EnvSeqEditor::paint(juce::Graphics& g) {
         g.drawText(text, juce::Rectangle<float>(x, y, w, h), juce::Justification::centred);
     }
     g.restoreState();
+    for (const auto& l : axisLabels) {
+        if (l.x < bounds.getX() || l.x > bounds.getRight())
+            continue;
+        g.setColour(l.strong ? theme::text : theme::textMuted.withAlpha(0.8f));
+        g.setFont(theme::font(l.strong ? 10.5f : 10.0f, l.strong));
+        g.drawText(l.text, juce::Rectangle<float>(l.x - 20.0f, bounds.getBottom() + 2.0f, 40.0f, 14.0f), juce::Justification::centred);
+    }
 
     // Value scale on the left
     g.setColour(theme::textMuted);

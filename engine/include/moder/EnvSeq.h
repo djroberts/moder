@@ -17,7 +17,7 @@ namespace moder {
 // bottom of the drawing is -1, the middle 0). Stateless: the value is a function of the position, so voices
 // and displays agree.
 
-constexpr int kNumEnvSeqs = 3;
+constexpr int kNumEnvSeqs = 4;
 constexpr int kEnvSeqMaxPoints = 128;
 constexpr float kEnvSeqMaxLength = 256.0f; // units
 constexpr float kEnvSeqMinGap = 1.0f / 512.0f; // units between neighbouring points
@@ -62,13 +62,7 @@ struct EnvSeqSettings {
 };
 
 // The shape of a segment: 0..1 over t 0..1. curve 0 is a line; the bend is exponential, as a synth envelope's.
-inline float envSeqCurve(float t, float curve) noexcept {
-    t = std::clamp(t, 0.0f, 1.0f);
-    const float a = std::clamp(curve, -1.0f, 1.0f) * 12.0f;
-    if (std::abs(a) < 1.0e-3f)
-        return t;
-    return (std::exp(a * t) - 1.0f) / (std::exp(a) - 1.0f);
-}
+inline float envSeqCurve(float t, float curve) noexcept { return bentCurve(t, curve); }
 
 // Length in units: the last point's x (at least kEnvSeqMinGap).
 inline double envSeqLength(const EnvSeqShape& s) noexcept {

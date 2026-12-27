@@ -97,13 +97,13 @@ private:
     std::unique_ptr<moder::TabBar> voiceTabs_; // Voice lanes | Buses
     std::unique_ptr<moder::VoicingPanel> voicing_;  // header: Poly / Mono / Legato, glide
     std::unique_ptr<moder::Knob> mainVolume_, mainPan_; // header, top right: mirrors of the Main bus knobs
-    std::array<std::unique_ptr<moder::ModSeqPanel>, params::kNumModSeqs> modSeqs_; // mod sequencers (mod sources Mod Seq 1..3)
+    std::array<std::unique_ptr<moder::ModSeqPanel>, params::kNumModSeqs> modSeqs_; // mod sequencers (mod sources Mod Seq 1..4)
     std::array<std::unique_ptr<moder::PatternBar>, params::kNumModSeqs> modSeqPatterns_; // in the title row
     std::array<std::unique_ptr<moder::ArpSeqPanel>, params::kNumArpSeqs> arpSeqs_; // arp sequencers
     std::array<std::unique_ptr<moder::PatternBar>, params::kNumArpSeqs> arpSeqPatterns_;
     std::array<std::unique_ptr<moder::EnvSeqPanel>, params::kNumEnvSeqs> envSeqs_; // envelope sequencers
     std::array<std::unique_ptr<moder::PatternBar>, params::kNumEnvSeqs> envSeqPatterns_;
-    // The bottom band's tabs: MOD 1..3 (mod sequencers), then ARP 1..3 (arp sequencers)
+    // The bottom band's tabs: MOD 1..4 (mod sequencers), then ARP 1..4 (arp sequencers)
     std::unique_ptr<moder::TabBar> modSeqTabs_;
     std::unique_ptr<moder::ModSourceHandle> modSeqHandle_;
     void showStepPage(int page);

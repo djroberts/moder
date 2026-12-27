@@ -23,6 +23,42 @@ constexpr double kMin = 0.025;            // Q = 40 at full resonance
 
 double resonantK(double base, double res) { return base + (kMin - base) * res; }
 
+// Chip filter (see FilterSlot::sidTick). w0 per 1 MHz cycle -> Hz: w0 * 1e6 / 2pi (the integrators shift by 17 bits).
+constexpr double kSidW0ToHz = 1.0e6 / (131072.0 * 2.0 * kPi);
+struct SidTables {
+    std::array<double, 2048> w0_6581{}; // w0 (x 2^17) for each cutoff register value, through the 6581's DAC + tanh
+    std::array<double, 2048> hull{};    // its running maximum (the DAC isn't monotonic): what a requested Hz looks up
+};
+const SidTables& sidTables() {
+    static const SidTables t = [] {
+        SidTables r;
+        constexpr int bitval[11] = {0x20, 0x2f, 0x52, 0x9c, 0x12b, 0x243, 0x463, 0x880, 0x107b, 0x1ff4, 0x3df3};
+        const double scale = (1.048576 / 8.0) * 2.0 * kPi * 12000.0;
+        constexpr double base = 250.0; // Filter64's default curve (fc_base_6581, no offset)
+        double top = 0.0;
+        for (int fc = 0; fc < 2048; ++fc) {
+            int sum = 1 << 3;
+            for (int bit = 0; bit < 11; ++bit)
+                if ((fc >> bit) & 1)
+                    sum += bitval[bit];
+            const double x = std::clamp(static_cast<double>(sum >> 4) - 0x600, -1023.0, 1023.0);
+            const double tanhVal = scale * std::tanh(std::floor(std::abs(x)) / 350.0) * (x < 0 ? -1.0 : 1.0);
+            r.w0_6581[static_cast<size_t>(fc)] = base / 8.0 + scale + tanhVal;
+            top = std::max(top, r.w0_6581[static_cast<size_t>(fc)]);
+            r.hull[static_cast<size_t>(fc)] = top;
+        }
+        return r;
+    }();
+    return t;
+}
+// Resonance 0..1 -> the register 0..15, between its table entries
+double sidInvQ(bool is6581, double res) {
+    const double reg = std::clamp(res, 0.0, 1.0) * 15.0;
+    auto at = [&](int r) { return is6581 ? 1.0 / (0.707 + r / 2.4) : std::pow(2.0, (4.0 - r) / 4.0); };
+    const int lo = std::min(14, static_cast<int>(reg));
+    return 1024.0 * (at(lo) + (at(lo + 1) - at(lo)) * (reg - lo));
+}
+
 // JP ladders
 constexpr double jp4MaxK = 4.4, jp8MaxK = 3.9; // > 4 self-oscillates
 // JP-6 sections: both resonate, from Butterworth-ish damping down to Q ~ 8
@@ -493,6 +529,23 @@ void FilterSlot::updateCoefficients(int type, double cutoffHz, double res) noexc
     case FilterSampleHold: shInc_ = std::min(1.0, cutoffHz / fs_); break;
     default: break;
     }
+    if (isSid(type)) {
+        const bool is6581 = type <= FilterSid6581Hp;
+        const double want = cutoffHz / kSidW0ToHz;
+        double w0 = 0.0;
+        if (is6581) { // the register whose curve reaches the wanted cutoff, then what the chip really plays there
+            const auto& t = sidTables();
+            const auto it = std::lower_bound(t.hull.begin(), t.hull.end(), want);
+            const auto fc = static_cast<size_t>(std::clamp<std::ptrdiff_t>(it - t.hull.begin(), 1, 2047));
+            const double h0 = t.hull[fc - 1], h1 = t.hull[fc];
+            const double f = h1 > h0 ? std::clamp((want - h0) / (h1 - h0), 0.0, 1.0) : 0.0;
+            w0 = t.w0_6581[fc - 1] + (t.w0_6581[fc] - t.w0_6581[fc - 1]) * f;
+        } else {
+            w0 = std::min(want, 5.0 * 2047.0); // 8580: 5 x the register (up to ~12.4 kHz)
+        }
+        sidW0_ = w0 / 131072.0;
+        sidInvQ_ = sidInvQ(is6581, res);
+    }
 }
 
 double FilterSlot::nextNoise() noexcept {
@@ -591,8 +644,32 @@ double FilterSlot::tick(Chan& c, int channel, double x, int type) noexcept {
     case FilterFormantI:
     case FilterFormantU:
     case FilterSampleHold: return miscTick(c, x, type);
+    case FilterSid6581Lp:
+    case FilterSid6581Bp:
+    case FilterSid6581Hp:
+    case FilterSid8580Lp:
+    case FilterSid8580Bp:
+    case FilterSid8580Hp: return sidTick(c, x, type);
     default: return x;
     }
+}
+
+// The chip filter, as hellkitty's Filter64 (sidnificant/filter.h, after reDIP-SID by Dag Lem): two integrators
+// and the summing stage, clocked at 1 MHz (several cycles per sample), in units where the pass band is 1.
+double FilterSlot::sidTick(Chan& c, double x, int type) noexcept {
+    c.sidClock += 1.0e6 / rate_;
+    while (c.sidClock >= 1.0) {
+        c.sidClock -= 1.0;
+        c.sidLp -= sidW0_ * c.sidBp;
+        c.sidBp -= sidW0_ * c.sidHp;
+        c.sidHp = (-(c.sidLp * 128.0 + x) * 8.0 + sidInvQ_ * c.sidBp) / 1024.0;
+    }
+    // The node, gained so the pass band is 1 (the chip's LP settles at -x / 128), then the mixer's clip: 8x the
+    // full-scale voice (+18 dB; the 6581's mixer sits off centre by its DC bias, so it clips one side first)
+    const int mode = (type - FilterSid6581Lp) % 3;
+    const double node = mode == 0 ? c.sidLp : mode == 1 ? c.sidBp : c.sidHp;
+    const double bias = type <= FilterSid6581Hp ? -0.111 : 0.0;
+    return std::clamp(-128.0 * node + bias, -8.0, 8.0) - bias;
 }
 
 double FilterSlot::combTick(Chan& c, int channel, double x, int type) noexcept {

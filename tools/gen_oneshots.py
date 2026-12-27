@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Generate original one-shot samples for wave sequencing (stdlib only, deterministic).
 
-Writes 48 kHz 24-bit mono WAVs plus one .sfz per sound into presets/Multisamples/OneShots/:
+Writes 48 kHz 24-bit mono WAVs plus one .sfz per sound into presets/OneShots/:
   Pitched/  key-tracked, root C4 (MIDI 60, 261.63 Hz)
   Fixed/    pitch_keytrack=0, same sound on every key (percussive steps)
 
@@ -703,7 +703,7 @@ def name_of(fn):
 
 
 def main():
-    root = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).resolve().parent.parent / "presets/Multisamples/OneShots"
+    root = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).resolve().parent.parent / "presets/OneShots"
     for sub, fns, keytrack in (("Pitched", PITCHED, True), ("Fixed", FIXED, False)):
         d = root / sub
         d.mkdir(parents=True, exist_ok=True)

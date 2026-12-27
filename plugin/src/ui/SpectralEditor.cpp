@@ -1338,9 +1338,11 @@ void SpectralEditorPanel::loadMenu()
             menu.addItem ((int) targets->size(), f.getFileNameWithoutExtension());
         }
     };
-    juce::PopupMenu menu, ms, samples, user;
+    juce::PopupMenu menu, ms, shots, samples, user;
     if (const auto root = ModerProcessor::multisampleRoot(); root.isDirectory())
         addTree (ms, root, "*.sfz;*.SFZ", 0);
+    if (const auto root = ModerProcessor::oneShotRoot(); root.isDirectory())
+        addTree (shots, root, "*.sfz;*.SFZ", 0);
     if (const auto root = ModerProcessor::presetRoot().getChildFile ("Samples"); root.isDirectory())
         addTree (samples, root, "*.wav;*.aif;*.aiff;*.flac;*.ogg", 0);
     const auto userRoot = juce::SharedResourcePointer<DxLibrary>()->sampleFolder();   // Settings: the extra sample folder
@@ -1348,6 +1350,8 @@ void SpectralEditorPanel::loadMenu()
         addTree (user, userRoot, "*.wav;*.wave;*.aif;*.aiff;*.flac;*.ogg;*.sfz", 0);
     if (ms.getNumItems() > 0)
         menu.addSubMenu ("Multisamples", ms);
+    if (shots.getNumItems() > 0)
+        menu.addSubMenu ("OneShots", shots);
     if (samples.getNumItems() > 0)
         menu.addSubMenu ("Samples", samples);
     if (user.getNumItems() > 0)

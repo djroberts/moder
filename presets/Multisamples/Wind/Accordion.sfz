@@ -1,0 +1,11 @@
+// Converted from Accordion.talsmpl (TAL-Sampler). One <group> per TAL sample layer; layers sound together.
+// TAL amp envelope, normalized 0..1 in TAL units (not converted): attack=0.0703 decay=0.0000 sustain=1.0000 release=0.1556
+
+<group> // layer A
+<region> sample=Accordion_S1.flac pitch_keycenter=60 lokey=0 hikey=127 offset=0 end=8191 loop_mode=loop_continuous loop_start=1575 loop_end=8122 loop_crossfade=0.011757
+
+<group> // layer B
+<region> sample=Accordion_S2.flac pitch_keycenter=72 lokey=0 hikey=127 offset=0 end=8191 loop_mode=loop_continuous loop_start=989 loop_end=7899 loop_crossfade=0.006204
+
+<group> // layer C
+<region> sample=Accordion_S1.flac pitch_keycenter=60 lokey=0 hikey=127 offset=0 end=8191 loop_mode=no_loop

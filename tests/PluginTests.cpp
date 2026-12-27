@@ -449,10 +449,21 @@ int main() {
         CHECK(juce::roundToInt(r.granularValue(0, params::GrScan)) == 0, "reset");
     }
 
+    std::puts("stored paths: the one-shots moved from Multisamples/OneShots to OneShots, old states still resolve");
+    {
+        const auto old = ModerProcessor::resolveStoredPath("@presets/Multisamples/OneShots/Fixed/Kick.sfz");
+        CHECK(old == ModerProcessor::oneShotRoot().getChildFile("Fixed/Kick.sfz"), "old one-shot path maps to %s",
+              old.getFullPathName().toRawUTF8());
+        const auto file = ModerProcessor::oneShotRoot().getChildFile("Pitched/Piano.sfz");
+        CHECK(ModerProcessor::resolveStoredPath(ModerProcessor::storedPath(file)) == file, "one-shot path round-trips");
+        const auto ms = ModerProcessor::multisampleRoot().getChildFile("Pads/SlowTide.sfz");
+        CHECK(ModerProcessor::resolveStoredPath(ModerProcessor::storedPath(ms)) == ms, "multisample paths unchanged");
+    }
+
     std::puts("wavechain slot: sounds load, steps play, edits and the chain survive the state, the editor draws");
     {
         using K = ModerProcessor::SourceKind;
-        const auto shots = juce::File(MODER_TEST_PRESETS_DIR).getChildFile("Multisamples/OneShots");
+        const auto shots = juce::File(MODER_TEST_PRESETS_DIR).getChildFile("OneShots");
         auto mp = std::make_unique<ModerProcessor>();
         auto& m = *mp;
         m.setRateAndBufferSizeDetails(48000.0, kBlock);
@@ -1750,6 +1761,11 @@ int main() {
         s.setModSeqPattern(0, 5, steps);
         s.setModSeqStep(2, 15, 0, 0.0f);
         CHECK(s.modSeqPattern(0, 5)[3] == 0.25f && s.modSeqPattern(0, 4) == ModerProcessor::defaultModSeqPattern(), "edit one pattern");
+        steps.shapes[2] = moder::ModSeqShape::RampDown;
+        steps.widths[2] = 0.5f;
+        steps.curves[2] = 0.25f;
+        s.setModSeqPattern(0, 5, steps);
+        CHECK(s.modSeqPattern(0, 5) == steps, "shape, width, curve");
 
         s.selectModSeqPattern(1, 7);
         CHECK(s.modSeqPatternIndex(1) == 7, "select by parameter: %d", s.modSeqPatternIndex(1));

@@ -20,7 +20,7 @@ namespace moder {
 // The timing (length, free rate or a tempo division per step, swing, free-running or retriggered) works as
 // the mod sequencer's.
 
-constexpr int kNumArpSeqs = 3;
+constexpr int kNumArpSeqs = 4;
 constexpr int kArpSeqMaxSteps = kModSeqMaxSteps;
 constexpr int kArpSeqRange = 24;    // semitones either side of the key
 constexpr int kArpSeqRest = -128;   // a step that plays nothing

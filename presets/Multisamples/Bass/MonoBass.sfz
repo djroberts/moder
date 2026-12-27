@@ -1,0 +1,12 @@
+// Converted from MonoBass.talsmpl (TAL-Sampler). One <group> per TAL sample layer; layers sound together.
+// TAL amp envelope, normalized 0..1 in TAL units (not converted): attack=0.0000 decay=0.0000 sustain=1.0000 release=0.2610
+
+<group> // layer A
+<region> sample=MonoBass_S1.flac pitch_keycenter=42 lokey=0 hikey=47 offset=0 end=176383 loop_mode=no_loop
+<region> sample=MonoBass_S2.flac pitch_keycenter=48 lokey=48 hikey=53 offset=0 end=129827 loop_mode=no_loop
+<region> sample=MonoBass_S3.flac pitch_keycenter=54 lokey=54 hikey=59 offset=0 end=117003 loop_mode=no_loop
+<region> sample=MonoBass_S4.flac pitch_keycenter=60 lokey=60 hikey=65 offset=0 end=111908 loop_mode=no_loop
+<region> sample=MonoBass_S5.flac pitch_keycenter=66 lokey=66 hikey=71 offset=0 end=116124 loop_mode=no_loop
+<region> sample=MonoBass_S6.flac pitch_keycenter=72 lokey=72 hikey=77 offset=0 end=123327 loop_mode=no_loop
+<region> sample=MonoBass_S7.flac pitch_keycenter=78 lokey=78 hikey=83 offset=0 end=116827 loop_mode=no_loop
+<region> sample=MonoBass_S8.flac pitch_keycenter=84 lokey=84 hikey=127 offset=0 end=105408 loop_mode=no_loop

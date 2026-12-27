@@ -192,6 +192,21 @@ public:
                 sub.addItem (idx + 1, choices[idx]);
             root->addSubMenu (g.first, std::move (sub));
         }
+        bindById();
+    }
+
+    /** Flat list in a custom display order (choice indices); ids stay index + 1. */
+    void setOrder (const std::vector<int>& order)
+    {
+        attachment.reset();
+        clear (juce::dontSendNotification);
+        for (int idx : order)
+            addItem (choices[idx], idx + 1);
+        bindById();
+    }
+
+    void bindById()
+    {
         if (param == nullptr)
             return;
         idAttachment = std::make_unique<juce::ParameterAttachment> (*param, [this] (float v)
@@ -322,13 +337,15 @@ private:
     std::unique_ptr<juce::ParameterAttachment> attachment;
 };
 
-/** Pill button showing the chosen source with a chevron (opens the preset browser). */
-class SourcePill final : public juce::Component
+/** Pill button showing the chosen source with a chevron (opens the preset browser).
+    With onStep set, ‹ › arrows before the chevron step to the previous / next source (-1 / +1). */
+class SourcePill final : public juce::Component, public juce::SettableTooltipClient
 {
 public:
     explicit SourcePill (juce::Colour c) : accent (c) { setMouseCursor (juce::MouseCursor::PointingHandCursor); }
 
     std::function<void()> onClick;
+    std::function<void (int)> onStep;
 
     void setText (const juce::String& main, const juce::String& placeholderIfEmpty)
     {
@@ -370,23 +387,71 @@ public:
         chevron.lineTo (cx + 3.5f, cy - 1.5f);
         g.strokePath (chevron, { 1.6f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded });
 
+        if (onStep)
+        {
+            for (int dir : { -1, 1 })
+            {
+                const auto a = stepArea (dir);
+                if (hoveredStep == dir)
+                {
+                    g.setColour (accent.withAlpha (0.15f));
+                    g.fillRoundedRectangle (a.reduced (1.0f, 4.0f), 4.0f);
+                }
+                const float ax = a.getCentreX(), ay = a.getCentreY();
+                juce::Path arrow;
+                arrow.startNewSubPath (ax + 1.5f * (float) -dir, ay - 3.5f);
+                arrow.lineTo (ax - 2.0f * (float) -dir, ay);
+                arrow.lineTo (ax + 1.5f * (float) -dir, ay + 3.5f);
+                g.setColour (accent);
+                g.strokePath (arrow, { 1.6f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded });
+            }
+            r.removeFromRight (2.0f * kStepWidth);
+        }
+
         g.setColour (isPlaceholder ? theme::textMuted : theme::textStrong);
         g.setFont (theme::font (12.0f, true));
         g.drawFittedText (text, r.toNearestInt(), juce::Justification::centredLeft, 1, 0.8f);
     }
 
     void mouseEnter (const juce::MouseEvent&) override { repaint(); }
-    void mouseExit (const juce::MouseEvent&) override { repaint(); }
+    void mouseExit (const juce::MouseEvent&) override { hoveredStep = 0; repaint(); }
+    void mouseMove (const juce::MouseEvent& e) override
+    {
+        const int h = stepAt (e.position);
+        if (h != hoveredStep) { hoveredStep = h; repaint(); }
+    }
     void mouseUp (const juce::MouseEvent& e) override
     {
-        if (onClick && getLocalBounds().contains (e.getPosition()))
+        if (! getLocalBounds().contains (e.getPosition()))
+            return;
+        if (const int dir = stepAt (e.position); dir != 0)
+            onStep (dir);
+        else if (onClick)
             onClick();
     }
 
 private:
+    static constexpr float kStepWidth = 20.0f;
+
+    /** The ‹ (dir -1) and › (dir +1) hit areas, left of the chevron. */
+    juce::Rectangle<float> stepArea (int dir) const
+    {
+        auto r = getLocalBounds().toFloat().reduced (1.0f);
+        r.removeFromRight (24.0f);   // chevron
+        auto next = r.removeFromRight (kStepWidth);
+        return dir > 0 ? next : r.removeFromRight (kStepWidth);
+    }
+    int stepAt (juce::Point<float> p) const
+    {
+        if (! onStep)
+            return 0;
+        return stepArea (-1).contains (p) ? -1 : stepArea (1).contains (p) ? 1 : 0;
+    }
+
     juce::Colour accent;
     juce::String text;
     bool isPlaceholder = true;
+    int hoveredStep = 0;
 };
 
 } // namespace moder

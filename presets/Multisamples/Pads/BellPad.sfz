@@ -1,0 +1,16 @@
+// Converted from BellPad.talsmpl (TAL-Sampler). One <group> per TAL sample layer; layers sound together.
+// TAL amp envelope, normalized 0..1 in TAL units (not converted): attack=0.0000 decay=0.0000 sustain=1.0000 release=0.7128
+
+<group> // layer A
+<region> sample=BellPad1.flac pitch_keycenter=36 lokey=0 hikey=43 offset=0 end=338652 loop_mode=loop_continuous loop_start=169327 loop_end=338652
+<region> sample=BellPad2.flac pitch_keycenter=48 lokey=44 hikey=58 offset=0 end=338652 loop_mode=loop_continuous loop_start=169327 loop_end=338652
+<region> sample=BellPad3.flac pitch_keycenter=60 lokey=59 hikey=72 offset=0 end=338652 loop_mode=loop_continuous loop_start=169327 loop_end=338652
+<region> sample=BellPad4.flac pitch_keycenter=72 lokey=73 hikey=85 offset=0 end=338652 loop_mode=loop_continuous loop_start=169327 loop_end=338652
+<region> sample=BellPad5.flac pitch_keycenter=84 lokey=86 hikey=127 offset=0 end=338652 loop_mode=loop_continuous loop_start=169327 loop_end=338652
+
+<group> // layer B
+<region> sample=BellPad6.flac pitch_keycenter=36 lokey=0 hikey=43 offset=0 end=338652 loop_mode=loop_continuous loop_start=169327 loop_end=338652
+<region> sample=BellPad7.flac pitch_keycenter=48 lokey=44 hikey=58 offset=0 end=338652 loop_mode=loop_continuous loop_start=169327 loop_end=338652
+<region> sample=BellPad8.flac pitch_keycenter=60 lokey=59 hikey=72 offset=0 end=338652 loop_mode=loop_continuous loop_start=169327 loop_end=338652
+<region> sample=BellPad9.flac pitch_keycenter=72 lokey=73 hikey=85 offset=0 end=338652 loop_mode=loop_continuous loop_start=169327 loop_end=338652
+<region> sample=BellPad10.flac pitch_keycenter=84 lokey=86 hikey=127 offset=0 end=338652 loop_mode=loop_continuous loop_start=169327 loop_end=338652

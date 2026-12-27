@@ -1,0 +1,14 @@
+// Converted from Reel to Reel Tape Piano.dspreset (DecentSampler), "stable" tape group (the preset's default Warble knob picks warble).
+// Shimmer/hiss groups omitted: their samples are not in the source folder.
+
+<global> ampeg_attack=0.002 ampeg_release=0.430
+
+<group> volume=12.041 pan=40
+<region> sample=PianoTk2Stable-21.flac pitch_keycenter=21 lokey=21 hikey=21 offset=0 loop_mode=no_loop
+<region> sample=PianoTk2Stable-33.flac pitch_keycenter=33 lokey=21 hikey=33 offset=0 loop_mode=no_loop
+<region> sample=PianoTk2Stable-45.flac pitch_keycenter=45 lokey=21 hikey=45 offset=0 loop_mode=no_loop
+<region> sample=PianoTk2Stable-57.flac pitch_keycenter=57 lokey=46 hikey=57 offset=0 loop_mode=no_loop
+<region> sample=PianoTk2Stable-69.flac pitch_keycenter=69 lokey=58 hikey=69 offset=0 loop_mode=no_loop
+<region> sample=PianoTk2Stable-77.flac pitch_keycenter=77 lokey=70 hikey=77 offset=0 loop_mode=no_loop
+<region> sample=PianoTk2Stable-89.flac pitch_keycenter=89 lokey=78 hikey=89 offset=0 loop_mode=no_loop
+<region> sample=PianoTk2Stable-96.flac pitch_keycenter=96 lokey=90 hikey=108 offset=0 loop_mode=no_loop

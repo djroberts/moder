@@ -25,6 +25,7 @@ struct OscillatorParameters {
     int semitones = 0;      // -12..12 ("step")
     float fineCents = 0.0f; // -100..100
     float level = 1.0f;     // linear, after the oscillator's path
+    bool muted = false;     // mute / solo (not a sound parameter: set by the host)
     GeneratorSlots slots{};
     PathParameters path;    // fed by the slots (each picks its lanes)
     std::uint8_t lanes = 1; // the voice lanes this oscillator feeds (bit l = lane l; 0 = none)
@@ -104,6 +105,10 @@ struct VoiceChunk {
     std::array<double, kNumEnvSeqs> envSeqFreePos{};   // free-running envelope sequencers: position in units
     float modWheel = 0.0f, aftertouch = 0.0f;
     std::array<ArpSeqOutput, kNumArpSeqs> arpSeq{}; // the arp sequencers: gate, transposition, arp note (global)
+    // VCO64 arps: the held keys, low to high (none: no key held), and the voice that plays them (the oldest held)
+    std::array<int, kMaxArpNotes> chord{};
+    int chordCount = 0;
+    const void* chordVoice = nullptr;
 };
 
 class Voice {
@@ -133,6 +138,11 @@ public:
                const StartOptions& options) noexcept;
     // Current (gliding) pitch in notes.
     float pitchNote() const noexcept { return static_cast<float>(pitch_); }
+    // VCO64 arps: take over another voice's (see SlotOscillator::adoptArp).
+    void adoptArp(const Voice& from) noexcept {
+        for (size_t o = 0; o < osc_.size(); ++o)
+            osc_[o].adoptArp(from.osc_[o]);
+    }
     void release() noexcept {
         released_ = true;
         env_.noteOff();
@@ -298,7 +308,7 @@ public:
 
     void setParameters(const SynthParameters& p) noexcept;
     // Swaps one mod sequencer's steps between setParameters calls (a pattern change mid-block).
-    void setModSeqSteps(int modSeq, const std::array<float, kModSeqMaxSteps>& steps) noexcept {
+    void setModSeqSteps(int modSeq, const ModSeqPattern& steps) noexcept {
         if (modSeq >= 0 && modSeq < kNumModSeqs)
             params_.modSeq[static_cast<size_t>(modSeq)].steps = steps;
     }
@@ -358,6 +368,16 @@ private:
     int heldCount_ = 0;
     Voice* monoVoice_ = nullptr;
     float lastNote_ = -1.0f; // the previous note, glide source
+
+    // VCO64 arps (as VCO64Arp latches): the chord. A key pressed while none is held starts a new one; a key pressed
+    // while others are held drops the latched notes whose keys are up, then joins. Releasing a key keeps it.
+    std::array<bool, 128> pressed_{};
+    int pressedCount_ = 0;
+    std::array<int, kMaxArpNotes> latch_{};
+    int latchCount_ = 0;
+    Voice* arpVoice_ = nullptr; // the voice playing the arps: the oldest held one of the chord (none held: the last)
+    void latchNote(int note) noexcept;
+    void updateArpVoice(VoiceChunk& chunk) noexcept;
     void snapSmoothing() noexcept;
     void updateCurveTables() noexcept;
     void buildModPlan() noexcept;

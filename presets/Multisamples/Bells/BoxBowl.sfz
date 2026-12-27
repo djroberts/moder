@@ -1,0 +1,8 @@
+// Converted from BoxBowl.talsmpl (TAL-Sampler). One <group> per TAL sample layer; layers sound together.
+// TAL amp envelope, normalized 0..1 in TAL units (not converted): attack=0.0000 decay=1.0000 sustain=0.0000 release=0.6475
+
+<group> // layer A
+<region> sample=BoxBowl_S1.flac pitch_keycenter=60 lokey=0 hikey=127 offset=0 end=16383 loop_mode=loop_continuous loop_start=11712 loop_end=16096 loop_crossfade=0.007873
+
+<group> // layer B
+<region> sample=BoxBowl_S2.flac pitch_keycenter=60 lokey=0 hikey=127 offset=0 end=13723 loop_mode=no_loop

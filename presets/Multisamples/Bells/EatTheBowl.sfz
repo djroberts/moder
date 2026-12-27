@@ -1,0 +1,5 @@
+// Converted from EatTheBowl.talsmpl (TAL-Sampler). One <group> per TAL sample layer; layers sound together.
+// TAL amp envelope, normalized 0..1 in TAL units (not converted): attack=0.0000 decay=0.4217 sustain=0.0000 release=0.6726
+
+<group> // layer A
+<region> sample=EatTheBowl_S1.flac pitch_keycenter=60 lokey=0 hikey=127 offset=0 end=16383 loop_mode=loop_continuous loop_start=12993 loop_end=14915 loop_crossfade=0.069056

@@ -165,6 +165,20 @@ SlotCard::SlotCard (ModerProcessor& p, int s)
                 ui::slotAccent (s), "Routing presets: fill the matrix with a classic six-operator algorithm, then edit it freely"),
       fmAmount (p.state(), params::keyId (s, "fm_amount"), "Amount", ui::slotAccent (s)),
       fmFeedback (p.state(), params::keyId (s, "fm_feedback"), "Feedback", ui::slotAccent (s)),
+      vcoWave (p.state(), params::keyId (s, "vco64_wave"), ui::slotAccent (s),
+               "Chip waveform: triangle, saw, pulse, or a combination (the chip ANDs them: thin, nasal, metallic tones)"),
+      vcoRingMode (p.state(), params::keyId (s, "vco64_ring_mode"), ui::slotAccent (s),
+                   "Ring pitch: Track = an interval above the played note (same timbre on every key); "
+                   "Fixed = one frequency whatever the note, like SID with its ring input unpatched (clangy, changes per key)"),
+      vcoRingSemis (p.state(), params::keyId (s, "vco64_ring_semis"), "Ring", ui::slotAccent (s)),
+      vcoRingHz (p.state(), params::keyId (s, "vco64_ring_hz"), "Ring Hz", ui::slotAccent (s)),
+      vcoVoices (p.state(), params::keyId (s, "vco64_voices"), "Voices", theme::unison),
+      vcoDetune (p.state(), params::keyId (s, "vco64_detune"), "Detune", theme::unison),
+      vcoArp (p.state(), params::keyId (s, "vco64_arp"), theme::unison,
+              "Arpeggiator: the held notes, low to high, played one after another by one voice (Up, Down or Ping-Pong); "
+              "a single note just plays"),
+      vcoArpSpeed (p.state(), params::keyId (s, "vco64_arp_speed"), "Speed", theme::unison),
+      vcoTable (p, s, ui::slotAccent (s)),
       fmTabs (juce::StringArray { "OPERATOR", "UNISON" }, { ui::slotAccent (s), theme::unison }),
       groupTabs (juce::StringArray { "UNISON", "WARP" }, { theme::unison, ui::slotAccent (s) }),
       noiseTabs (juce::StringArray { "SPECTRUM", "WARP" }, { ui::slotAccent (s), ui::slotAccent (s) }),
@@ -172,6 +186,9 @@ SlotCard::SlotCard (ModerProcessor& p, int s)
                   "Oversampling while a warp is on: higher = less aliasing, more CPU (every unison / stack voice of this slot). "
                   "Auto picks it from the pitch played: low notes need far less than high ones")
 {
+    type.setOrder ({ params::TypeOff, params::TypeBasic, params::TypeWaveform, params::TypeWavetable, params::TypeFm,
+                     params::TypeMultisample, params::TypeVco64, params::TypeNoise, params::TypeWaveChain,
+                     params::TypeGranular, params::TypeSpectral, params::TypeCustom });
     addAndMakeVisible (groupTabs);
     addChildComponent (noiseTabs);
     addChildComponent (oversample);
@@ -235,10 +252,33 @@ SlotCard::SlotCard (ModerProcessor& p, int s)
         if (fmView != nullptr)
             fmView->refresh();
     };
+    addChildComponent (vcoWave);
+    addChildComponent (vcoRingSemis);
+    addChildComponent (vcoRingHz);
+    addChildComponent (vcoRingMode);
+    vcoRingHz.slider.setTooltip ("Ring frequency (Fixed mode): the ring oscillator's pitch in Hz, the same for every note. "
+                                 "Mod matrix destination: sweep it for ring-mod zaps");
+    addChildComponent (vcoVoices);
+    addChildComponent (vcoDetune);
+    addChildComponent (vcoArp);
+    addChildComponent (vcoArpSpeed);
+    addChildComponent (vcoTable);
+    vcoArpSpeed.slider.setTooltip ("Arp speed: notes per second (0.5 .. 128 Hz; the fast end is the classic C64 chord shimmer)");
+    vcoVoices.slider.setTooltip ("Unison as on SID: 1 = the voice alone, 2 = plus a copy detuned up, 3 = plus one detuned down");
+    vcoDetune.slider.setTooltip ("Unison detune: how far the copies sit above / below the voice (0 .. 100 cents)");
+    vcoRing.setColour (juce::ToggleButton::tickColourId, ui::slotAccent (s));
+    vcoRing.setTooltip ("Ring modulation: the waveform is flipped by a second oscillator at the Ring pitch above the note "
+                        "(the chip's triangle ring mod; SID applies it to saw and pulse too)");
+    vcoRingAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (p.state(), params::keyId (s, "vco64_ring"), vcoRing);
+    addChildComponent (vcoRing);
+    vcoRingSemis.slider.setTooltip ("Ring pitch (Track mode): the ring oscillator's interval above the played note, in semitones. "
+                                    "Mod matrix destination: sweep it for ring-mod zaps");
     fmAmount.slider.setTooltip ("FM amount: scales every modulator at once (overall brightness). Mod matrix destination, e.g. velocity or an envelope");
     fmFeedback.slider.setTooltip ("Feedback: scales every self-feedback (the matrix diagonal): adds harmonics, towards a saw, then noise");
 
     source.onClick = [this] { showSourceMenu(); };
+    source.onStep = [this] (int dir) { stepSource (dir); };
+    source.setTooltip ("Click to choose a source; the arrows step to the previous / next one in the library");
     pan.slider.setTooltip ("Stereo position of this slot (equal power); unison spread is applied around it");
     octave.slider.setTooltip ("Slot octave: plays at 2^octave times the oscillator pitch, locked to the shared phase");
     semitones.slider.setTooltip ("Slot semitones above the octave, in just intonation (exact ratios, so the slot stays phase-locked to the others)");
@@ -378,19 +418,32 @@ void SlotCard::refresh()
         const bool isSpec = t == params::TypeSpectral;
         const bool isChain = t == params::TypeWaveChain;
         const bool isGrain = t == params::TypeGranular;
-        phase.setVisible (! isNoise && ! isFm && ! isMs && ! isSpec && ! isChain && ! isGrain);
+        const bool isVco = t == params::TypeVco64;
+        vcoWave.setVisible (isVco);
+        vcoRing.setVisible (isVco);
+        shownRingFixed = juce::roundToInt (raw (processor, params::keyId (slot, "vco64_ring_mode"))) == 1;
+        vcoRingMode.setVisible (isVco);
+        vcoRingSemis.setVisible (isVco && ! shownRingFixed);
+        vcoRingHz.setVisible (isVco && shownRingFixed);
+        vcoVoices.setVisible (isVco);
+        vcoDetune.setVisible (isVco);
+        vcoArp.setVisible (isVco);
+        vcoArpSpeed.setVisible (isVco);
+        vcoTable.setVisible (isVco);
+        phase.setVisible (! isNoise && ! isFm && ! isMs && ! isSpec && ! isChain && ! isGrain && ! isVco);
         octave.slider.setTooltip (isNoise ? "Noise rate in octaves, on top of Key Track (plain steps, no phase lock: noise has its own clock)"
                                   : isFm  ? "Octave of the FM slot: every operator's ratio is relative to this pitch"
                                   : isMs  ? "Multisample octave: transposes the samples, and picks the regions for the transposed note"
                                   : isSpec ? "Spectral octave: transposes the resynthesis (with Key Trk), and picks the .sfz zone for the transposed note"
                                   : isChain ? "WaveChain octave: transposes the key-tracked steps (fixed-pitch steps stay where they are)"
                                   : isGrain ? "Granular octave: transposes the grains (with Key Trk) and, in Pitch mode, their emission rate"
+                                  : isVco ? "SID octave: locked to the shared phase like the other slots (the arp, table semitone steps and detuned voices run free)"
                                           : "Slot octave: plays at 2^octave times the oscillator pitch, locked to the shared phase");
         semitones.slider.setTooltip (isNoise ? "Noise rate in semitones, on top of the octave"
                                      : isFm  ? "Semitones of the FM slot above the octave (just intonation), the operators follow"
                                              : "Slot semitones above the octave, in just intonation (exact ratios, so the slot stays phase-locked to the others)");
         source.setVisible (isFile);
-        width.setVisible (t == params::TypeBasic && sh == params::ShapePulse);
+        width.setVisible ((t == params::TypeBasic && sh == params::ShapePulse) || isVco);
         index.setVisible (t == params::TypeWavetable || customFrames > 1 || isSpec || isChain || isGrain);   // a Custom table sweeps with Index too; Spectral: Position
         index.slider.setTooltip (isSpec || isGrain ? "Position: where the scan starts (Freeze: where it holds). Modulate it to scrub"
                                  : isChain ? "Start step: which step a note starts on (0 = the first, 100 % = the last). Modulate it (velocity, random) for variation"
@@ -398,6 +451,8 @@ void SlotCard::refresh()
         const float alpha = t == params::TypeOff ? theme::disabledAlpha : 1.0f;
         for (auto* c : std::initializer_list<juce::Component*> { &level, &pan, &octave, &semitones, &phase, &width, &index, &noiseTone, &noiseKeyTrack, &preview, &voices })
             c->setAlpha (alpha);
+        width.slider.setTooltip (isVco ? "Pulse width (the chip's 12-bit duty cycle): used by the waveforms with pulse; 50 % is a square"
+                                       : "Pulse width (duty cycle): 50 % is a square");
         // Controls that would do nothing are disabled (not just dimmed):
         //   unison: Detune / Blend / Curve need Voices > 1; Spread / Rand need more than one voice of any kind
         //   stack:  Pitches / Interval / Direction / Assign need the STACK switch on
@@ -426,6 +481,43 @@ void SlotCard::refresh()
         shownLanes = lanesKey;
         for (int l = 0; l < kNumLanes; ++l)
             laneSends[(size_t) l]->setAlpha ((lanesOn >> l & 1) != 0 && t != params::TypeOff ? 1.0f : theme::disabledAlpha);
+    }
+
+    if (t == params::TypeVco64)   // Ring pitch only does something with the ring on
+    {
+        const auto enableIf = [] (juce::Component& c, bool active)
+        {
+            if (c.isEnabled() != active)
+            {
+                c.setEnabled (active);
+                c.setAlpha (active ? 1.0f : theme::disabledAlpha);
+            }
+        };
+        const bool ringOn = raw (processor, params::keyId (slot, "vco64_ring")) > 0.5f;
+        const bool fixed = juce::roundToInt (raw (processor, params::keyId (slot, "vco64_ring_mode"))) == 1;
+        if (fixed != shownRingFixed)   // Track <-> Fixed: swap the knob
+        {
+            shownRingFixed = fixed;
+            vcoRingSemis.setVisible (! fixed);
+            vcoRingHz.setVisible (fixed);
+        }
+        enableIf (vcoRingSemis, ringOn);
+        enableIf (vcoRingHz, ringOn);
+        enableIf (vcoRingMode, ringOn);
+        const bool vcoUni = juce::roundToInt (raw (processor, params::keyId (slot, "vco64_voices"))) > 1;   // Detune needs a copy
+        enableIf (vcoDetune, vcoUni);
+        const bool arpOn = juce::roundToInt (raw (processor, params::keyId (slot, "vco64_arp"))) != 0;
+        enableIf (vcoArpSpeed, arpOn);
+        if (arpOn != shownVcoArp)
+        {
+            shownVcoArp = arpOn;
+            repaint (unisonArea.getUnion (stackArea));
+        }
+        if (vcoUni != shownVcoUnison)
+        {
+            shownVcoUnison = vcoUni;
+            repaint (unisonArea.getUnion (stackArea));
+        }
     }
 
     for (int w = 0; w < kNumWarpStages; ++w)   // a stage switched to another mode: show its matching controls
@@ -499,6 +591,9 @@ void SlotCard::refresh()
     }
     else if (t == params::TypeCustom)
         text = "Custom wave. Press SCULPT on the preview to shape it";
+    else if (t == params::TypeVco64)
+        text = "C64-style chip oscillator (6581 DAC and combined waveforms), oversampled 2x..16x by pitch. "
+               "Width is the pulse width; up to 3 unison voices.";
     else if (t == params::TypeNoise)
     {
         static const char* const blurbs[] = {
@@ -588,11 +683,12 @@ void SlotCard::paint (juce::Graphics& g)
     g.setFont (theme::font (13.0f, true));
     g.drawText ("SLOT " + juce::String (params::keySlot (slot) + 1), header, juce::Justification::centredLeft);
 
-    if (model.isVisible() || noiseKind.isVisible() || fmPreset.isVisible())
+    if (model.isVisible() || noiseKind.isVisible() || fmPreset.isVisible() || vcoWave.isVisible())
     {
         g.setColour (theme::textMuted);
         g.setFont (theme::font (11.0f, true));
-        g.drawText (noiseKind.isVisible() ? "NOISE" : fmPreset.isVisible() ? "ROUTING" : "MODEL", modelLabelArea, juce::Justification::centredRight);
+        g.drawText (noiseKind.isVisible() ? "NOISE" : fmPreset.isVisible() ? "ROUTING" : vcoWave.isVisible() ? "WAVE" : "MODEL",
+                    modelLabelArea, juce::Justification::centredRight);
     }
 
     g.setFont (theme::font (11.0f));
@@ -649,6 +745,16 @@ void SlotCard::paint (juce::Graphics& g)
         return;
     }
 
+    if (isVco64Slot())   // its own unison: one well over the band, no stack
+    {
+        well (vcoUnisonArea, vcoUnisonTitle, "UNISON + ARP",
+              shownVcoArp ? "held notes, one voice" : shownVcoUnison ? "copies above / below" : "1 voice",
+              shownVcoUnison || shownVcoArp);
+        g.setColour (theme::textMuted.withMultipliedAlpha (shownType != params::TypeOff ? 1.0f : theme::disabledAlpha));
+        g.setFont (theme::font (10.0f, true));
+        g.drawText ("ARP", vcoArpLabel, juce::Justification::bottomLeft);
+        return;
+    }
     well (unisonArea, unisonTitle, "UNISON", shownUnison ? "detuned copies of the slot" : "turn Voices up to detune", shownUnison);
     well (stackArea, stackTitle, "STACK", shownStack ? "extra pitches" : "off", shownStack);
 
@@ -674,7 +780,8 @@ void SlotCard::resized()
     model.setBounds (header.removeFromRight (92).withSizeKeepingCentre (92, 24));
     noiseKind.setBounds (model.getBounds());
     fmPreset.setBounds (model.getBounds());
-    header.removeFromRight (6);
+    vcoWave.setBounds (model.getBounds().withLeft (model.getX() - 34));   // ("Tri + Saw + Pulse" is long)
+    header.removeFromRight (isVco64Slot() ? 40 : 6);
     modelLabelArea = header.removeFromRight (isFmSlot() ? 60 : 50);
     b.removeFromBottom (10);
 
@@ -715,6 +822,23 @@ void SlotCard::resized()
         curveCol.reduce (0, 10);
         selectorLabels[3] = curveCol.removeFromTop (curveCol.getHeight() / 2).withTrimmedLeft (4);
         curve.setBounds (curveCol.removeFromTop (26).withSizeKeepingCentre (curveCol.getWidth(), 24));
+    }
+    {
+        // VCO64: the table on the left (as wide as it can be), unison + arp in a compact well on the right:
+        // Voices, Detune, the ARP mode (labelled, like the CURVE column) and its Speed
+        auto band = unisonArea.getUnion (stackArea);
+        vcoUnisonArea = band.removeFromRight (juce::jlimit (230, 300, band.getWidth() * 2 / 5));
+        band.removeFromRight (8);
+        vcoTable.setBounds (band);
+        auto u = vcoUnisonArea.reduced (8, 4);
+        vcoUnisonTitle = u.removeFromTop (20).withTrimmedLeft (4);
+        const int knobW = juce::jmin (64, (u.getWidth() - 88) / 3);
+        vcoVoices.setBounds (u.removeFromLeft (knobW));
+        vcoDetune.setBounds (u.removeFromLeft (knobW));
+        vcoArpSpeed.setBounds (u.removeFromRight (knobW));
+        auto arpCol = u.reduced (2, 10);
+        vcoArpLabel = arpCol.removeFromTop (arpCol.getHeight() / 2).withTrimmedLeft (4);
+        vcoArp.setBounds (arpCol.removeFromTop (26).withSizeKeepingCentre (arpCol.getWidth(), 24));
     }
     {
         auto st = stackArea.reduced (8, 4);
@@ -799,6 +923,8 @@ void SlotCard::resized()
         k->setBounds (knobs.removeFromLeft (knobW));
     noiseTone.setBounds (phase.getBounds());
     fmAmount.setBounds (phase.getBounds());
+    vcoRingSemis.setBounds (phase.getBounds());
+    vcoRingHz.setBounds (phase.getBounds());
     const auto fifth = knobs.removeFromLeft (knobW);
     width.setBounds (fifth);
     index.setBounds (fifth);
@@ -819,6 +945,14 @@ void SlotCard::resized()
     {
         dxPill->setBounds (left.removeFromTop (30));
         left.removeFromTop (8);
+    }
+    else if (vcoRing.isVisible())
+    {
+        auto row = left.removeFromTop (26);
+        vcoRing.setBounds (row.removeFromLeft (110));
+        row.removeFromLeft (6);
+        vcoRingMode.setBounds (row.removeFromLeft (84).withSizeKeepingCentre (84, 24));
+        left.removeFromTop (6);
     }
     statusArea = left;
 }
@@ -890,7 +1024,7 @@ void SlotCard::showPage (bool warp)
 // A multisample slot has no warp either: its bottom band is the unison page alone, the preview shows its key map.
 bool SlotCard::unisonShown() const
 {
-    return ! isNoiseSlot() && (isFmSlot() ? fmUnisonPage : ! warpPage);
+    return ! isNoiseSlot() && ! isVco64Slot() && (isFmSlot() ? fmUnisonPage : ! warpPage);   // (VCO64: its own unison knobs)
 }
 
 void SlotCard::showFmPage (bool unison)
@@ -906,10 +1040,10 @@ void SlotCard::applyNoiseLayout()
 {
     const bool noise = isNoiseSlot();
     const bool fm = isFmSlot();
-    const bool ms = isSampleLayout();
+    const bool ms = isSampleLayout() || isVco64Slot();   // (VCO64: no warp either, the unison page alone)
     if ((fm || ms) && warpPage)
     {
-        warpPage = false;   // no warp page for FM or multisamples (switching back shows the unison page)
+        warpPage = false;   // no warp page for FM, multisamples or VCO64 (switching back shows the unison page)
         groupTabs.setSelected (0);
         noiseTabs.setSelected (0);
     }
@@ -938,6 +1072,53 @@ void SlotCard::applyNoiseLayout()
     }
 }
 
+void SlotCard::buildSourceMenu (ModerProcessor::SourceKind kind, juce::PopupMenu& menu, std::vector<juce::File>& targets)
+{
+    const bool spectral = kind == ModerProcessor::SourceKind::Spectral || kind == ModerProcessor::SourceKind::Granular;
+    const bool multisample = kind == ModerProcessor::SourceKind::Multisample || spectral;   // Spectral: the .sfz tree (and Browse for audio)
+    const auto root = multisample ? ModerProcessor::multisampleRoot() : ModerProcessor::wavetableRoot();
+
+    if (root.isDirectory())
+    {
+        if (multisample)
+        {
+            addMultisampleMenu (menu, root, targets, 0);
+            juce::PopupMenu shots;   // the one-shots live beside Multisamples; offered as their own submenu
+            if (const auto shotRoot = ModerProcessor::oneShotRoot(); shotRoot.isDirectory())
+                addMultisampleMenu (shots, shotRoot, targets, 0);
+            if (shots.getNumItems() > 0)
+                menu.addSubMenu ("OneShots", shots);
+        }
+        else if (kind == ModerProcessor::SourceKind::Wavetable)
+            addWavetableMenu (menu, root, targets, 0);
+        else
+            addWaveformMenu (menu, root, targets, 0);
+    }
+    else
+        menu.addItem (-1, (multisample ? "No multisamples at " : "No wavetables at ") + root.getFullPathName(), false);
+}
+
+void SlotCard::stepSource (int dir)
+{
+    const auto kind = currentKind();
+    if (kind == ModerProcessor::SourceKind::WaveChain)
+        return;   // a chain has many sources, managed in its editor
+
+    // The same list, in the same order, as the source menu.
+    std::vector<juce::File> targets;
+    juce::PopupMenu unused;
+    buildSourceMenu (kind, unused, targets);
+    if (targets.empty())
+        return;
+
+    const auto current = processor.slotSource (slot, kind);
+    const auto it = std::find (targets.begin(), targets.end(), current);
+    const int n = (int) targets.size();
+    const int next = it == targets.end() ? (dir > 0 ? 0 : n - 1)                        // not from the library: start at an end
+                                         : ((int) (it - targets.begin()) + dir + n) % n;  // wrap around
+    processor.setSlotSource (slot, kind, targets[(size_t) next]);
+}
+
 void SlotCard::showSourceMenu()
 {
     const auto kind = currentKind();
@@ -946,23 +1127,9 @@ void SlotCard::showSourceMenu()
         showWaveChainEditor (*this, processor, slot);   // a chain has many sources: they are managed in its editor
         return;
     }
-    const bool spectral = kind == ModerProcessor::SourceKind::Spectral || kind == ModerProcessor::SourceKind::Granular;
-    const bool multisample = kind == ModerProcessor::SourceKind::Multisample || spectral;   // Spectral: the .sfz tree (and Browse for audio)
-    const auto root = multisample ? ModerProcessor::multisampleRoot() : ModerProcessor::wavetableRoot();
-
     auto targets = std::make_shared<std::vector<juce::File>>();
     juce::PopupMenu menu;
-    if (root.isDirectory())
-    {
-        if (multisample)
-            addMultisampleMenu (menu, root, *targets, 0);
-        else if (kind == ModerProcessor::SourceKind::Wavetable)
-            addWavetableMenu (menu, root, *targets, 0);
-        else
-            addWaveformMenu (menu, root, *targets, 0);
-    }
-    else
-        menu.addItem (-1, (multisample ? "No multisamples at " : "No wavetables at ") + root.getFullPathName(), false);
+    buildSourceMenu (kind, menu, *targets);
 
     menu.addSeparator();
     menu.addItem (kBrowseId, "Browse...");
@@ -1062,6 +1229,20 @@ OscPanel::OscPanel (ModerProcessor& p, int o)
         addAndMakeVisible (k);
 
     tabs.onChange = [this] (int i) { showSlot (i); };
+    tabs.monitorCount = kNumGeneratorSlots;
+    tabs.onMonitor = [this] (int s, int action)
+    {
+        using M = ModerProcessor::Monitor;
+        if (action == 2)
+            for (int i = 0; i < kNumGeneratorSlots; ++i) { processor.setMonitor (M::Mute, osc - 1, i, false); processor.setMonitor (M::Solo, osc - 1, i, false); }
+        else
+        {
+            const M m = action == 0 ? M::Mute : M::Solo;
+            processor.setMonitor (m, osc - 1, s, ! processor.monitor (m, osc - 1, s));
+        }
+        timerCallback();
+    };
+    tabs.setTooltip ("Slots. M / S: mute / solo (also right-click, Alt-click, Alt+Shift-click)");
     showSlot (0);
     timerCallback();
     startTimerHz (10);
@@ -1084,6 +1265,9 @@ void OscPanel::timerCallback()
         const bool on = juce::roundToInt (raw (processor, params::keyId (params::slotKey (osc, s), "type"))) != params::TypeOff;
         tabs.setBadge (s, on, ui::slotAccent (s));
     }
+    for (int s = 0; s < kNumGeneratorSlots; ++s)
+        tabs.setMonitorState (s, processor.monitor (ModerProcessor::Monitor::Mute, osc - 1, s),
+                              processor.monitor (ModerProcessor::Monitor::Solo, osc - 1, s), processor.monitorSilenced (osc - 1, s));
     tabs.setBadge (kLanesTab, LanePanel::anyActive (processor, osc - 1), theme::filter1);
     if (voiceLanes.mask() != shownVoiceLanes)   // a lane that is off keeps its send but dims it
     {

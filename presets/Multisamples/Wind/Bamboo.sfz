@@ -1,0 +1,14 @@
+// Converted from Bamboo.talsmpl (TAL-Sampler). One <group> per TAL sample layer; layers sound together.
+// TAL amp envelope, normalized 0..1 in TAL units (not converted): attack=0.0005 decay=1.0000 sustain=1.0000 release=0.2550
+
+<group> // layer A
+<region> sample=Bamboo1.flac pitch_keycenter=47 lokey=0 hikey=52 offset=0 end=37972 loop_mode=loop_continuous loop_start=7366 loop_end=24006 loop_crossfade=0.030000
+<region> sample=Bamboo2.flac pitch_keycenter=59 lokey=53 hikey=64 offset=0 end=51163 loop_mode=loop_continuous loop_start=519 loop_end=46498 loop_crossfade=0.018684
+<region> sample=Bamboo3.flac pitch_keycenter=71 lokey=65 hikey=76 offset=0 end=12123 loop_mode=loop_continuous loop_start=1848 loop_end=10282 loop_crossfade=0.030000
+<region> sample=Bamboo4.flac pitch_keycenter=83 lokey=77 hikey=127 offset=0 end=13119 loop_mode=loop_continuous loop_start=1358 loop_end=5939 loop_crossfade=0.030000
+
+<group> // layer B
+<region> sample=Bamboo1.flac pitch_keycenter=47 lokey=0 hikey=52 offset=0 end=37972 loop_mode=loop_continuous loop_start=7366 loop_end=24006 loop_crossfade=0.030000
+<region> sample=Bamboo2.flac pitch_keycenter=59 lokey=53 hikey=64 offset=0 end=51163 loop_mode=loop_continuous loop_start=519 loop_end=46498 loop_crossfade=0.018684
+<region> sample=Bamboo3.flac pitch_keycenter=71 lokey=65 hikey=76 offset=0 end=12123 loop_mode=loop_continuous loop_start=1848 loop_end=10282 loop_crossfade=0.030000
+<region> sample=Bamboo4.flac pitch_keycenter=83 lokey=77 hikey=127 offset=0 end=13119 loop_mode=loop_continuous loop_start=1358 loop_end=5939 loop_crossfade=0.030000

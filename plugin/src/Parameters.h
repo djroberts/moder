@@ -11,8 +11,14 @@
 // Parameter IDs. Choice orders are saved in state: append only.
 namespace params {
 
-inline const juce::StringArray generatorTypes{"Off", "Basic", "Waveform", "Wavetable", "Custom", "Noise", "FM", "Multisample", "Spectral", "WaveChain", "Granular"};
-enum GeneratorType { TypeOff = 0, TypeBasic, TypeWaveform, TypeWavetable, TypeCustom, TypeNoise, TypeFm, TypeMultisample, TypeSpectral, TypeWaveChain, TypeGranular };
+inline const juce::StringArray generatorTypes{"Off", "Basic", "Waveform", "Wavetable", "Custom", "Noise", "FM", "Multisample", "Spectral", "WaveChain", "Granular", "SID"};
+enum GeneratorType { TypeOff = 0, TypeBasic, TypeWaveform, TypeWavetable, TypeCustom, TypeNoise, TypeFm, TypeMultisample, TypeSpectral, TypeWaveChain, TypeGranular, TypeVco64 };
+
+// VCO64 slots: the waveform (choice index + 1 = the chip's waveform bits, see moder::Vco64Settings) and ring modulation.
+inline const juce::StringArray vco64Waves{"Triangle", "Saw", "Tri + Saw", "Pulse", "Tri + Pulse", "Saw + Pulse", "Tri + Saw + Pulse"};
+inline constexpr int kVco64MaxVoices = 3;
+inline const juce::StringArray vco64RingModes{"Track", "Fixed"}; // Track: Ring pitch above the note; Fixed: Ring Hz
+inline const juce::StringArray vco64ArpModes{"Off", "Up", "Down", "Ping-Pong"}; // moder::kVco64Arp* order
 
 // moder::NoiseType order (append only).
 inline const juce::StringArray noiseTypes{"White", "Pink", "Arcade", "Brown", "Blue", "Dust", "Metallic"};
@@ -297,13 +303,14 @@ inline const juce::StringArray filterTypes{
     "MG LP 24", "MG LP 12", "MG BP", "MG HP",
     "SP LP", "SP BP", "SP HP",
     "Disperser", "Comb +", "Comb -", "Comb FF", "Dist Comb", "Notch", "Dual BP", "Dual Notch",
-    "Formant A", "Formant I", "Formant U", "Samp Hold"};
+    "Formant A", "Formant I", "Formant U", "Samp Hold",
+    "6581 LP", "6581 BP", "6581 HP", "8580 LP", "8580 BP", "8580 HP"};
 // aptum's FilterCard grouping: plain LP/BP/HP slopes, the analog-modelled filters, everything from Disperser on.
 inline std::vector<std::pair<juce::String, std::vector<int>>> filterGroups()
 {
     std::vector<int> standard, vintage, misc;
     for (int t = 0; t < filterTypes.size(); ++t)
-        (t >= 30 ? misc : t >= 2 && t <= 10 ? standard : vintage).push_back (t);
+        (t >= 30 && t < 42 ? misc : t >= 2 && t <= 10 ? standard : vintage).push_back (t);   // (42..: the chip filters)
     return { { "Standard", standard }, { "Vintage", vintage }, { "Misc", misc } };
 }
 inline constexpr int kDefaultFilterType = 4; // LP 24
@@ -370,10 +377,10 @@ inline juce::Identifier autoDestProperty(int slot) { return autoId(slot) + "_dst
 // The lanes a path's sources feed: a slot's mask (osc path) or an oscillator's (voice path).
 inline juce::String slotLanesId(int osc, int slot) { return slotId(osc, slot, "lanes"); }
 inline juce::String oscLanesId(int osc) { return oscId(osc, "lanes"); }
-// The envelope shaping an oscillator's volume (osc1_amp_env): Env 1..8, then None.
+// The envelope shaping an oscillator's volume (osc1_amp_env): Env 1..8 (always one; no "None").
 inline juce::String oscAmpEnvId(int osc) { return oscId(osc, "amp_env"); }
-inline const juce::StringArray ampEnvChoices{"Env 1", "Env 2", "Env 3", "Env 4", "Env 5", "Env 6", "Env 7", "Env 8", "None"};
-inline constexpr int kAmpEnvNone = 8;
+inline const juce::StringArray ampEnvChoices{"Env 1", "Env 2", "Env 3", "Env 4", "Env 5", "Env 6", "Env 7", "Env 8"};
+inline constexpr int kAmpEnvNone = 8; // = choice count; never a valid choice (old presets saved 8 → clamped to Env 8)
 // A source's send level into one lane (lane 0-based): osc1_s1_send1, osc1_send1.
 inline juce::String slotSendId(int osc, int slot, int lane) { return slotId(osc, slot, ("send" + juce::String(lane + 1)).toRawUTF8()); }
 inline juce::String oscSendId(int osc, int lane) { return oscId(osc, ("send" + juce::String(lane + 1)).toRawUTF8()); }
@@ -399,12 +406,13 @@ inline const juce::StringArray modSources{"None", "Env 1", "Env 2", "Env 3", "LF
                                            "LFO 4", "LFO 5", "LFO 6", "LFO 7", "LFO 8",
                                            "Mod Seq 1", "Mod Seq 2", "Mod Seq 3",
                                            "Arp Seq 1", "Arp Seq 2", "Arp Seq 3",
-                                           "MS Env 1", "MS Env 2", "MS Env 3"};
-// Mod sequencers seq1_* .. seq3_*: pattern (1..16), cc (0 = off, else the MIDI CC that picks the pattern),
+                                           "MS Env 1", "MS Env 2", "MS Env 3",
+                                           "Mod Seq 4", "Arp Seq 4", "MS Env 4"};
+// Mod sequencers seq1_* .. seq4_*: pattern (1..16), cc (0 = off, else the MIDI CC that picks the pattern),
 // length, rate, sync, division, trigger, swing, glide, amount. The step values of the 16 patterns are not
-// host parameters: they are state properties seq1_pat1 .. seq3_pat16 (32 values each; absent = default).
+// host parameters: they are state properties seq1_pat1 .. seq4_pat16 (32 values each; absent = default).
 // The "seq" prefix of these ids predates the mod sequencer name; kept so saved presets still load.
-inline constexpr int kNumModSeqs = 3;
+inline constexpr int kNumModSeqs = 4;
 inline constexpr int kModSeqMaxSteps = 32;
 inline constexpr int kModSeqPatterns = 16;
 inline constexpr int kModSeqMaxCc = 119; // 120..127 are channel mode messages
@@ -415,25 +423,25 @@ inline juce::Identifier modSeqPatternProperty(int modSeq, int pattern) { // modS
 inline const juce::StringArray modSeqTriggers{"Free", "Retrigger"};
 // A CC value 0..127 -> pattern 0..15 (8 values each).
 inline int modSeqPatternFromCc(int value) { return juce::jlimit(0, kModSeqPatterns - 1, value * kModSeqPatterns / 128); }
-// Arp sequencers arpseq1_* .. arpseq3_* (they play through the envelopes they gate, see moder/ArpSeq.h): arp
+// Arp sequencers arpseq1_* .. arpseq4_* (they play through the envelopes they gate, see moder/ArpSeq.h): arp
 // (arpModes), octaves (1..4), repeats (1..4), chance (0..1 a step plays), pattern (1..16), cc (as the mod sequencers'), length, rate, sync, division,
 // trigger, swing, gate, notes (show the steps as note names instead of semitones).
-// The steps of the 16 patterns are state properties arpseq1_pat1 .. arpseq3_pat16 (32 tokens each: semitones
+// The steps of the 16 patterns are state properties arpseq1_pat1 .. arpseq4_pat16 (32 tokens each: semitones
 // from the key, "x" = rest; absent = the default).
 // moder::ArpMode order
 inline const juce::StringArray arpModes{"Off", "Up", "Down", "Up/Down", "Down/Up", "Up & Down",
                                          "Converge", "Diverge", "As Played", "Random"};
-inline constexpr int kNumArpSeqs = 3;
+inline constexpr int kNumArpSeqs = 4;
 inline constexpr int kArpSeqPatterns = 16;
 inline juce::String arpSeqId(int arpSeq, const char* name) { return "arpseq" + juce::String(arpSeq) + "_" + name; } // arpSeq 1..
 inline juce::Identifier arpSeqPatternProperty(int arpSeq, int pattern) { // arpSeq 1.., pattern 0..
     return "arpseq" + juce::String(arpSeq) + "_pat" + juce::String(pattern + 1);
 }
-// Envelope sequencers envseq1_* .. envseq3_* (see moder/EnvSeq.h): pattern (1..16), cc (as the mod
+// Envelope sequencers envseq1_* .. envseq4_* (see moder/EnvSeq.h): pattern (1..16), cc (as the mod
 // sequencers'), mode (One Shot / Loop), rate (units per second), sync, division (one unit), trigger, amount,
 // bipolar, grid (the editor's snap, not automatable). The drawings of the 16 patterns are state properties
-// envseq1_pat1 .. envseq3_pat16 ("x,y,curve" per point, space separated; absent = the default).
-inline constexpr int kNumEnvSeqs = 3;
+// envseq1_pat1 .. envseq4_pat16 ("x,y,curve" per point, space separated; absent = the default).
+inline constexpr int kNumEnvSeqs = 4;
 inline constexpr int kEnvSeqPatterns = 16;
 inline juce::String envSeqId(int envSeq, const char* name) { return "envseq" + juce::String(envSeq) + "_" + name; } // envSeq 1..
 inline juce::Identifier envSeqPatternProperty(int envSeq, int pattern) { // envSeq 1.., pattern 0..
@@ -522,6 +530,21 @@ inline constexpr StoreField granularFields[kNumGranularFields] = {
     {"level_rand", 0, 1, 0},  {"size_rand", 0, 1, 0},    {"reverse", 0, 1, 0},      {"window", 0, 6, 0},
     {"skew", -1, 1, 0},       {"glide", -24, 24, 0},     {"pitch", -24, 24, 0},     {"keytrack", 0, 1, 1},
     {"root", 0, 127, 60},     {"xfade", 0, 0.5f, 0.05f}};
+// VCO64 table (VCO64Arp's): lives in the processor's VCO64 table store (a VCO64TABLE child in the state), not in host
+// parameters. Row r's cells are VtRows + 3 * r + column. Saved by name: append only.
+enum Vco64TableField { VtOn = 0, VtMode, VtSpeed, VtLength, VtRows, kNumVco64TableFields = VtRows + 3 * 12 };
+enum Vco64TableColumn { VtSemis = 0, VtWave, VtPw };
+#define MODER_VT_ROW(n) {"r" #n "_semis", -24, 24, 0}, {"r" #n "_wave", 0, 7, 0}, {"r" #n "_pw", -7, 7, 0}
+inline constexpr StoreField vco64TableFields[kNumVco64TableFields] = {
+    {"on", 0, 1, 0}, {"mode", 0, 2, 1}, {"speed", 0, 1, 0.5f}, {"length", 2, 12, 12},
+    MODER_VT_ROW(0), MODER_VT_ROW(1), MODER_VT_ROW(2), MODER_VT_ROW(3), MODER_VT_ROW(4),  MODER_VT_ROW(5),
+    MODER_VT_ROW(6), MODER_VT_ROW(7), MODER_VT_ROW(8), MODER_VT_ROW(9), MODER_VT_ROW(10), MODER_VT_ROW(11)};
+#undef MODER_VT_ROW
+inline const juce::StringArray vco64TableModes{"One-Shot", "Loop", "Ping-Pong"}; // moder::kVco64Table* order
+// The wave column (VCO64Arp's order): 0 = the slot's wave; labels and the chip's waveform bits (NO: its noise).
+inline constexpr const char* vco64TableWaveLabels[8] = {"--", "SA", "PL", "TR", "SP", "ST", "PT", "NO"};
+inline constexpr int vco64TableWaveBits[8] = {0, 0x02, 0x04, 0x01, 0x06, 0x03, 0x05, 0x08};
+
 inline const juce::StringArray granularScanModes{"Loop", "Once", "Ping-Pong", "Freeze"};   // moder::GrainScan order
 inline const juce::StringArray granularEmitModes{"Density", "Sync", "Pitch"};              // moder::GrainEmit order
 inline const juce::StringArray granularWindows{"Hann", "Gauss", "Triangle", "Tukey", "Perc", "Swell", "Rect"}; // moder::GrainWindow

@@ -34,6 +34,9 @@ struct SlotView
     std::shared_ptr<const SpectralSource> spectral;   // a Spectral slot's analysed source: the preview draws its spectrogram
     std::shared_ptr<const WaveChain> waveChain;       // a WaveChain slot's loaded sounds: the preview draws its steps
     std::shared_ptr<const GranularSource> granular;   // a Granular slot's loaded sound: the preview draws its waveform and grains
+    bool vco = false;                         // a VCO64 slot: drawn from vcoSet (one voice) at vcoWidth
+    Vco64Settings vcoSet;
+    float vcoWidth = 0.5f;
 
     UnisonSettings unisonSettings() const noexcept
     {
@@ -50,7 +53,7 @@ struct SlotView
         return u;
     }
 
-    bool sounding() const noexcept { return (table != nullptr || fm) && level > 0.0f; }
+    bool sounding() const noexcept { return (table != nullptr || fm || vco) && level > 0.0f; }
 
     /** Display gain: a pulse (saw - shifted saw) peaks at max(2w, 2 - 2w); scale it back to +-1. */
     float displayScale() const noexcept
@@ -75,7 +78,10 @@ struct SlotView
             && juce::exactlyEqual (spread, o.spread) && stack == o.stack && interval == o.interval
             && direction == o.direction && assign == o.assign && curve == o.curve && fm == o.fm && (! fm || sameFm (o))
             && multisample == o.multisample && spectral == o.spectral && waveChain == o.waveChain
-            && granular == o.granular;
+            && granular == o.granular && vco == o.vco
+            && (! vco || (vcoSet.wave == o.vcoSet.wave && vcoSet.ring == o.vcoSet.ring
+                          && juce::exactlyEqual (vcoSet.ringSemis, o.vcoSet.ringSemis) && juce::exactlyEqual (vcoWidth, o.vcoWidth)
+                          && vcoSet.ringFixed == o.vcoSet.ringFixed && juce::exactlyEqual (vcoSet.ringHz, o.vcoSet.ringHz)));
     }
 
 private:
@@ -140,7 +146,7 @@ private:
     void paintSpectral (juce::Graphics&);               // a Spectral slot: its spectrogram, lenses and scan heads
     void paintWaveChain (juce::Graphics&);              // a WaveChain slot: its steps and playheads
     void paintGranular (juce::Graphics&);               // a Granular slot: its waveform, loop, heads and grains
-    bool hasSculpt() const { return view.type != params::TypeMultisample && view.type != params::TypeSpectral && ! isWaveChain() && ! isGranular(); }
+    bool hasSculpt() const { return view.type != params::TypeMultisample && view.type != params::TypeSpectral && ! isWaveChain() && ! isGranular() && ! view.vco; }
     bool isSpectral() const { return view.type == params::TypeSpectral; }   // a click opens the spectral editor
     bool isWaveChain() const { return view.type == params::TypeWaveChain; } // a click opens the chain editor
     bool isGranular() const { return view.type == params::TypeGranular; }   // a click opens the granular editor

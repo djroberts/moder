@@ -1,0 +1,24 @@
+// Converted from SnapGrowl.talsmpl (TAL-Sampler). One <group> per TAL sample layer; layers sound together.
+// TAL amp envelope, normalized 0..1 in TAL units (not converted): attack=0.0005 decay=1.0000 sustain=0.0000 release=0.1100
+
+<group> // layer A
+<region> sample=SnapGrowl_S1.flac pitch_keycenter=52 lokey=40 hikey=43 offset=0 end=22601 loop_mode=loop_continuous loop_start=5224 loop_end=22597 loop_crossfade=0.069071
+<region> sample=SnapGrowl_S1.flac pitch_keycenter=52 lokey=44 hikey=48 offset=0 end=22601 loop_mode=loop_continuous loop_start=5224 loop_end=22597 loop_crossfade=0.069071
+<region> sample=SnapGrowl_S1.flac pitch_keycenter=52 lokey=49 hikey=53 offset=0 end=22601 loop_mode=loop_continuous loop_start=7776 loop_end=22601 loop_crossfade=0.058942
+<region> sample=SnapGrowl_S1.flac pitch_keycenter=52 lokey=54 hikey=55 offset=0 end=22601 loop_mode=loop_continuous loop_start=5224 loop_end=22597 loop_crossfade=0.069071
+<region> sample=SnapGrowl_S2.flac pitch_keycenter=57 lokey=56 hikey=60 offset=0 end=24612 loop_mode=loop_continuous loop_start=7992 loop_end=24608 loop_crossfade=0.066062
+<region> sample=SnapGrowl_S3.flac pitch_keycenter=62 lokey=61 hikey=65 offset=0 end=22229 loop_mode=loop_continuous loop_start=5672 loop_end=22225 loop_crossfade=0.065811
+<region> sample=SnapGrowl_S4.flac pitch_keycenter=67 lokey=66 hikey=72 offset=0 end=17580 loop_mode=loop_continuous loop_start=1076 loop_end=17576 loop_crossfade=0.065601
+<region> sample=SnapGrowl_S5.flac pitch_keycenter=74 lokey=73 hikey=74 offset=0 end=24229 loop_mode=loop_continuous loop_start=7764 loop_end=24225 loop_crossfade=0.065446
+<region> sample=SnapGrowl_S5.flac pitch_keycenter=74 lokey=75 hikey=86 offset=0 end=24229 loop_mode=loop_continuous loop_start=7764 loop_end=24225 loop_crossfade=0.065446
+
+<group> // layer B
+<region> sample=SnapGrowl_S1.flac pitch_keycenter=40 lokey=36 hikey=39 offset=0 end=22601 loop_mode=loop_continuous loop_start=5224 loop_end=22597 loop_crossfade=0.056513
+<region> sample=SnapGrowl_S1.flac pitch_keycenter=52 lokey=40 hikey=43 offset=0 end=22601 loop_mode=loop_continuous loop_start=5224 loop_end=22597 loop_crossfade=0.056513
+<region> sample=SnapGrowl_S2.flac pitch_keycenter=45 lokey=44 hikey=48 offset=0 end=24612 loop_mode=loop_continuous loop_start=7992 loop_end=24608 loop_crossfade=0.054051
+<region> sample=SnapGrowl_S3.flac pitch_keycenter=50 lokey=49 hikey=53 offset=0 end=22229 loop_mode=loop_continuous loop_start=5672 loop_end=22225 loop_crossfade=0.053846
+<region> sample=SnapGrowl_S4.flac pitch_keycenter=55 lokey=54 hikey=55 offset=0 end=17580 loop_mode=loop_continuous loop_start=1076 loop_end=17576 loop_crossfade=0.053673
+<region> sample=SnapGrowl_S4.flac pitch_keycenter=55 lokey=56 hikey=60 offset=0 end=17580 loop_mode=loop_continuous loop_start=1076 loop_end=17576 loop_crossfade=0.053673
+<region> sample=SnapGrowl_S5.flac pitch_keycenter=62 lokey=61 hikey=65 offset=0 end=24229 loop_mode=loop_continuous loop_start=7764 loop_end=24225 loop_crossfade=0.053546
+<region> sample=SnapGrowl_S5.flac pitch_keycenter=62 lokey=66 hikey=72 offset=0 end=24229 loop_mode=loop_continuous loop_start=7764 loop_end=24225 loop_crossfade=0.053546
+<region> sample=SnapGrowl_S5.flac pitch_keycenter=74 lokey=73 hikey=74 offset=0 end=24229 loop_mode=loop_continuous loop_start=7764 loop_end=24225 loop_crossfade=0.053546

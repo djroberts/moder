@@ -1559,6 +1559,30 @@ void testLanes() {
         CHECK(std::abs(lo) < 1.0, "LP24 passband %.2f dB", lo);
         CHECK(hi < -30.0, "LP24 stopband only %.2f dB", hi);
     }
+    { // the chip filters: LP passes / stops, HP the reverse, BP peaks; the 6581's cutoff has a floor
+        for (int lp : {moder::FilterSid6581Lp, moder::FilterSid8580Lp}) {
+            auto level = [&](int type, float cutoff, double hz) {
+                moder::PathParameters p;
+                p.at(0, 0) = filterInsert(type, cutoff);
+                PathRig rig;
+                return db(rmsTail(rig.run(p, hz, n).l, skip));
+            };
+            const double pass = level(lp, 2000.0f, 100.0), stop = level(lp, 500.0f, 8000.0);
+            const double hpPass = level(lp + 2, 500.0f, 8000.0), hpStop = level(lp + 2, 2000.0f, 100.0);
+            const double bpCentre = level(lp + 1, 1000.0f, 1000.0), bpOff = level(lp + 1, 1000.0f, 10000.0);
+            CHECK(std::abs(pass) < 1.5 && stop < -20.0, "chip LP %d: pass %.2f dB, stop %.2f dB", lp, pass, stop);
+            CHECK(std::abs(hpPass) < 1.5 && hpStop < -20.0, "chip HP %d: pass %.2f dB, stop %.2f dB", lp, hpPass, hpStop);
+            CHECK(bpCentre > bpOff + 10.0, "chip BP %d: centre %.2f dB vs off %.2f dB", lp, bpCentre, bpOff);
+        }
+        auto lp = [&](int type) { // a 400 Hz tone through a 30 Hz LP: the 8580 closes, the 6581 can't go that low
+            moder::PathParameters p;
+            p.at(0, 0) = filterInsert(type, 30.0f);
+            PathRig rig;
+            return db(rmsTail(rig.run(p, 400.0, n).l, skip));
+        };
+        const double l6581 = lp(moder::FilterSid6581Lp), l8580 = lp(moder::FilterSid8580Lp);
+        CHECK(l6581 > l8580 + 10.0, "6581 cutoff floor: %.2f dB vs 8580 %.2f dB", l6581, l8580);
+    }
     { // every filter type stays finite with full resonance and drive
         for (int t = 0; t < moder::kNumFilterTypes; ++t) {
             moder::PathParameters p;
@@ -2043,6 +2067,19 @@ void testModulation() {
         CHECK(moder::modSeqValueAt(s, 0.0) == 0.5f, "amount scales the output");
         s.length = 3; // odd length: the last step still plays
         CHECK(moder::modSeqStepAt(s, 0.9) == 2, "odd length last step");
+        s.length = 4;
+        s.amount = 1.0f;
+        s.steps.shapes[0] = moder::ModSeqShape::RampDown; // step 0 spans phase 0..0.25
+        CHECK(std::abs(moder::modSeqValueAt(s, 0.125) - 0.5f) < 1e-4f, "ramp down halfway");
+        s.steps.widths[0] = 0.5f; // squeezed into the first half, 0 after
+        CHECK(std::abs(moder::modSeqValueAt(s, 0.0625) - 0.5f) < 1e-4f && moder::modSeqValueAt(s, 0.2) == 0.0f, "width");
+        s.steps.curves[0] = 0.5f; // bent: stays high longer before dropping
+        CHECK(moder::modSeqValueAt(s, 0.0625) > 0.6f, "curve bends the ramp");
+        s.steps.curves[0] = 0.0f;
+        s.steps.shapes[1] = moder::ModSeqShape::Triangle;
+        CHECK(std::abs(moder::modSeqValueAt(s, 0.375) - 0.5f) < 1e-4f && moder::modSeqValueAt(s, 0.26) < 0.1f, "triangle");
+        s.steps = {};
+        CHECK(s.steps.widths[31] == 1.0f && s.steps.shapes[31] == moder::ModSeqShape::Flat, "pattern defaults");
         for (int q = 0; q < moder::kNumModSeqs; ++q)
             CHECK(moder::modSourceModSeq(moder::modSeqSource(q)) == q && !moder::modSourceIsBipolar(moder::modSeqSource(q)),
                   "ModSeq %d source mapping", q + 1);
@@ -3204,6 +3241,360 @@ void testFm() {
     }
 }
 
+void testVco64() {
+    std::puts("VCO64 slot");
+    const double fs = 48000.0, hz = 220.0;
+    const int n = 1 << 14;
+    const auto* sine = &moder::builtinWavetable(moder::Waveform::Sine);
+    auto play = [&](const moder::Vco64Settings& vs, float width) {
+        moder::SlotRamps slots{};
+        auto& r = slots[0];
+        r.table = sine;
+        r.vco64 = &vs;
+        r.vcoRingSemis = vs.ringSemis; // (as Synth copies them, for the matrix to move)
+        r.vcoRingHz = vs.ringHz;
+        r.levelStart = r.levelEnd = 1.0f;
+        r.widthStart = r.widthEnd = width;
+        r.unison = 5; // (ignored: VCO64 has its own unison)
+        r.detuneCents = 15.0f;
+        r.spread = 1.0f;
+        return renderStereo(slots, fs, hz, n);
+    };
+    auto rms = [](const std::vector<float>& v, size_t from) {
+        double q = 0.0;
+        for (size_t i = from; i < v.size(); ++i)
+            q += double(v[i]) * v[i];
+        return std::sqrt(q / double(v.size() - from));
+    };
+    auto mean = [](const std::vector<float>& v, size_t from) {
+        double m = 0.0;
+        for (size_t i = from; i < v.size(); ++i)
+            m += v[i];
+        return m / double(v.size() - from);
+    };
+    const size_t settle = 8192; // past the DC blocker's start
+
+    moder::Vco64Settings saw;
+    saw.wave = moder::kVco64Saw;
+    const auto s = play(saw, 0.5f);
+    const double f1 = partialAmp(s.l, fs, hz, settle), f2 = partialAmp(s.l, fs, 2.0 * hz, settle, hz);
+    CHECK(f1 > 0.2 && f2 > 0.3 * f1 && f2 < 0.8 * f1, "saw: partials 1 %.3f, 2 %.3f", f1, f2);
+    CHECK(std::abs(mean(s.l, settle)) < 0.02, "saw: DC %.4f", mean(s.l, settle));
+    CHECK(maxDiff(s.l, s.r) < 1e-6f, "saw: centred mono");
+
+    moder::Vco64Settings pulse;
+    pulse.wave = moder::kVco64Pulse;
+    const auto sq = play(pulse, 0.5f), narrow = play(pulse, 0.25f);
+    const double sq2 = partialAmp(sq.l, fs, 2.0 * hz, settle, hz), sq1 = partialAmp(sq.l, fs, hz, settle);
+    const double nr2 = partialAmp(narrow.l, fs, 2.0 * hz, settle, hz);
+    CHECK(sq1 > 0.3 && sq2 < 0.05 * sq1 && nr2 > 0.2 * sq1, "pulse: square 2nd %.4f of 1st %.3f, 25 %% 2nd %.3f", sq2, sq1, nr2);
+
+    moder::Vco64Settings tri;
+    tri.wave = moder::kVco64Triangle;
+    moder::Vco64Settings ring = tri;
+    ring.ring = true;
+    ring.ringSemis = 7.0f;
+    const auto t = play(tri, 0.5f), rm = play(ring, 0.5f);
+    CHECK(maxDiff(t.l, rm.l) > 0.3f && rms(rm.l, settle) > 0.1, "ring: changes the triangle (%.3f), rms %.3f", double(maxDiff(t.l, rm.l)), rms(rm.l, settle));
+    { // Fixed: the ring at a set frequency; at the note's +7 semitones it plays what Track +7 plays
+        moder::Vco64Settings fixed = ring;
+        fixed.ringFixed = true;
+        fixed.ringHz = static_cast<float>(hz * std::exp2(7.0 / 12.0));
+        const auto fx = play(fixed, 0.5f);
+        std::vector<float> d(fx.l.size());
+        for (size_t i = 0; i < d.size(); ++i)
+            d[i] = fx.l[i] - rm.l[i];
+        CHECK(rms(d, settle) < 0.05 * rms(rm.l, settle), "ring fixed: at the tracked pitch, rms diff %.4f of %.4f", rms(d, settle), rms(rm.l, settle));
+        fixed.ringHz = 1000.0f;
+        const auto other = play(fixed, 0.5f);
+        CHECK(maxDiff(other.l, fx.l) > 0.3f, "ring fixed: the frequency moves it");
+    }
+    { // the matrix moves Ring Pitch (velocity -> +12 st on top of 0)
+        auto synthRender = [&](float velocity) {
+            moder::SynthParameters p;
+            p.env1 = {0.0f, 0.0f, 0.0f, 1.0f, 0.1f};
+            auto& slot = p.osc[0].slots[0];
+            slot.table = sine;
+            slot.level = 1.0f;
+            slot.vco64 = true;
+            slot.vco64Settings.wave = moder::kVco64Triangle;
+            slot.vco64Settings.ring = true;
+            slot.vco64Settings.ringSemis = 0.0f;
+            auto& r = p.mod.routes[static_cast<size_t>(p.mod.count++)];
+            r.source = moder::ModSource::Velocity;
+            r.target = {moder::ModParam::SlotVcoRing, 0, 0};
+            r.amount = 0.25f; // a quarter of -24..24: +12 st at full velocity
+            auto synth = std::make_unique<moder::Synth>();
+            synth->prepare(fs, 512);
+            synth->setParameters(p);
+            synth->noteOn(57, velocity);
+            std::vector<float> out(static_cast<size_t>(n), 0.0f);
+            float* ch[] = {out.data()};
+            synth->render(ch, 1, 0, n);
+            return out;
+        };
+        const auto lo = synthRender(0.0f), hi = synthRender(1.0f);
+        CHECK(maxDiff(lo, hi) > 0.1f && rms(hi, settle) > 0.01, "ring pitch from the matrix: diff %.3f", double(maxDiff(lo, hi)));
+    }
+
+    for (int w = 1; w <= moder::kNumVco64Waves; ++w) {
+        moder::Vco64Settings c;
+        c.wave = w;
+        const auto o = play(c, 0.5f);
+        bool finite = true;
+        for (float v : o.l)
+            finite = finite && std::isfinite(v) && std::abs(v) < 4.0f;
+        CHECK(finite && rms(o.l, settle) > 0.01, "wave %d: rms %.4f", w, rms(o.l, settle));
+    }
+
+    // Unison (VCO64's own): copies +/- detune summed as they are, mono; at detune 0 three voices are three times one
+    {
+        auto with = [&](int voices, float detune) {
+            moder::Vco64Settings u = saw;
+            u.voices = voices;
+            u.detuneSemis = detune;
+            return play(u, 0.5f);
+        };
+        const auto one = with(1, 0.3f), two = with(2, 0.3f), three = with(3, 0.3f), still = with(3, 0.0f), many = with(9, 0.3f);
+        std::vector<float> triple(one.l.size());
+        for (size_t i = 0; i < triple.size(); ++i)
+            triple[i] = 3.0f * one.l[i];
+        CHECK(maxDiff(still.l, triple) < 1e-4f, "unison: detune 0 sums in phase (%.6f)", double(maxDiff(still.l, triple)));
+        CHECK(maxDiff(three.l, three.r) < 1e-6f, "unison: mono (no spread)");
+        CHECK(maxDiff(two.l, one.l) > 0.05f && maxDiff(three.l, two.l) > 0.05f, "unison: each copy adds a detuned voice");
+        CHECK(maxDiff(many.l, three.l) < 1e-6f, "unison: at most three voices");
+        CHECK(maxDiff(one.l, s.l) < 1e-6f, "unison: the slot's own unison settings are ignored");
+    }
+
+    // Arp (VCO64Arp's): the held notes, low to high, by one voice; one note just plays
+    {
+        auto synthRender = [&](std::initializer_list<int> notes, int arpMode) {
+            moder::SynthParameters p;
+            p.env1 = {0.0f, 0.0f, 0.0f, 1.0f, 0.1f};
+            auto& slot = p.osc[0].slots[0];
+            slot.table = sine;
+            slot.level = 0.5f;
+            slot.vco64 = true;
+            slot.vco64Settings.wave = moder::kVco64Saw;
+            slot.vco64Settings.arp = arpMode;
+            slot.vco64Settings.arpSpeed = 0.5f; // 8 Hz
+            auto synth = std::make_unique<moder::Synth>();
+            synth->prepare(fs, 512);
+            synth->setParameters(p);
+            for (int note : notes)
+                synth->noteOn(note, 1.0f);
+            std::vector<float> out(static_cast<size_t>(1 << 16), 0.0f);
+            float* ch[] = {out.data()};
+            synth->render(ch, 1, 0, static_cast<int>(out.size()));
+            return out;
+        };
+        auto noteHz = [](int note) { return 440.0 * std::exp2((note - 69) / 12.0); };
+        const auto chord = synthRender({64, 57, 60}, moder::kVco64ArpUp), plain = synthRender({64, 57, 60}, moder::kVco64ArpOff);
+        const double rArp = rms(chord, settle), rPlain = rms(plain, settle);
+        CHECK(rArp > 0.05 && rArp < 0.75 * rPlain, "arp: one voice's level (%.3f) vs the chord's (%.3f)", rArp, rPlain);
+        // Step by step (8 Hz: 6000 samples a step): the loudest of the held notes, low to high from the lowest
+        auto loudest = [&](const std::vector<float>& x, int step) {
+            const std::vector<float> seg(x.begin() + step * 6000 + 500, x.begin() + (step + 1) * 6000 - 500);
+            int best = -1;
+            double bestAmp = 0.0;
+            for (int note : {57, 60, 64, 67}) // (67: not held, must never win)
+                if (const double a = partialAmp(seg, fs, noteHz(note)); a > bestAmp) {
+                    bestAmp = a;
+                    best = note;
+                }
+            return best;
+        };
+        std::vector<int> steps;
+        for (int k = 0; k < 6; ++k)
+            steps.push_back(loudest(chord, k));
+        CHECK((steps == std::vector<int>{57, 60, 64, 57, 60, 64}), "arp up: steps %d %d %d %d %d %d", steps[0], steps[1], steps[2], steps[3],
+              steps[4], steps[5]);
+        { // Latch: released keys stay in the chord; the arp carries on in a held voice, then rings out; a new press starts afresh
+            moder::SynthParameters p;
+            p.env1 = {0.0f, 0.0f, 0.0f, 1.0f, 3.0f}; // (3 s release: the ring-out)
+            auto& slot = p.osc[0].slots[0];
+            slot.table = sine;
+            slot.level = 0.5f;
+            slot.vco64 = true;
+            slot.vco64Settings.wave = moder::kVco64Saw;
+            slot.vco64Settings.arp = moder::kVco64ArpUp;
+            slot.vco64Settings.arpSpeed = 0.5f; // 8 Hz: 6000 samples a step
+            auto synth = std::make_unique<moder::Synth>();
+            synth->prepare(fs, 512);
+            synth->setParameters(p);
+            std::vector<float> out(static_cast<size_t>(6000 * 12), 0.0f);
+            float* ch[] = {out.data()};
+            auto play = [&](int fromStep, int steps) { synth->render(ch, 1, fromStep * 6000, steps * 6000); };
+            synth->noteOn(57, 1.0f); // (57's voice is the oldest: it plays the arp)
+            synth->noteOn(60, 1.0f);
+            synth->noteOn(64, 1.0f);
+            play(0, 2);
+            synth->noteOff(57); // the arp's own key: it moves to a held voice
+            synth->noteOff(60);
+            play(2, 3);
+            synth->noteOff(64); // nothing held: the latched chord rings out
+            play(5, 3);
+            synth->noteOn(62, 1.0f); // pressed after all were let go: a chord of its own
+            play(8, 4);
+            std::vector<int> got;
+            for (int k = 0; k < 12; ++k)
+                got.push_back(loudest(out, k));
+            const std::vector<int> want{57, 60, 64, 57, 60, 64, 57, 60, -2, -2, -2, -2};
+            bool ok = true;
+            for (int k = 0; k < 8; ++k)
+                ok = ok && got[size_t(k)] == want[size_t(k)];
+            std::vector<float> tail(out.begin() + 8 * 6000 + 500, out.end());
+            const double newNote = partialAmp(tail, fs, noteHz(62)), oldNote = partialAmp(tail, fs, noteHz(57));
+            CHECK(ok && newNote > 4.0 * oldNote, "arp latch: steps %d %d %d %d %d %d %d %d, then 62 %.4f vs 57 %.4f", got[0], got[1], got[2],
+                  got[3], got[4], got[5], got[6], got[7], newNote, oldNote);
+        }
+        { // Mono: a note after the last was let go restarts the table; an overlapping (legato) one carries on
+            auto monoRun = [&](bool overlap) {
+                moder::SynthParameters p;
+                p.voiceMode = moder::VoiceMode::Mono;
+                p.env1 = {0.0f, 0.0f, 0.0f, 1.0f, 1.0f}; // (1 s release: still sounding at the new note)
+                auto& slot = p.osc[0].slots[0];
+                slot.table = sine;
+                slot.level = 0.5f;
+                slot.vco64 = true;
+                slot.vco64Settings.wave = moder::kVco64Saw;
+                slot.vco64Settings.tableOn = true;
+                slot.vco64Settings.tableLength = 4;
+                slot.vco64Settings.tableSpeed = 0.5f; // 8 Hz: 6000 samples a row
+                slot.vco64Settings.rows[1].semis = 7;
+                slot.vco64Settings.rows[2].semis = 3;
+                slot.vco64Settings.rows[3].semis = 10;
+                auto synth = std::make_unique<moder::Synth>();
+                synth->prepare(fs, 512);
+                synth->setParameters(p);
+                std::vector<float> out(static_cast<size_t>(6000 * 3), 0.0f);
+                float* ch[] = {out.data()};
+                synth->noteOn(57, 1.0f);
+                synth->render(ch, 1, 0, 9000); // into row 1
+                if (!overlap)
+                    synth->noteOff(57);
+                synth->noteOn(57, 1.0f);
+                if (overlap)
+                    synth->noteOff(57); // (the first press's key)
+                synth->render(ch, 1, 9000, 9000);
+                const std::vector<float> seg(out.begin() + 9000 + 300, out.begin() + 9000 + 2700); // 50 ms after the new note
+                return partialAmp(seg, fs, noteHz(64)) / std::max(1.0e-9, partialAmp(seg, fs, noteHz(57)));
+            };
+            const double fresh = monoRun(false);
+            CHECK(fresh < 0.5, "mono table: a detached note restarts at row 0 (row 1 / row 0 %.3f)", fresh);
+        }
+        const auto one = synthRender({60}, moder::kVco64ArpPingPong), oneOff = synthRender({60}, moder::kVco64ArpOff);
+        CHECK(maxDiff(one, oneOff) < 1e-5f, "arp: a single note just plays (%.6f)", double(maxDiff(one, oneOff)));
+        for (int mode : {moder::kVco64ArpDown, moder::kVco64ArpPingPong}) {
+            const auto o = synthRender({64, 57, 60}, mode);
+            CHECK(rms(o, settle) > 0.05 && rms(o, settle) < 0.75 * rPlain && maxDiff(o, chord) > 0.05f, "arp mode %d plays its own order", mode);
+        }
+        // The steps themselves
+        int idx = 0, dir = 1;
+        std::vector<int> seq;
+        for (int k = 0; k < 6; ++k) {
+            moder::vco64::arpStep(moder::kVco64ArpPingPong, 3, idx, dir);
+            seq.push_back(idx);
+        }
+        CHECK((seq == std::vector<int>{1, 2, 1, 0, 1, 2}), "arp ping-pong order");
+    }
+
+    // Table: rows add semitones / override wave and width, stepped by its own clock
+    {
+        int idx = 0, dir = 1;
+        bool done = false;
+        std::vector<int> seq;
+        for (int k = 0; k < 4; ++k) {
+            moder::vco64::tableStep(moder::kVco64TableOneShot, 3, idx, dir, done);
+            seq.push_back(idx);
+        }
+        CHECK((seq == std::vector<int>{1, 2, 2, 2}) && done, "table one-shot holds the last row");
+        idx = 0, dir = 1, done = false, seq.clear();
+        for (int k = 0; k < 5; ++k) {
+            moder::vco64::tableStep(moder::kVco64TablePingPong, 3, idx, dir, done);
+            seq.push_back(idx);
+        }
+        CHECK((seq == std::vector<int>{1, 2, 1, 0, 1}), "table ping-pong order");
+
+        // Off = the table ignored; one row +12 everywhere = an octave up
+        moder::Vco64Settings base = saw, up = saw;
+        up.tableOn = true;
+        for (auto& r : up.rows)
+            r.semis = 12;
+        const auto plain = play(base, 0.5f), oct = play(up, 0.5f);
+        const double p1 = partialAmp(oct.l, fs, hz, settle), p2 = partialAmp(oct.l, fs, 2.0 * hz, settle, hz);
+        CHECK(p1 < 0.02 && p2 > 0.2, "table +12: an octave up (220 %.3f, 440 %.3f)", p1, p2);
+        moder::Vco64Settings unused = up;
+        unused.tableOn = false;
+        CHECK(maxDiff(play(unused, 0.5f).l, plain.l) < 1e-6f, "table off: rows ignored");
+        // Wave and width overrides: a row of pulse 50 % on a saw slot plays the square
+        moder::Vco64Settings sqRow = saw;
+        sqRow.tableOn = true;
+        for (auto& r : sqRow.rows) {
+            r.wave = moder::kVco64Pulse;
+            r.pw = 0; // (0: the slot width, 50 % here)
+        }
+        CHECK(maxDiff(play(sqRow, 0.5f).l, sq.l) < 1e-5f, "table wave row: plays the pulse");
+        for (auto& r : sqRow.rows)
+            r.pw = -4; // 0.5 - 4/14
+        const auto nr = play(sqRow, 0.5f);
+        CHECK(partialAmp(nr.l, fs, 2.0 * hz, settle, hz) > 0.2 * sq1, "table pw row: narrows the pulse");
+        // Stepping: rows 0 / +7 alternate at 10 Hz -> both pitches present
+        moder::Vco64Settings alt = saw;
+        alt.tableOn = true;
+        alt.tableLength = 2;
+        alt.tableSpeed = static_cast<float>(std::log2(10.0 / 0.5) / 8.0);
+        alt.rows[1].semis = 7;
+        const auto a = play(alt, 0.5f);
+        const double a0 = partialAmp(a.l, fs, hz, settle), a7 = partialAmp(a.l, fs, hz * std::exp2(7.0 / 12.0), settle);
+        CHECK(a0 > 0.05 && a7 > 0.05, "table steps: both rows sound (%.3f, %.3f)", a0, a7);
+        // Noise rows: the chip's LFSR noise (not periodic at the note: little energy at 220 Hz vs the saw, but loud)
+        moder::Vco64Settings noisy = saw;
+        noisy.tableOn = true;
+        for (auto& r : noisy.rows)
+            r.wave = moder::kVco64Noise;
+        const auto nz = play(noisy, 0.5f);
+        CHECK(rms(nz.l, settle) > 0.1 && partialAmp(nz.l, fs, hz, settle) < 0.3 * f1, "table noise row: noise (rms %.3f, 220 Hz %.3f)",
+              rms(nz.l, settle), partialAmp(nz.l, fs, hz, settle));
+        bool finite = true;
+        for (float x : nz.l)
+            finite = finite && std::isfinite(x);
+        CHECK(finite, "table noise: finite");
+        // The step reported for the editor
+        moder::SamplePlayheads heads;
+        {
+            moder::SlotRamps slots{};
+            auto& r = slots[0];
+            r.table = sine;
+            r.vco64 = &alt;
+            r.levelStart = r.levelEnd = 1.0f;
+            r.widthStart = r.widthEnd = 0.5f;
+            r.playheads = &heads;
+            heads.beginBlock();
+            renderStereo(slots, fs, hz, 2400); // 50 ms at 10 Hz: row 0 still
+        }
+        CHECK(!heads.heads(0).empty() && heads.heads(1).empty(), "table: reports the step playing");
+    }
+
+    // Auto oversampling: a high saw (1234.5 Hz) folds its 39th harmonic (48145.5 Hz) onto 145.5 Hz without it
+    {
+        auto high = [&](int oversample) {
+            moder::SlotRamps slots{};
+            auto& r = slots[0];
+            r.table = sine;
+            r.vco64 = &saw;
+            r.levelStart = r.levelEnd = 1.0f;
+            r.oversample = oversample;
+            return renderStereo(slots, fs, 1234.5, 1 << 16).l; // (the wave repeats every 32000 samples: all partials on 1.5 Hz)
+        };
+        const auto plain = high(1), autoOs = high(0);
+        const double fund = partialAmp(autoOs, fs, 1234.5, settle);
+        const double aliasPlain = partialAmp(plain, fs, 145.5, settle, 1.5), aliasAuto = partialAmp(autoOs, fs, 145.5, settle, 1.5);
+        CHECK(fund > 0.2 && aliasAuto < 0.1 * aliasPlain && aliasAuto < 1e-3 * fund,
+              "auto oversampling: alias at 145.5 Hz %.6f (auto) vs %.6f (off), fundamental %.3f", aliasAuto, aliasPlain, fund);
+    }
+}
+
 // A multisample slot ramp at full level, centre pan.
 moder::SlotRamp multisampleSlot(const moder::Multisample* ms) {
     moder::SlotRamp r;
@@ -4237,6 +4628,7 @@ int main() {
     testWaveChain();
     testMultisample();
     testFm();
+    testVco64();
     testDx7();
     testFmImport();
     testFmChip();

@@ -45,6 +45,12 @@ enum FilterType : int {
     FilterFormantI,   //   vowel "ee"
     FilterFormantU,   //   vowel "oo"
     FilterSampleHold, //   sample-and-hold decimator, cutoff = hold rate
+    FilterSid6581Lp,  // Vintage: the C64 chip's filter (hellkitty Filter64 / reDIP-SID): a 2-integrator state variable
+    FilterSid6581Bp,  //   stepped at the chip's 1 MHz clock; 6581 = its uneven cutoff DAC + tanh curve (a floor
+    FilterSid6581Hp,  //   near 100 Hz, small glitches), soft resonance, output clipping
+    FilterSid8580Lp,  //   8580: linear cutoff (to ~12 kHz), its resonance curve
+    FilterSid8580Bp,
+    FilterSid8580Hp,
     kNumFilterTypes
 };
 
@@ -104,6 +110,7 @@ private:
     };
     struct Chan {
         std::array<double, 4> ladder{};
+        double sidLp = 0, sidBp = 0, sidHp = 0, sidClock = 0; // chip filter: integrators, 1 MHz clock remainder
         std::array<double, 5> otaEst{}; // OTA ladder: last input + stage outputs, for the tanh linearisation
         double svf1a = 0, svf2a = 0, svf1b = 0, svf2b = 0, onePole = 0;
         std::array<double, kMaxDisperserPoles> dispX{}, dispY{}; // Disperser all-pass states
@@ -155,6 +162,9 @@ private:
     double combDelay_ = 100.0, combFb_ = 0.0, shInc_ = 1.0; // comb delay (samples), feedback; sample-hold increment
     double dispA_ = 0.0, dispFb_ = 0.0;                      // Disperser all-pass coefficient and feedback
     double humpGain_ = 0.0;                                  // Juno HP resonance bump
+    double sidW0_ = 0.0, sidInvQ_ = 1.0;                     // chip filter: integrator gain per 1 MHz cycle, 1 / Q
+    double sidTick(Chan&, double x, int type) noexcept;
+    static bool isSid(int type) noexcept { return type >= FilterSid6581Lp && type <= FilterSid8580Hp; }
     Svf svfA_, svfB_;
 
     std::array<Chan, 2> chans_{};

@@ -35,6 +35,17 @@ cmake -S "$ROOT" -B "$BUILD_DIR" -DCMAKE_BUILD_TYPE="$CONFIG" -DMODER_COPY_PLUGI
 echo "==> Building ${PLUGIN_NAME}_VST3"
 cmake --build "$BUILD_DIR" --config "$CONFIG" --target "${PLUGIN_NAME}_VST3" -j "$JOBS"
 
+# Presets: empty the installed folder first so removed / renamed files don't linger, then copy
+# presets/ fresh. The folder is whatever CMake was configured with (MODER_PRESET_DIR).
+PRESET_DIR="$(sed -n 's/^MODER_PRESET_DIR:PATH=//p' "$BUILD_DIR/CMakeCache.txt")"
+case "$PRESET_DIR" in
+    "$HOME"/?*/?*) ;;   # sanity: at least two levels below $HOME, never $HOME or / itself
+    *) echo "error: refusing to empty unexpected preset dir '$PRESET_DIR'" >&2; exit 1 ;;
+esac
+echo "==> Refreshing presets in $PRESET_DIR"
+rm -rf "$PRESET_DIR"
+cmake --build "$BUILD_DIR" --config "$CONFIG" --target moder_presets
+
 SRC="$BUILD_DIR/plugin/${PLUGIN_NAME}_artefacts/$CONFIG/VST3/${PLUGIN_NAME}.vst3"
 [[ -d "$SRC" ]] || { echo "error: build output not found at $SRC" >&2; exit 1; }
 

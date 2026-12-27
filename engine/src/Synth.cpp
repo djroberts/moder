@@ -10,7 +10,7 @@ namespace {
 double noteToHz(double note) { return 440.0 * std::exp2((note - 69.0) / 12.0); }
 
 bool slotSounds(const SlotRamp& r) noexcept {
-    return r.table != nullptr && !r.table->frames.empty() && (r.levelStart > 0.0f || r.levelEnd > 0.0f);
+    return !r.muted && r.table != nullptr && !r.table->frames.empty() && (r.levelStart > 0.0f || r.levelEnd > 0.0f);
 }
 
 } // namespace
@@ -86,6 +86,9 @@ void Voice::start(int note, float velocity, std::uint64_t age, bool resetPhase, 
                 path.reset();
             voicePath_.reset();
         }
+    } else {
+        for (auto& o : osc_) // a retrigger keeping its phase (mono, not overlapping): the VCO64 table starts over
+            o.restartTables();
     }
     if (fresh) {
         modPrimed_ = false; // modulated ramps start where the modulation is, not where the last note left it
@@ -212,6 +215,9 @@ void Voice::applyTarget(int t, const ModTarget& target, float offset, const Voic
         // (FM values are ramped by the oscillator, per voice)
         case ModParam::SlotFmAmount: r.fmAmount = mod(r.fmAmount); break;
         case ModParam::SlotFmFeedback: r.fmFeedback = mod(r.fmFeedback); break;
+        // (the ring accumulator's rate: a step per chunk, no click (it only moves a phase increment))
+        case ModParam::SlotVcoRing: r.vcoRingSemis = mod(r.vcoRingSemis); break;
+        case ModParam::SlotVcoRingHz: r.vcoRingHz = mod(r.vcoRingHz); break;
         case ModParam::SlotFmLevel1:
         case ModParam::SlotFmLevel2:
         case ModParam::SlotFmLevel3:
@@ -517,6 +523,13 @@ void Voice::render(float* left, float* right, int n, const VoiceChunk& chunk, fl
         std::fill_n(voiceLaneRp_[static_cast<size_t>(l)], n, 0.0f);
     }
     unsigned voiceFed = 0;
+    if (chunk.chordCount > 0) { // VCO64 arps: the held chord, relative to this voice's own key
+        std::array<float, kMaxArpNotes> offsets{};
+        for (int k = 0; k < chunk.chordCount; ++k)
+            offsets[static_cast<size_t>(k)] = static_cast<float>(chunk.chord[static_cast<size_t>(k)] - note_);
+        for (auto& osc : osc_)
+            osc.setArpChord(offsets.data(), chunk.chordCount, chunk.chordVoice == this);
+    }
     for (size_t o = 0; o < osc_.size(); ++o) {
         if (!chunk.oscActive[o])
             continue;
@@ -652,6 +665,10 @@ void Synth::reset() noexcept {
         v.kill();
     heldCount_ = 0;
     monoVoice_ = nullptr;
+    pressed_.fill(false);
+    pressedCount_ = 0;
+    latchCount_ = 0;
+    arpVoice_ = nullptr;
 }
 
 void Synth::updateCurveTables() noexcept {
@@ -751,8 +768,55 @@ void Synth::removeHeld(int note) noexcept {
     heldCount_ = out;
 }
 
+void Synth::latchNote(int note) noexcept {
+    if (pressedCount_ == 0) {
+        latchCount_ = 0;      // nothing held: a new chord,
+        arpVoice_ = nullptr;  // started afresh by its own voice (not taken over from the one ringing out)
+    } else {
+        int out = 0; // keys already up leave the chord
+        for (int k = 0; k < latchCount_; ++k)
+            if (pressed_[static_cast<size_t>(latch_[static_cast<size_t>(k)])])
+                latch_[static_cast<size_t>(out++)] = latch_[static_cast<size_t>(k)];
+        latchCount_ = out;
+    }
+    for (int k = 0; k < latchCount_; ++k)
+        if (latch_[static_cast<size_t>(k)] == note)
+            return;
+    if (latchCount_ < kMaxArpNotes) {
+        latch_[static_cast<size_t>(latchCount_++)] = note;
+        std::sort(latch_.begin(), latch_.begin() + latchCount_);
+    }
+}
+
+void Synth::updateArpVoice(VoiceChunk& chunk) noexcept {
+    chunk.chordCount = latchCount_;
+    std::copy_n(latch_.begin(), latchCount_, chunk.chord.begin());
+    // The oldest voice whose key is held and in the chord; none held: the last one rings out
+    Voice* owner = nullptr;
+    for (auto& v : voices_) {
+        if (!v.isActive() || v.isReleased() || v.note() < 0)
+            continue;
+        bool inChord = false;
+        for (int k = 0; k < latchCount_; ++k)
+            inChord = inChord || latch_[static_cast<size_t>(k)] == v.note();
+        if (inChord && (owner == nullptr || v.age() < owner->age()))
+            owner = &v;
+    }
+    if (owner == nullptr)
+        owner = arpVoice_ != nullptr && arpVoice_->isActive() ? arpVoice_ : nullptr;
+    else if (arpVoice_ != nullptr && arpVoice_ != owner && arpVoice_->isActive())
+        owner->adoptArp(*arpVoice_); // its key went up: the arps carry on in a held voice
+    arpVoice_ = owner;
+    chunk.chordVoice = owner;
+}
+
 void Synth::noteOn(int note, float velocity) noexcept {
     note = std::clamp(note, 0, 127);
+    latchNote(note);
+    if (!pressed_[static_cast<size_t>(note)]) {
+        pressed_[static_cast<size_t>(note)] = true;
+        ++pressedCount_;
+    }
     if (params_.voiceMode != VoiceMode::Mono) {
         heldCount_ = 0;
         monoVoice_ = nullptr;
@@ -794,6 +858,10 @@ void Synth::noteOn(int note, float velocity) noexcept {
 }
 
 void Synth::noteOff(int note) noexcept {
+    if (note >= 0 && note < 128 && pressed_[static_cast<size_t>(note)]) {
+        pressed_[static_cast<size_t>(note)] = false; // (the arp chord keeps it: see latchNote)
+        --pressedCount_;
+    }
     if (params_.voiceMode != VoiceMode::Mono || monoVoice_ == nullptr) {
         for (auto& v : voices_)
             if (v.isActive() && !v.isReleased() && v.note() == note)
@@ -821,6 +889,8 @@ void Synth::noteOff(int note) noexcept {
 
 void Synth::allNotesOff() noexcept {
     heldCount_ = 0;
+    pressed_.fill(false);
+    pressedCount_ = 0;
     for (auto& v : voices_)
         if (v.isActive())
             v.release();
@@ -846,6 +916,7 @@ void Synth::render(float* const* channels, int numChannels, int startSample, int
         chunk.modWheel = modWheel_;
         chunk.aftertouch = aftertouch_;
         chunk.arpSeq = arpSeq_;
+        updateArpVoice(chunk);
 
         // Free-running LFOs share one clock; synced ones follow the host beat while it plays
         for (size_t l = 0; l < freePhase_.size(); ++l) {
@@ -895,6 +966,7 @@ void Synth::render(float* const* channels, int numChannels, int startSample, int
                 auto& r = ramps[s];
                 r.table = slot.table;
                 r.analog = slot.table != nullptr ? slot.analog : nullptr;
+                r.muted = slot.muted;
                 r.levelStart = sm.level;
                 r.levelEnd = sm.level = targetLevel + (sm.level - targetLevel) * k;
                 if (r.levelEnd < 1.0e-6f && targetLevel <= 0.0f)
@@ -934,6 +1006,9 @@ void Synth::render(float* const* channels, int numChannels, int startSample, int
                 r.noiseTone = slot.noiseTone;
                 r.noiseKeyTrack = slot.noiseKeyTrack;
                 r.fm = slot.fm ? &slot.fmSettings : nullptr;
+                r.vco64 = slot.vco64 ? &slot.vco64Settings : nullptr;
+                r.vcoRingSemis = slot.vco64Settings.ringSemis;
+                r.vcoRingHz = slot.vco64Settings.ringHz;
                 r.multisample = slot.multisample;
                 r.playheads = slot.playheads;
                 r.spectral = slot.spectral;
@@ -949,7 +1024,7 @@ void Synth::render(float* const* channels, int numChannels, int startSample, int
                 r.lanes = slot.lanes;
                 r.laneGain = slot.laneGain;
                 // a slot whose level is modulated may sound from a level of 0
-                const bool levelModulated = (plan_.slotLevels[o] >> s & 1) != 0 && r.table != nullptr && !r.table->frames.empty();
+                const bool levelModulated = !slot.muted && (plan_.slotLevels[o] >> s & 1) != 0 && r.table != nullptr && !r.table->frames.empty();
                 sounding = sounding || slotSounds(r) || levelModulated;
             }
             chunk.slots[o] = &ramps;
@@ -957,7 +1032,7 @@ void Synth::render(float* const* channels, int numChannels, int startSample, int
             chunk.levelEnd[o] = oscLevel_[o] = op.level + (oscLevel_[o] - op.level) * k;
             if (std::abs(oscLevel_[o] - op.level) < 1.0e-6f)
                 chunk.levelEnd[o] = oscLevel_[o] = op.level; // settle (a muted oscillator stops costing anything)
-            chunk.oscActive[o] = sounding && (chunk.levelStart[o] > 0.0f || chunk.levelEnd[o] > 0.0f || plan_.oscLevel[o]);
+            chunk.oscActive[o] = !op.muted && sounding && (chunk.levelStart[o] > 0.0f || chunk.levelEnd[o] > 0.0f || plan_.oscLevel[o]);
         }
 
         for (auto& v : voices_)

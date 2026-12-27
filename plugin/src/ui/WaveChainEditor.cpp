@@ -350,9 +350,9 @@ namespace
         const juce::String s (sound);
         if (s.startsWith ("WT:"))
             return ModerProcessor::wavetableRoot().getChildFile (s.substring (3));
-        return ModerProcessor::multisampleRoot().getChildFile ("OneShots").getChildFile (s + ".sfz");
+        return ModerProcessor::oneShotRoot().getChildFile (s + ".sfz");
     }
-    juce::File oneShotsRoot() { return ModerProcessor::multisampleRoot().getChildFile ("OneShots"); }
+    juce::File oneShotsRoot() { return ModerProcessor::oneShotRoot(); }
 } // namespace
 
 juce::StringArray waveChainIdeaProblems()
@@ -1604,7 +1604,9 @@ void WaveChainEditorPanel::addSoundsMenu (juce::PopupMenu& menu, std::vector<juc
             m.addItem (baseId + (int) targets.size(), f.getFileNameWithoutExtension());
         }
     };
-    juce::PopupMenu ms, samples;
+    juce::PopupMenu shots, ms, samples;
+    if (const auto root = ModerProcessor::oneShotRoot(); root.isDirectory())
+        addTree (shots, root, "*.sfz;*.SFZ", 0);
     if (const auto root = ModerProcessor::multisampleRoot(); root.isDirectory())
         addTree (ms, root, "*.sfz;*.SFZ", 0);
     if (const auto root = ModerProcessor::presetRoot().getChildFile ("Samples"); root.isDirectory())
@@ -1642,6 +1644,8 @@ void WaveChainEditorPanel::addSoundsMenu (juce::PopupMenu& menu, std::vector<juc
     juce::PopupMenu tables;
     if (const auto root = ModerProcessor::wavetableRoot(); root.isDirectory())
         addTables (tables, root, 0);
+    if (shots.getNumItems() > 0)
+        menu.addSubMenu ("OneShots", shots);
     if (ms.getNumItems() > 0)
         menu.addSubMenu ("Multisamples", ms);
     if (samples.getNumItems() > 0)
@@ -1760,7 +1764,7 @@ void WaveChainEditorPanel::ideasMenu()
     const bool have = oneShotsRoot().isDirectory();
     juce::PopupMenu menu;
     if (! have)
-        menu.addItem (-1, "Needs presets/Multisamples/OneShots (see tools/gen_oneshots.py)", false);
+        menu.addItem (-1, "Needs presets/OneShots (see tools/gen_oneshots.py)", false);
     // "Group/Name" ideas go in a submenu per group (in the order the groups first appear)
     juce::StringArray groups;
     std::vector<juce::PopupMenu> subs;

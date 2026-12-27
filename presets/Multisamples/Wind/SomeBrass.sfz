@@ -1,0 +1,5 @@
+// Converted from SomeBrass.talsmpl (TAL-Sampler). One <group> per TAL sample layer; layers sound together.
+// TAL amp envelope, normalized 0..1 in TAL units (not converted): attack=0.0000 decay=0.0000 sustain=1.0000 release=0.0000
+
+<group> // layer A
+<region> sample=SomeBrass_S1.flac pitch_keycenter=60 lokey=0 hikey=127 offset=0 end=16383 loop_mode=loop_continuous loop_start=8517 loop_end=13322 loop_crossfade=0.049567

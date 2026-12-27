@@ -57,6 +57,7 @@ private:
     ModerProcessor::EnvSeqPattern shape;
     int pattern = 0, gridSteps = 4;
     bool bipolar = false, loop = true;
+    double syncBeats = 0.0; // beats per unit when synced, else 0
     float playPos = -1.0f;
     double viewStart = 0.0, viewLen = 3.0;
     bool autoFit = true;
