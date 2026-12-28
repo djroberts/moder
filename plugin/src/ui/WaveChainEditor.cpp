@@ -1,6 +1,9 @@
 #include "WaveChainEditor.h"
 
+#include "../LibraryIndex.h"
 #include "ModerLookAndFeel.h"
+
+#include <limits>
 #include "Theme.h"
 #include "Widgets.h"
 
@@ -296,51 +299,51 @@ namespace
 
             // ---- Oscillator: wavetable and single-cycle steps (phase-accumulator playback; Start scans the table)
             { "Oscillator/Wave Scan Pad  (1/4, 2 bars)", 1, true, {
-                { "WT:AKWF/AKWF_overtone", 4, 0, false, 0.6f, 0.7f, 0.0f },  { "WT:AKWF/AKWF_overtone", 4, 0, false, 0.6f, 0.7f, 0.14f },
-                { "WT:AKWF/AKWF_overtone", 4, 7, false, 0.6f, 0.7f, 0.29f }, { "WT:AKWF/AKWF_overtone", 4, 7, false, 0.6f, 0.7f, 0.43f },
-                { "WT:AKWF/AKWF_overtone", 4, 5, false, 0.6f, 0.7f, 0.57f }, { "WT:AKWF/AKWF_overtone", 4, 5, false, 0.6f, 0.7f, 0.71f },
-                { "WT:AKWF/AKWF_overtone", 4, 3, false, 0.6f, 0.7f, 0.86f }, { "WT:AKWF/AKWF_overtone", 4, 0, false, 0.6f, 0.7f, 1.0f } } },
+                { "WT:Moder/Evolving/OvertoneScan.wav", 4, 0, false, 0.6f, 0.7f, 0.0f },  { "WT:Moder/Evolving/OvertoneScan.wav", 4, 0, false, 0.6f, 0.7f, 0.14f },
+                { "WT:Moder/Evolving/OvertoneScan.wav", 4, 7, false, 0.6f, 0.7f, 0.29f }, { "WT:Moder/Evolving/OvertoneScan.wav", 4, 7, false, 0.6f, 0.7f, 0.43f },
+                { "WT:Moder/Evolving/OvertoneScan.wav", 4, 5, false, 0.6f, 0.7f, 0.57f }, { "WT:Moder/Evolving/OvertoneScan.wav", 4, 5, false, 0.6f, 0.7f, 0.71f },
+                { "WT:Moder/Evolving/OvertoneScan.wav", 4, 3, false, 0.6f, 0.7f, 0.86f }, { "WT:Moder/Evolving/OvertoneScan.wav", 4, 0, false, 0.6f, 0.7f, 1.0f } } },
             { "Oscillator/Chip Arp  (1/16)", 1, true, {
-                { "WT:AKWF/AKWF_oscchip", 1, 0, false, 0, 0.6f, 0.0f },  { "WT:AKWF/AKWF_oscchip", 1, 12, false, 0, 0.5f, 0.1f },
-                { "WT:AKWF/AKWF_oscchip", 1, 7, false, 0, 0.5f, 0.2f },  { "WT:AKWF/AKWF_oscchip", 1, 12, false, 0, 0.5f, 0.3f },
-                { "WT:AKWF/AKWF_oscchip", 1, 3, false, 0, 0.6f, 0.4f },  { "WT:AKWF/AKWF_oscchip", 1, 12, false, 0, 0.5f, 0.5f },
-                { "WT:AKWF/AKWF_oscchip", 1, 7, false, 0, 0.5f, 0.6f },  { "WT:AKWF/AKWF_oscchip", 1, 15, false, 0, 0.5f, 0.7f },
-                { "WT:AKWF/AKWF_oscchip", 1, 0, false, 0, 0.6f, 0.8f },  { "WT:AKWF/AKWF_oscchip", 1, 12, false, 0, 0.5f, 0.9f },
-                { "WT:AKWF/AKWF_oscchip", 1, 5, false, 0, 0.5f, 1.0f },  { "WT:AKWF/AKWF_oscchip", 1, 12, false, 0, 0.5f, 0.9f },
-                { "WT:AKWF/AKWF_oscchip", 1, 3, false, 0, 0.6f, 0.8f },  { "WT:AKWF/AKWF_oscchip", 1, 10, false, 0, 0.5f, 0.7f },
-                { "WT:AKWF/AKWF_oscchip", 1, 7, false, 0, 0.5f, 0.6f },  { "WT:AKWF/AKWF_oscchip", 1, 2, false, 0, 0.5f, 0.5f } } },
+                { "WT:Moder/Digital/ChipOsc.wav", 1, 0, false, 0, 0.6f, 0.0f },  { "WT:Moder/Digital/ChipOsc.wav", 1, 12, false, 0, 0.5f, 0.1f },
+                { "WT:Moder/Digital/ChipOsc.wav", 1, 7, false, 0, 0.5f, 0.2f },  { "WT:Moder/Digital/ChipOsc.wav", 1, 12, false, 0, 0.5f, 0.3f },
+                { "WT:Moder/Digital/ChipOsc.wav", 1, 3, false, 0, 0.6f, 0.4f },  { "WT:Moder/Digital/ChipOsc.wav", 1, 12, false, 0, 0.5f, 0.5f },
+                { "WT:Moder/Digital/ChipOsc.wav", 1, 7, false, 0, 0.5f, 0.6f },  { "WT:Moder/Digital/ChipOsc.wav", 1, 15, false, 0, 0.5f, 0.7f },
+                { "WT:Moder/Digital/ChipOsc.wav", 1, 0, false, 0, 0.6f, 0.8f },  { "WT:Moder/Digital/ChipOsc.wav", 1, 12, false, 0, 0.5f, 0.9f },
+                { "WT:Moder/Digital/ChipOsc.wav", 1, 5, false, 0, 0.5f, 1.0f },  { "WT:Moder/Digital/ChipOsc.wav", 1, 12, false, 0, 0.5f, 0.9f },
+                { "WT:Moder/Digital/ChipOsc.wav", 1, 3, false, 0, 0.6f, 0.8f },  { "WT:Moder/Digital/ChipOsc.wav", 1, 10, false, 0, 0.5f, 0.7f },
+                { "WT:Moder/Digital/ChipOsc.wav", 1, 7, false, 0, 0.5f, 0.6f },  { "WT:Moder/Digital/ChipOsc.wav", 1, 2, false, 0, 0.5f, 0.5f } } },
             { "Oscillator/Saw-Square Bass & Kit  (1/8)", 1, true, {
-                { "WT:AKWF/AKWF_bw_perfectwaves/AKWF_saw.wav", 2, -12, false, 0, 0.6f }, { "Fixed/KickTight", 2, 0, true, 0, 1 },
-                { "WT:AKWF/AKWF_bw_perfectwaves/AKWF_squ.wav", 2, -12, false, 0, 0.5f }, { "Fixed/HatClosed", 2, 0, true, 0, 0.5f },
-                { "WT:AKWF/AKWF_bw_perfectwaves/AKWF_saw.wav", 2, -10, false, 0, 0.6f }, { "Fixed/KickTight", 2, 0, true, 0, 0.9f },
-                { "WT:AKWF/AKWF_bw_perfectwaves/AKWF_squ.wav", 2, -7, false, 0, 0.5f },  { "Fixed/Clap", 2, 0, true, 0, 0.8f } } },
+                { "WT:Moder/Cycles/PerfectSaw.wav", 2, -12, false, 0, 0.6f }, { "Fixed/KickTight", 2, 0, true, 0, 1 },
+                { "WT:Moder/Cycles/PerfectSquare.wav", 2, -12, false, 0, 0.5f }, { "Fixed/HatClosed", 2, 0, true, 0, 0.5f },
+                { "WT:Moder/Cycles/PerfectSaw.wav", 2, -10, false, 0, 0.6f }, { "Fixed/KickTight", 2, 0, true, 0, 0.9f },
+                { "WT:Moder/Cycles/PerfectSquare.wav", 2, -7, false, 0, 0.5f },  { "Fixed/Clap", 2, 0, true, 0, 0.8f } } },
             { "Oscillator/Vocal Table Sweep  (1/4t)", 1, true, {
-                { "WT:AKWF/AKWF_hvoice", k4t, 0, false, 0.4f, 0.7f, 0.0f }, { "WT:AKWF/AKWF_hvoice", k4t, 0, false, 0.4f, 0.7f, 0.2f },
-                { "WT:AKWF/AKWF_hvoice", k4t, 3, false, 0.4f, 0.7f, 0.4f }, { "WT:AKWF/AKWF_hvoice", k4t, 3, false, 0.4f, 0.7f, 0.6f },
-                { "WT:AKWF/AKWF_hvoice", k4t, 5, false, 0.4f, 0.7f, 0.8f }, { "WT:AKWF/AKWF_hvoice", k4t, 7, false, 0.4f, 0.7f, 1.0f } } },
+                { "WT:Moder/Acoustic/HumanVoice.wav", k4t, 0, false, 0.4f, 0.7f, 0.0f }, { "WT:Moder/Acoustic/HumanVoice.wav", k4t, 0, false, 0.4f, 0.7f, 0.2f },
+                { "WT:Moder/Acoustic/HumanVoice.wav", k4t, 3, false, 0.4f, 0.7f, 0.4f }, { "WT:Moder/Acoustic/HumanVoice.wav", k4t, 3, false, 0.4f, 0.7f, 0.6f },
+                { "WT:Moder/Acoustic/HumanVoice.wav", k4t, 5, false, 0.4f, 0.7f, 0.8f }, { "WT:Moder/Acoustic/HumanVoice.wav", k4t, 7, false, 0.4f, 0.7f, 1.0f } } },
             { "Oscillator/FM Table Stutter  (1/32 + 1/4)", 1, true, {
-                { "WT:AKWF/AKWF_fmsynth", 0.5f, 0, false, 0, 0.6f, 0.0f }, { "WT:AKWF/AKWF_fmsynth", 0.5f, 0, false, 0, 0.5f, 0.3f },
-                { "WT:AKWF/AKWF_fmsynth", 0.5f, 0, false, 0, 0.5f, 0.6f }, { "WT:AKWF/AKWF_fmsynth", 0.5f, 0, false, 0, 0.4f, 0.9f },
+                { "WT:Moder/Synthesis/FMSynth.wav", 0.5f, 0, false, 0, 0.6f, 0.0f }, { "WT:Moder/Synthesis/FMSynth.wav", 0.5f, 0, false, 0, 0.5f, 0.3f },
+                { "WT:Moder/Synthesis/FMSynth.wav", 0.5f, 0, false, 0, 0.5f, 0.6f }, { "WT:Moder/Synthesis/FMSynth.wav", 0.5f, 0, false, 0, 0.4f, 0.9f },
                 { "Pitched/FmBell", 2, 12, false, 0, 0.8f },
-                { "WT:AKWF/AKWF_fmsynth", 0.5f, 7, false, 0, 0.6f, 0.9f }, { "WT:AKWF/AKWF_fmsynth", 0.5f, 7, false, 0, 0.5f, 0.6f },
-                { "WT:AKWF/AKWF_fmsynth", 0.5f, 7, false, 0, 0.5f, 0.3f }, { "WT:AKWF/AKWF_fmsynth", 0.5f, 7, false, 0, 0.4f, 0.0f },
+                { "WT:Moder/Synthesis/FMSynth.wav", 0.5f, 7, false, 0, 0.6f, 0.9f }, { "WT:Moder/Synthesis/FMSynth.wav", 0.5f, 7, false, 0, 0.5f, 0.6f },
+                { "WT:Moder/Synthesis/FMSynth.wav", 0.5f, 7, false, 0, 0.5f, 0.3f }, { "WT:Moder/Synthesis/FMSynth.wav", 0.5f, 7, false, 0, 0.4f, 0.0f },
                 { "Fixed/KickTight", 2, 0, true, 0, 1 },
-                { "WT:AKWF/AKWF_fmsynth", 4, 0, false, 0.3f, 0.6f, 0.5f }, { "Fixed/Clap", 4, 0, true, 0, 0.8f } } },
+                { "WT:Moder/Synthesis/FMSynth.wav", 4, 0, false, 0.3f, 0.6f, 0.5f }, { "Fixed/Clap", 4, 0, true, 0, 0.8f } } },
             { "Oscillator/Drawbar Walk  (1/8)", 1, true, {
-                { "WT:AKWF/AKWF_eorgan", 2, 0, false, 0.1f, 0.6f, 0.0f }, { "WT:AKWF/AKWF_eorgan", 2, 0, false, 0.1f, 0.6f, 0.15f },
-                { "WT:AKWF/AKWF_eorgan", 2, 5, false, 0.1f, 0.6f, 0.3f }, { "WT:AKWF/AKWF_eorgan", 2, 5, false, 0.1f, 0.6f, 0.45f },
-                { "WT:AKWF/AKWF_eorgan", 2, 7, false, 0.1f, 0.6f, 0.6f }, { "WT:AKWF/AKWF_eorgan", 2, 7, false, 0.1f, 0.6f, 0.75f },
-                { "WT:AKWF/AKWF_eorgan", 2, 5, false, 0.1f, 0.6f, 0.9f }, { "WT:AKWF/AKWF_eorgan", 2, 3, false, 0.1f, 0.6f, 1.0f } } },
+                { "WT:Moder/Acoustic/ElectricOrgan.wav", 2, 0, false, 0.1f, 0.6f, 0.0f }, { "WT:Moder/Acoustic/ElectricOrgan.wav", 2, 0, false, 0.1f, 0.6f, 0.15f },
+                { "WT:Moder/Acoustic/ElectricOrgan.wav", 2, 5, false, 0.1f, 0.6f, 0.3f }, { "WT:Moder/Acoustic/ElectricOrgan.wav", 2, 5, false, 0.1f, 0.6f, 0.45f },
+                { "WT:Moder/Acoustic/ElectricOrgan.wav", 2, 7, false, 0.1f, 0.6f, 0.6f }, { "WT:Moder/Acoustic/ElectricOrgan.wav", 2, 7, false, 0.1f, 0.6f, 0.75f },
+                { "WT:Moder/Acoustic/ElectricOrgan.wav", 2, 5, false, 0.1f, 0.6f, 0.9f }, { "WT:Moder/Acoustic/ElectricOrgan.wav", 2, 3, false, 0.1f, 0.6f, 1.0f } } },
             { "Oscillator/Sub & Snap  (1/8d + 1/16)", 1, true, {
-                { "WT:AKWF/AKWF_bw_perfectwaves/AKWF_sin.wav", 3, -12, false, 0, 0.9f }, { "Fixed/Snap", 1, 0, true, 0, 0.7f },
-                { "WT:AKWF/AKWF_bw_perfectwaves/AKWF_sin.wav", 2, -12, false, 0, 0.8f }, { "Fixed/Snap", 2, 0, true, 0, 0.8f },
-                { "WT:AKWF/AKWF_bw_perfectwaves/AKWF_sin.wav", 3, -5, false, 0, 0.9f },  { "Fixed/Rim", 1, 0, true, 0, 0.6f },
-                { "WT:AKWF/AKWF_bw_perfectwaves/AKWF_sin.wav", 2, -7, false, 0, 0.8f },  { "Fixed/Clap", 2, 0, true, 0, 0.8f } } },
+                { "WT:Moder/Cycles/Sine.wav", 3, -12, false, 0, 0.9f }, { "Fixed/Snap", 1, 0, true, 0, 0.7f },
+                { "WT:Moder/Cycles/Sine.wav", 2, -12, false, 0, 0.8f }, { "Fixed/Snap", 2, 0, true, 0, 0.8f },
+                { "WT:Moder/Cycles/Sine.wav", 3, -5, false, 0, 0.9f },  { "Fixed/Rim", 1, 0, true, 0, 0.6f },
+                { "WT:Moder/Cycles/Sine.wav", 2, -7, false, 0, 0.8f },  { "Fixed/Clap", 2, 0, true, 0, 0.8f } } },
             { "Oscillator/Bit Crush Hook  (1/8 + 1/16)", 1, true, {
-                { "WT:AKWF/AKWF_bitreduced", 2, 0, false, 0, 0.6f, 0.0f },  { "Fixed/BitGlitch", 1, 0, true, 0, 0.5f },
-                { "WT:AKWF/AKWF_bitreduced", 1, 12, false, 0, 0.5f, 0.3f }, { "WT:AKWF/AKWF_bitreduced", 2, 7, false, 0, 0.6f, 0.5f },
-                { "Fixed/KickDrive", 2, 0, true, 0, 1 },                    { "WT:AKWF/AKWF_bitreduced", 2, 3, false, 0, 0.6f, 0.7f },
-                { "Fixed/Laser", 2, 0, true, 0, 0.5f },                     { "WT:AKWF/AKWF_bitreduced", 4, -2, false, 0.2f, 0.6f, 1.0f } } },
+                { "WT:Moder/Digital/BitReduced.wav", 2, 0, false, 0, 0.6f, 0.0f },  { "Fixed/BitGlitch", 1, 0, true, 0, 0.5f },
+                { "WT:Moder/Digital/BitReduced.wav", 1, 12, false, 0, 0.5f, 0.3f }, { "WT:Moder/Digital/BitReduced.wav", 2, 7, false, 0, 0.6f, 0.5f },
+                { "Fixed/KickDrive", 2, 0, true, 0, 1 },                    { "WT:Moder/Digital/BitReduced.wav", 2, 3, false, 0, 0.6f, 0.7f },
+                { "Fixed/Laser", 2, 0, true, 0, 0.5f },                     { "WT:Moder/Digital/BitReduced.wav", 4, -2, false, 0.2f, 0.6f, 1.0f } } },
         };
         return all;
     }
@@ -1585,56 +1588,42 @@ void WaveChainEditorPanel::timerCallback()
 
 void WaveChainEditorPanel::addSoundsMenu (juce::PopupMenu& menu, std::vector<juce::File>& targets, int baseId) const
 {
-    std::function<void (juce::PopupMenu&, const juce::File&, const juce::String&, int)> addTree;
-    addTree = [&addTree, &targets, baseId] (juce::PopupMenu& m, const juce::File& dir, const juce::String& pattern, int depth)
+    // From the library snapshots (scanned off the message thread: the folders may be on a cloud drive)
+    juce::SharedResourcePointer<LibraryIndex> library;
+    bool scanning = false;
+    auto addTree = [&] (juce::PopupMenu& m, const juce::File& root, const juce::String& pattern)
     {
-        if (depth < 5)
-            for (const auto& sub : dir.findChildFiles (juce::File::findDirectories, false))
-            {
-                juce::PopupMenu subMenu;
-                addTree (subMenu, sub, pattern, depth + 1);
-                if (subMenu.getNumItems() > 0)
-                    m.addSubMenu (sub.getFileName(), subMenu);
-            }
-        auto files = dir.findChildFiles (juce::File::findFiles, false, pattern);
-        files.sort();
-        for (const auto& f : files)
-        {
-            targets.push_back (f);
-            m.addItem (baseId + (int) targets.size(), f.getFileNameWithoutExtension());
-        }
+        if (const auto tree = library->get (root))
+            addLibraryTree (m, *tree, pattern, targets, baseId, 5, std::numeric_limits<size_t>::max());
+        else
+            scanning = true;
     };
     juce::PopupMenu shots, ms, samples;
-    if (const auto root = ModerProcessor::oneShotRoot(); root.isDirectory())
-        addTree (shots, root, "*.sfz;*.SFZ", 0);
-    if (const auto root = ModerProcessor::multisampleRoot(); root.isDirectory())
-        addTree (ms, root, "*.sfz;*.SFZ", 0);
-    if (const auto root = ModerProcessor::presetRoot().getChildFile ("Samples"); root.isDirectory())
-        addTree (samples, root, "*.wav;*.aif;*.aiff;*.flac;*.ogg", 0);
+    addTree (shots, ModerProcessor::oneShotRoot(), "*.sfz");
+    addTree (ms, ModerProcessor::multisampleRoot(), "*.sfz");
+    addTree (samples, ModerProcessor::presetRoot().getChildFile ("Samples"), "*.wav;*.aif;*.aiff;*.flac;*.ogg");
     // Oscillators: a folder plays as a whole wavetable (the step's Start scans its frames), a file as one cycle
-    std::function<void (juce::PopupMenu&, const juce::File&, int)> addTables;
-    addTables = [&addTables, &targets, baseId] (juce::PopupMenu& m, const juce::File& dir, int depth)
+    std::function<void (juce::PopupMenu&, const LibraryIndex::Node&, int)> addTables;
+    addTables = [&addTables, &targets, baseId] (juce::PopupMenu& m, const LibraryIndex::Node& node, int depth)
     {
-        auto files = dir.findChildFiles (juce::File::findFiles, false, "*.wav;*.WAV");
-        files.sort();
+        std::vector<juce::File> files;
+        for (const auto& e : node.files)
+            if (e.file.hasFileExtension ("wav"))
+                files.push_back (e.file);
         if (depth > 0 && files.size() > 1)
         {
-            targets.push_back (dir);
-            m.addItem (baseId + (int) targets.size(), "Whole table  (" + juce::String (files.size()) + " frames)");
+            targets.push_back (node.dir);
+            m.addItem (baseId + (int) targets.size(), "Whole table  (" + juce::String ((int) files.size()) + " frames)");
             m.addSeparator();
         }
         if (depth < 4)
-        {
-            auto dirs = dir.findChildFiles (juce::File::findDirectories, false);
-            dirs.sort();
-            for (const auto& sub : dirs)
+            for (const auto& sub : node.subs)
             {
                 juce::PopupMenu subMenu;
                 addTables (subMenu, sub, depth + 1);
                 if (subMenu.getNumItems() > 0)
-                    m.addSubMenu (sub.getFileName(), subMenu);
+                    m.addSubMenu (sub.dir.getFileName(), subMenu);
             }
-        }
         for (const auto& f : files)
         {
             targets.push_back (f);
@@ -1642,8 +1631,12 @@ void WaveChainEditorPanel::addSoundsMenu (juce::PopupMenu& menu, std::vector<juc
         }
     };
     juce::PopupMenu tables;
-    if (const auto root = ModerProcessor::wavetableRoot(); root.isDirectory())
-        addTables (tables, root, 0);
+    if (const auto tree = library->get (ModerProcessor::wavetableRoot()))
+        addTables (tables, *tree, 0);
+    else
+        scanning = true;
+    if (scanning)
+        menu.addItem (-1, "Scanning the library...", false);
     if (shots.getNumItems() > 0)
         menu.addSubMenu ("OneShots", shots);
     if (ms.getNumItems() > 0)

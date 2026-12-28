@@ -1,0 +1,127 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<ModerPatch name="Glass Grand" category="Keys" version="1">
+  <Description>Osc 1: the concert grand; Osc 2: a soft FM glass tine an octave up that fades fast. Piano with a halo.</Description>
+  <MODER osc1_s1_multisample_path="@presets/Multisamples/Keys/ConcertGrand.sfz"
+         mod1_dst="osc2_s1_level" patch_name="Glass Grand" patch_category="Keys">
+    <PARAM id="env1_attack" value="0.9999998807907104"/>
+    <PARAM id="env1_decay" value="3000.00048828125"/>
+    <PARAM id="env1_release" value="499.9998474121094"/>
+    <PARAM id="env1_sustain" value="1.0"/>
+    <PARAM id="mod1_amt" value="0.5"/>
+    <PARAM id="mod1_src" value="9.0"/>
+    <PARAM id="osc1_s1_send1" value="1.0"/>
+    <PARAM id="osc1_s1_type" value="7.0"/>
+    <PARAM id="osc1_s2_send1" value="1.0"/>
+    <PARAM id="osc1_s3_send1" value="1.0"/>
+    <PARAM id="osc1_s4_send1" value="1.0"/>
+    <PARAM id="osc1_s5_send1" value="1.0"/>
+    <PARAM id="osc2_octave" value="1.0"/>
+    <PARAM id="osc2_s1_fm_feedback" value="0.0"/>
+    <PARAM id="osc2_s1_level" value="0.25"/>
+    <PARAM id="osc2_s1_send1" value="1.0"/>
+    <PARAM id="osc2_s1_type" value="6.0"/>
+    <PARAM id="osc2_s2_send1" value="1.0"/>
+    <PARAM id="osc2_s3_send1" value="1.0"/>
+    <PARAM id="osc2_s4_send1" value="1.0"/>
+    <PARAM id="osc2_s5_send1" value="1.0"/>
+    <PARAM id="voice_lane1_volume" value="0.8849999904632568"/>
+    <PARAM id="voice_lane2_volume" value="0.4429999887943268"/>
+    <PARAM id="voice_lane3_volume" value="0.4429999887943268"/>
+    <PARAM id="voice_lane4_volume" value="0.4429999887943268"/>
+    <ZONEMAP slot="0" name="ConcertGrand" warnings="">
+      <SAMPLE path="@presets/Multisamples/Keys/ConcertGrand_S1.flac" start="0"
+              end="575999" loop="1" loopStart="0" loopEnd="-1" crossfade="0.0"/>
+      <SAMPLE path="@presets/Multisamples/Keys/ConcertGrand_S2.flac" start="0"
+              end="575999" loop="1" loopStart="0" loopEnd="-1" crossfade="0.0"/>
+      <SAMPLE path="@presets/Multisamples/Keys/ConcertGrand_S3.flac" start="0"
+              end="575999" loop="1" loopStart="0" loopEnd="-1" crossfade="0.0"/>
+      <SAMPLE path="@presets/Multisamples/Keys/ConcertGrand_S4.flac" start="0"
+              end="575999" loop="1" loopStart="0" loopEnd="-1" crossfade="0.0"/>
+      <SAMPLE path="@presets/Multisamples/Keys/ConcertGrand_S5.flac" start="0"
+              end="575999" loop="1" loopStart="0" loopEnd="-1" crossfade="0.0"/>
+      <SAMPLE path="@presets/Multisamples/Keys/ConcertGrand_S6.flac" start="0"
+              end="575999" loop="1" loopStart="0" loopEnd="-1" crossfade="0.0"/>
+      <SAMPLE path="@presets/Multisamples/Keys/ConcertGrand_S7.flac" start="0"
+              end="575999" loop="1" loopStart="0" loopEnd="-1" crossfade="0.0"/>
+      <SAMPLE path="@presets/Multisamples/Keys/ConcertGrand_S8.flac" start="0"
+              end="575999" loop="1" loopStart="0" loopEnd="-1" crossfade="0.0"/>
+      <SAMPLE path="@presets/Multisamples/Keys/ConcertGrand_S9.flac" start="0"
+              end="573395" loop="1" loopStart="0" loopEnd="-1" crossfade="0.0"/>
+      <SAMPLE path="@presets/Multisamples/Keys/ConcertGrand_S10.flac" start="0"
+              end="499169" loop="1" loopStart="0" loopEnd="-1" crossfade="0.0"/>
+      <SAMPLE path="@presets/Multisamples/Keys/ConcertGrand_S11.flac" start="0"
+              end="434552" loop="1" loopStart="0" loopEnd="-1" crossfade="0.0"/>
+      <SAMPLE path="@presets/Multisamples/Keys/ConcertGrand_S12.flac" start="0"
+              end="378299" loop="1" loopStart="0" loopEnd="-1" crossfade="0.0"/>
+      <SAMPLE path="@presets/Multisamples/Keys/ConcertGrand_S13.flac" start="0"
+              end="329328" loop="1" loopStart="0" loopEnd="-1" crossfade="0.0"/>
+      <SAMPLE path="@presets/Multisamples/Keys/ConcertGrand_S14.flac" start="0"
+              end="286697" loop="1" loopStart="0" loopEnd="-1" crossfade="0.0"/>
+      <SAMPLE path="@presets/Multisamples/Keys/ConcertGrand_S15.flac" start="0"
+              end="249584" loop="1" loopStart="0" loopEnd="-1" crossfade="0.0"/>
+      <SAMPLE path="@presets/Multisamples/Keys/ConcertGrand_S16.flac" start="0"
+              end="217275" loop="1" loopStart="0" loopEnd="-1" crossfade="0.0"/>
+      <SAMPLE path="@presets/Multisamples/Keys/ConcertGrand_S17.flac" start="0"
+              end="189149" loop="1" loopStart="0" loopEnd="-1" crossfade="0.0"/>
+      <SAMPLE path="@presets/Multisamples/Keys/ConcertGrand_S18.flac" start="0"
+              end="164663" loop="1" loopStart="0" loopEnd="-1" crossfade="0.0"/>
+      <SAMPLE path="@presets/Multisamples/Keys/ConcertGrand_S19.flac" start="0"
+              end="143999" loop="1" loopStart="0" loopEnd="-1" crossfade="0.0"/>
+      <ZONE sample="0" keyLo="0" keyHi="25" velLo="1" velHi="127" root="24"
+            keyTrack="1.0" tune="0.0" gain="0.0" pan="0.0" velTrack="0.0"/>
+      <ZONE sample="1" keyLo="26" keyHi="29" velLo="1" velHi="127" root="28"
+            keyTrack="1.0" tune="0.0" gain="0.0" pan="0.0" velTrack="0.0"/>
+      <ZONE sample="2" keyLo="30" keyHi="33" velLo="1" velHi="127" root="32"
+            keyTrack="1.0" tune="0.0" gain="0.0" pan="0.0" velTrack="0.0"/>
+      <ZONE sample="3" keyLo="34" keyHi="37" velLo="1" velHi="127" root="36"
+            keyTrack="1.0" tune="0.0" gain="0.0" pan="0.0" velTrack="0.0"/>
+      <ZONE sample="4" keyLo="38" keyHi="41" velLo="1" velHi="127" root="40"
+            keyTrack="1.0" tune="0.0" gain="0.0" pan="0.0" velTrack="0.0"/>
+      <ZONE sample="5" keyLo="42" keyHi="45" velLo="1" velHi="127" root="44"
+            keyTrack="1.0" tune="0.0" gain="0.0" pan="0.0" velTrack="0.0"/>
+      <ZONE sample="6" keyLo="46" keyHi="49" velLo="1" velHi="127" root="48"
+            keyTrack="1.0" tune="0.0" gain="0.0" pan="0.0" velTrack="0.0"/>
+      <ZONE sample="7" keyLo="50" keyHi="53" velLo="1" velHi="127" root="52"
+            keyTrack="1.0" tune="0.0" gain="0.0" pan="0.0" velTrack="0.0"/>
+      <ZONE sample="8" keyLo="54" keyHi="57" velLo="1" velHi="127" root="56"
+            keyTrack="1.0" tune="0.0" gain="0.0" pan="0.0" velTrack="0.0"/>
+      <ZONE sample="9" keyLo="58" keyHi="61" velLo="1" velHi="127" root="60"
+            keyTrack="1.0" tune="0.0" gain="0.0" pan="0.0" velTrack="0.0"/>
+      <ZONE sample="10" keyLo="62" keyHi="65" velLo="1" velHi="127" root="64"
+            keyTrack="1.0" tune="0.0" gain="0.0" pan="0.0" velTrack="0.0"/>
+      <ZONE sample="11" keyLo="66" keyHi="69" velLo="1" velHi="127" root="68"
+            keyTrack="1.0" tune="0.0" gain="0.0" pan="0.0" velTrack="0.0"/>
+      <ZONE sample="12" keyLo="70" keyHi="73" velLo="1" velHi="127" root="72"
+            keyTrack="1.0" tune="0.0" gain="0.0" pan="0.0" velTrack="0.0"/>
+      <ZONE sample="13" keyLo="74" keyHi="77" velLo="1" velHi="127" root="76"
+            keyTrack="1.0" tune="0.0" gain="0.0" pan="0.0" velTrack="0.0"/>
+      <ZONE sample="14" keyLo="78" keyHi="81" velLo="1" velHi="127" root="80"
+            keyTrack="1.0" tune="0.0" gain="0.0" pan="0.0" velTrack="0.0"/>
+      <ZONE sample="15" keyLo="82" keyHi="85" velLo="1" velHi="127" root="84"
+            keyTrack="1.0" tune="0.0" gain="0.0" pan="0.0" velTrack="0.0"/>
+      <ZONE sample="16" keyLo="86" keyHi="89" velLo="1" velHi="127" root="88"
+            keyTrack="1.0" tune="0.0" gain="0.0" pan="0.0" velTrack="0.0"/>
+      <ZONE sample="17" keyLo="90" keyHi="93" velLo="1" velHi="127" root="92"
+            keyTrack="1.0" tune="0.0" gain="0.0" pan="0.0" velTrack="0.0"/>
+      <ZONE sample="18" keyLo="94" keyHi="127" velLo="1" velHi="127" root="96"
+            keyTrack="1.0" tune="0.0" gain="0.0" pan="0.0" velTrack="0.0"/>
+    </ZONEMAP>
+    <BUSFX>
+      <SLOT pool="0" bus="3" order="0" type="2.0" on="1.0" mode="0.0" mix="0.2000000029802322"
+            p1="1.0" p2="0.0" p3="0.0" p4="0.0" p5="0.0" p6="0.0" p7="0.0"
+            p8="0.0" p9="0.0" p10="0.0" p11="0.0"/>
+      <SLOT pool="1" bus="3" order="1" type="1.0" on="1.0" mode="1.0" mix="0.2000000029802322"
+            p1="0.449999988079071" p2="0.6000000238418579" p3="0.2000000029802322"
+            p4="1.0" p5="0.800000011920929" p6="0.0" p7="0.0" p8="0.0" p9="0.0"
+            p10="0.0" p11="0.0"/>
+    </BUSFX>
+    <FM>
+      <SLOT r1_2="1.0" fmop1_decay="1800.000244140625" fmop1_sustain="0.0"
+            fmop1_release="799.999755859375" fmop2_coarse="7.0" fmop2_level="0.300000011920929"
+            fmop2_velocity="0.6000000238418579" fmop2_decay="499.9998474121094"
+            fmop2_sustain="0.0" fmop2_release="400.0" fmop3_level="0.0" fmop4_level="0.0"
+            fmop5_level="0.0" fmop6_level="0.0" key="8"/>
+    </FM>
+  </MODER>
+</ModerPatch>

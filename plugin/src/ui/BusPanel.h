@@ -55,21 +55,24 @@ public:
     void select (int index);
 
     class Column;
+    class OutTag;
 
 private:
     friend class Column;
-    void timerCallback() override { refresh(); }
+    void timerCallback() override;
     void refresh();
     void showAddMenu (int bus, juce::Component& target);
     void showFxMenu (int bus, int slot, juce::Component& target);
 
     ModerProcessor& processor;
     std::array<std::unique_ptr<Column>, params::kNumFxBuses> columns;
+    std::array<std::unique_ptr<OutTag>, params::kNumBuses> outTags;   // where bus 1..3 goes
+    int shownRouting = -1;
     std::unique_ptr<BusFxEditor> editor;
     juce::TextButton closeButton;
     int selected = -1;
     juce::String shownStructure;
-    juce::Rectangle<int> hintArea, gridArea, flowArea, editorWell, editorTitle, editorArea;
+    juce::Rectangle<int> hintArea, gridArea, editorWell, editorTitle, editorArea;
 };
 
 } // namespace moder

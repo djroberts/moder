@@ -181,16 +181,23 @@ inline int layoutUnison(const UnisonSettings& u, std::array<UnisonVoice, kMaxUni
     // Blend works per stack pitch: the voice(s) of each pitch nearest the centre play at full level,
     // that pitch's other (more detuned) voices at `blend`. Without this the stack pitches, which never
     // sit in the centre, would all be at `blend` and vanish at blend 0. Unison 1 (no detune): all full.
+    // Tied inner voices (a symmetric left/right pair) share that full level, so at blend 0 every pitch
+    // has the same power; they never drop below `blend`, so blend 1 stays all full.
     const float blend = requested > 1 ? std::clamp(u.blend, 0.0f, 1.0f) : 1.0f;
     const float step = 1.0f / static_cast<float>(voices - 1);
+    const float tol = 0.5f * step * 1e-3f;
     for (int k = 0; k < voices; ++k) {
         auto& v = out[static_cast<size_t>(k)];
         float nearest = 2.0f;
         for (int j = 0; j < voices; ++j)
             if (out[static_cast<size_t>(j)].semitones == v.semitones)
                 nearest = std::min(nearest, std::abs(out[static_cast<size_t>(j)].pos));
-        const bool inner = std::abs(v.pos) <= nearest + 0.5f * step * 1e-3f;
-        const float w = inner ? 1.0f : blend;
+        int innerCount = 0;
+        for (int j = 0; j < voices; ++j)
+            if (out[static_cast<size_t>(j)].semitones == v.semitones && std::abs(out[static_cast<size_t>(j)].pos) <= nearest + tol)
+                ++innerCount;
+        const bool inner = std::abs(v.pos) <= nearest + tol;
+        const float w = inner ? std::max(blend, 1.0f / std::sqrt(static_cast<float>(innerCount))) : blend;
         power += w * w;
         const float pan = v.pos * std::clamp(u.spread, 0.0f, 1.0f);
         v.gainL = w * std::sqrt(1.0f - pan);

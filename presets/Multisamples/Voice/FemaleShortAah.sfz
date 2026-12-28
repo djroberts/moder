@@ -1,19 +1,13 @@
-// Converted from FemaleShortAah.talsmpl (TAL-Sampler). One <group> per TAL sample layer; layers sound together.
+// Converted from FemaleShortAah.talsmpl (TAL-Sampler), then cleaned up: the TAL patch stacked two layers
+// over the same files with root keys 11 semitones apart (and stretched S3 down to key 0). Rebuilt as one
+// layer: root keys and tune from the measured pitch of each sample, loops re-cut at matching zero crossings.
 // TAL amp envelope, normalized 0..1 in TAL units (not converted): attack=0.0360 decay=1.0000 sustain=0.8350 release=0.0000
 
-<group> // layer A
-<region> sample=FemaleShortAah_S1.flac pitch_keycenter=48 lokey=21 hikey=50 offset=0 end=26307 loop_mode=loop_continuous loop_start=9503 loop_end=26303 loop_crossfade=0.030000
-<region> sample=FemaleShortAah_S2.flac pitch_keycenter=52 lokey=51 hikey=53 offset=0 end=27741 loop_mode=loop_continuous loop_start=9603 loop_end=27737 loop_crossfade=0.030000
-<region> sample=FemaleShortAah_S3.flac pitch_keycenter=55 lokey=54 hikey=57 offset=0 end=23146 loop_mode=loop_continuous loop_start=8233 loop_end=23143 loop_crossfade=0.030000
-<region> sample=FemaleShortAah_S4.flac pitch_keycenter=59 lokey=58 hikey=59 offset=0 end=26055 loop_mode=loop_continuous loop_start=9573 loop_end=26051 loop_crossfade=0.030000
-<region> sample=FemaleShortAah_S5.flac pitch_keycenter=62 lokey=60 hikey=64 offset=0 end=21988 loop_mode=loop_continuous loop_start=7035 loop_end=21984 loop_crossfade=0.030000
-<region> sample=FemaleShortAah_S6.flac pitch_keycenter=65 lokey=65 hikey=67 offset=0 end=23897 loop_mode=loop_continuous loop_start=3553 loop_end=23892 loop_crossfade=0.030000
-<region> sample=FemaleShortAah_S7.flac pitch_keycenter=69 lokey=68 hikey=70 offset=0 end=31850 loop_mode=loop_continuous loop_start=12763 loop_end=31845 loop_crossfade=0.030000
-<region> sample=FemaleShortAah_S8.flac pitch_keycenter=72 lokey=71 hikey=108 offset=0 end=30455 loop_mode=loop_continuous loop_start=15379 loop_end=30451 loop_crossfade=0.030000
-
-<group> // layer B
-<region> sample=FemaleShortAah_S3.flac pitch_keycenter=66 lokey=0 hikey=67 offset=0 end=23146 loop_mode=loop_continuous loop_start=9333 loop_end=23142 loop_crossfade=0.030000
-<region> sample=FemaleShortAah_S4.flac pitch_keycenter=69 lokey=68 hikey=70 offset=0 end=26055 loop_mode=loop_continuous loop_start=7352 loop_end=23400 loop_crossfade=0.030000
-<region> sample=FemaleShortAah_S5.flac pitch_keycenter=72 lokey=71 hikey=73 offset=0 end=21988 loop_mode=loop_continuous loop_start=4154 loop_end=20263 loop_crossfade=0.030000
-<region> sample=FemaleShortAah_S6.flac pitch_keycenter=75 lokey=74 hikey=76 offset=0 end=23897 loop_mode=loop_continuous loop_start=3415 loop_end=14713 loop_crossfade=0.030000
-<region> sample=FemaleShortAah_S7.flac pitch_keycenter=78 lokey=77 hikey=90 offset=0 end=31850 loop_mode=loop_continuous loop_start=365 loop_end=31850 loop_crossfade=0.013140
+<group>
+<region> sample=FemaleShortAah_S1.flac pitch_keycenter=48 tune=-8 lokey=0 hikey=50 offset=0 end=26307 loop_mode=loop_continuous loop_start=7830 loop_end=24752 loop_crossfade=0.030000
+<region> sample=FemaleShortAah_S2.flac pitch_keycenter=52 tune=11 lokey=51 hikey=58 offset=0 end=27741 loop_mode=loop_continuous loop_start=6127 loop_end=25673 loop_crossfade=0.030000
+<region> sample=FemaleShortAah_S3.flac pitch_keycenter=66 tune=9 lokey=59 hikey=67 offset=0 end=23146 loop_mode=loop_continuous loop_start=7211 loop_end=22428 loop_crossfade=0.030000
+<region> sample=FemaleShortAah_S4.flac pitch_keycenter=69 tune=11 lokey=68 hikey=70 offset=0 end=26055 loop_mode=loop_continuous loop_start=8700 loop_end=25532 loop_crossfade=0.030000
+<region> sample=FemaleShortAah_S5.flac pitch_keycenter=72 tune=13 lokey=71 hikey=73 offset=0 end=21988 loop_mode=loop_continuous loop_start=7781 loop_end=20947 loop_crossfade=0.030000
+<region> sample=FemaleShortAah_S6.flac pitch_keycenter=75 tune=-8 lokey=74 hikey=76 offset=0 end=23897 loop_mode=loop_continuous loop_start=5113 loop_end=21624 loop_crossfade=0.030000
+<region> sample=FemaleShortAah_S7.flac pitch_keycenter=78 lokey=77 hikey=127 offset=0 end=31850 loop_mode=loop_continuous loop_start=13948 loop_end=31796 loop_crossfade=0.030000

@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<ModerPatch name="Metal Garden" category="Bells" version="1">
+  <Description>Osc 1: a WaveChain looping FM metal and glass strikes; Osc 2: a console FM chip bell. Wind chimes that keep on swinging.</Description>
+  <MODER patch_name="Metal Garden" patch_category="Bells">
+    <PARAM id="env1_attack" value="0.9999998807907104"/>
+    <PARAM id="env1_decay" value="1999.999755859375"/>
+    <PARAM id="env1_release" value="2500.0"/>
+    <PARAM id="env1_sustain" value="0.800000011920929"/>
+    <PARAM id="osc1_s1_send1" value="1.0"/>
+    <PARAM id="osc1_s1_type" value="9.0"/>
+    <PARAM id="osc1_s2_send1" value="1.0"/>
+    <PARAM id="osc1_s3_send1" value="1.0"/>
+    <PARAM id="osc1_s4_send1" value="1.0"/>
+    <PARAM id="osc1_s5_send1" value="1.0"/>
+    <PARAM id="osc2_s1_fm_feedback" value="0.0"/>
+    <PARAM id="osc2_s1_level" value="0.300000011920929"/>
+    <PARAM id="osc2_s1_send1" value="1.0"/>
+    <PARAM id="osc2_s1_type" value="6.0"/>
+    <PARAM id="osc2_s2_send1" value="1.0"/>
+    <PARAM id="osc2_s3_send1" value="1.0"/>
+    <PARAM id="osc2_s4_send1" value="1.0"/>
+    <PARAM id="osc2_s5_send1" value="1.0"/>
+    <PARAM id="voice_lane1_volume" value="0.7129999995231628"/>
+    <PARAM id="voice_lane2_volume" value="0.3560000061988831"/>
+    <PARAM id="voice_lane3_volume" value="0.3560000061988831"/>
+    <PARAM id="voice_lane4_volume" value="0.3560000061988831"/>
+    <BUSFX>
+      <SLOT pool="0" bus="3" order="0" type="1.0" on="1.0" mode="3.0" mix="0.4000000059604645"
+            p1="0.449999988079071" p2="0.6000000238418579" p3="0.2000000029802322"
+            p4="1.0" p5="0.800000011920929" p6="0.0" p7="0.0" p8="0.0" p9="0.0"
+            p10="0.0" p11="0.0"/>
+    </BUSFX>
+    <FM>
+      <SLOT r1_2="1.0" fmop1_coarse="2.0" fmop1_ch_d1r="4.0" fmop1_ch_d2r="2.0"
+            fmop1_ch_rr="5.0" fmop1_ch_sl="10.0" fmop1_ch_mul="2.0" fmop2_coarse="7.0"
+            fmop2_level="0.699999988079071" fmop2_ch_d1r="8.0" fmop2_ch_d2r="2.0"
+            fmop2_ch_rr="6.0" fmop2_ch_sl="12.0" fmop2_ch_tl="30.0" fmop2_ch_mul="7.0"
+            fmop3_level="0.0" fmop4_level="0.0" fmop5_level="0.0" fmop6_level="0.0"
+            fmv_dx="1.0" fmv_model="2.0" key="8"/>
+    </FM>
+    <WAVECHAIN>
+      <SLOT steps="4.0" loop_end="3.0" s1_seconds="0.5" s1_fade="0.300000011920929"
+            s1_level="0.800000011920929" s2_source="1.0" s2_seconds="0.3499999940395355"
+            s2_fade="0.300000011920929" s2_level="0.699999988079071" s2_semis="5.0"
+            s3_source="2.0" s3_seconds="0.4000000059604645" s3_fade="0.300000011920929"
+            s3_level="0.5" s3_semis="12.0" s4_source="1.0" s4_seconds="0.5"
+            s4_fade="0.300000011920929" s4_level="0.6000000238418579" s4_semis="-5.0"
+            key="0">
+        <SOURCE path="@presets/OneShots/Pitched/FmMetal.sfz"/>
+        <SOURCE path="@presets/OneShots/Pitched/Glass.sfz"/>
+        <SOURCE path="@presets/OneShots/Pitched/FmGlock.sfz"/>
+      </SLOT>
+    </WAVECHAIN>
+  </MODER>
+</ModerPatch>

@@ -43,11 +43,29 @@ namespace
     }
 }
 
+/** The live modulation offset (normalised) of a destination in the newest voice; false when nothing modulates it. */
+static bool liveModOffset (ModerProcessor& p, const juce::String& destId, float& offset)
+{
+    auto& s = p.state();
+    bool found = false;
+    for (int m = 0; m < params::kNumModSlots; ++m)
+        if (s.getRawParameterValue (params::modId (m, "on"))->load() > 0.5f
+            && juce::roundToInt (s.getRawParameterValue (params::modId (m, "src"))->load()) != 0
+            && p.modDest (m) == destId)
+        {
+            offset = p.uiVoices().modOffset[(size_t) m].load (std::memory_order_relaxed);   // the destination's sum
+            found = true;
+        }
+    return found;
+}
+
 SlotView readSlot (ModerProcessor& p, int slot)
 {
     SlotView v;
     v.type = juce::roundToInt (raw (p, params::keyId (slot, "type")));
     v.index = raw (p, params::keyId (slot, "index"));
+    if (float off = 0.0f; liveModOffset (p, params::keyId (slot, "index"), off))
+        v.liveIndex = juce::jlimit (0.0f, 1.0f, v.index + off);
     v.level = raw (p, params::keyId (slot, "level"));
     v.table = p.slotTableForDisplay (slot);
     v.analog = p.slotAnalogForDisplay (slot);
@@ -119,6 +137,24 @@ SlotView readSlot (ModerProcessor& p, int slot)
         v.stack = 0;
         v.warp = {};
     }
+    if (v.type == params::TypePhysical)
+    {
+        v.physical = true;
+        v.physSet.exciter = (PhysExciter) juce::jlimit (0, kNumPhysExciters - 1, juce::roundToInt (raw (p, params::keyId (slot, "phys_exciter"))));
+        v.physSet.resonator = (PhysResonator) juce::jlimit (0, kNumPhysResonators - 1, juce::roundToInt (raw (p, params::keyId (slot, "phys_resonator"))));
+        v.physSet.decay = raw (p, params::keyId (slot, "phys_decay"));
+        v.physSet.tone = raw (p, params::keyId (slot, "phys_tone"));
+        v.physSet.position = raw (p, params::keyId (slot, "phys_position"));
+        v.physSet.material = raw (p, params::keyId (slot, "phys_material"));
+        v.physSet.force = raw (p, params::keyId (slot, "phys_force"));
+        v.table = nullptr;
+        v.analog = nullptr;
+        v.pulseWidth = 0.0f;
+        v.phase = 0.0f;
+        v.unison = 1;
+        v.stack = 0;
+        v.warp = {};
+    }
     if (v.type == params::TypeVco64)
     {
         v.vco = true;
@@ -177,7 +213,7 @@ static float fmValueAt (const FmSettings& fs, double ph, double displayHz)
     return y;
 }
 
-float SlotView::valueAt (double t, double extraPhase) const
+float SlotView::valueAtIndex (float idx, double t, double extraPhase) const
 {
     if (fm)
     {
@@ -190,7 +226,7 @@ float SlotView::valueAt (double t, double extraPhase) const
         return 0.0f;
     double ph = t * std::exp2 ((double) octave) + (double) phase + extraPhase;
     ph -= std::floor (ph);
-    return ui::sampleSlot (*table, index, ph, pulseWidth, analog, displayHz(), warp.active() ? &warp : nullptr);
+    return ui::sampleSlot (*table, idx, ph, pulseWidth, analog, displayHz(), warp.active() ? &warp : nullptr);
 }
 
 //==============================================================================
@@ -238,8 +274,8 @@ void WaveDisplay::paint (juce::Graphics& g)
     const double cycles = juce::jmax (2.0, std::exp2 ((double) -minOct));
     const int numPoints = juce::jlimit (64, 8192, juce::jmax ((int) plot.getWidth() * 2, (int) (cycles * std::exp2 ((double) maxOct) * 48.0)));
     drawBackground (g, area, plot, cycles <= 2.0 ? 8 : (int) cycles);
-    std::vector<float> mix ((size_t) numPoints + 1, 0.0f);
-    bool any = false;
+    std::vector<float> mix ((size_t) numPoints + 1, 0.0f), liveMix ((size_t) numPoints + 1, 0.0f);
+    bool any = false, anyLive = false;
 
     // Individual slots (faint)
     for (int s = 0; s < kNumGeneratorSlots; ++s)
@@ -249,6 +285,7 @@ void WaveDisplay::paint (juce::Graphics& g)
             continue;
 
         any = true;
+        anyLive = anyLive || v.indexModulated();
         juce::Path p;
         for (int i = 0; i <= numPoints; ++i)
         {
@@ -256,6 +293,7 @@ void WaveDisplay::paint (juce::Graphics& g)
             const float x = plot.getX() + plot.getWidth() * (float) i / (float) numPoints;
             const float val = v.valueAt (t);
             mix[(size_t) i] += val * v.level;
+            liveMix[(size_t) i] += (v.indexModulated() ? v.valueAtIndex (v.liveIndex, t) : val) * v.level;
             const float y = midY - juce::jlimit (-1.2f, 1.2f, val * v.displayScale()) * halfH * 0.8f;
             i == 0 ? p.startNewSubPath (x, y) : p.lineTo (x, y);
         }
@@ -275,6 +313,9 @@ void WaveDisplay::paint (juce::Graphics& g)
             samples.push_back ({ juce::String (s + 1) + "  " + juce::String (v.spectral->name).toUpperCase() + " (SPECTRAL)", ui::slotAccent (s) });
         else if (v.type == params::TypeGranular && v.level > 0.0f && v.granular != nullptr)
             samples.push_back ({ juce::String (s + 1) + "  " + juce::String (v.granular->name).toUpperCase() + " (GRANULAR)", ui::slotAccent (s) });
+        else if (v.type == params::TypePhysical && v.level > 0.0f)
+            samples.push_back ({ juce::String (s + 1) + "  " + params::physExciters[(int) v.physSet.exciter].toUpperCase() + " > "
+                                     + params::physResonators[(int) v.physSet.resonator].toUpperCase() + " (PHYSICAL)", ui::slotAccent (s) });
         else if (v.type == params::TypeWaveChain && v.level > 0.0f && v.waveChain != nullptr)
             samples.push_back ({ juce::String (s + 1) + "  WAVECHAIN, " + juce::String ((int) v.waveChain->sources.size()) + " SOUNDS", ui::slotAccent (s) });
     }
@@ -325,6 +366,21 @@ void WaveDisplay::paint (juce::Graphics& g)
     juce::ColourGradient grad (theme::saw, plot.getX(), 0.0f, theme::tri, plot.getRight(), 0.0f, false);
     grad.addColour (0.35, theme::pulse);
     grad.addColour (0.65, theme::sine);
+
+    if (anyLive)   // the mix as modulation plays it (table index), lighter, behind the set shape
+    {
+        juce::Path live;
+        for (int i = 0; i <= numPoints; ++i)
+        {
+            const float x = plot.getX() + plot.getWidth() * (float) i / (float) numPoints;
+            const float y = midY - juce::jlimit (-1.2f, 1.2f, liveMix[(size_t) i] * scale) * halfH;
+            i == 0 ? live.startNewSubPath (x, y) : live.lineTo (x, y);
+        }
+        auto liveGrad = grad;
+        liveGrad.multiplyOpacity (0.4f);
+        g.setGradientFill (liveGrad);
+        g.strokePath (live, { 1.8f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded });
+    }
 
     auto fillGrad = grad;
     fillGrad.multiplyOpacity (0.12f);
@@ -416,6 +472,11 @@ void SlotPreview::paint (juce::Graphics& g)
     if (isGranular())
     {
         paintGranular (g);
+        return;
+    }
+    if (view.physical)
+    {
+        paintPhysical (g);
         return;
     }
     if (view.vco)   // the chip waveform, no sculpting
@@ -530,6 +591,64 @@ void SlotPreview::paintWaveChain (juce::Graphics& g)
     g.setColour (juce::Colours::white.withAlpha (0.6f));
     g.setFont (theme::font (10.0f));
     g.drawText ("CLICK TO EDIT", label, juce::Justification::centredRight);
+}
+
+void SlotPreview::paintPhysical (juce::Graphics& g)
+{
+    const auto accent = ui::slotAccent (slot);
+    auto area = getLocalBounds().toFloat();
+    g.setColour (juce::Colour (0xff0b0e16));
+    g.fillRoundedRectangle (area, 12.0f);
+    const auto plot = area.reduced (10.0f, 14.0f);
+    constexpr int kCols = 240;
+    const auto& ps = view.physSet;
+    const bool same = physPeaksValid && ps.exciter == physPeaksOf.exciter && ps.resonator == physPeaksOf.resonator
+                      && juce::exactlyEqual (ps.decay, physPeaksOf.decay) && juce::exactlyEqual (ps.tone, physPeaksOf.tone)
+                      && juce::exactlyEqual (ps.position, physPeaksOf.position) && juce::exactlyEqual (ps.material, physPeaksOf.material)
+                      && juce::exactlyEqual (ps.force, physPeaksOf.force);
+    if (! same)
+    {
+        // One note (C3 at 48 kHz, velocity 0.8), as the engine plays it: the peak of each column
+        constexpr double sr = 48000.0;
+        constexpr int total = 36000, per = total / kCols;
+        auto voice = std::make_unique<PhysicalVoice>();
+        voice->restart (false);
+        const PhysicalMacros m { ps.decay, ps.tone, ps.position, ps.material, ps.force };
+        std::array<float, per> l {}, r {};
+        physPeaks.assign (kCols, 0.0f);
+        for (int c = 0; c < kCols; ++c)
+        {
+            l.fill (0.0f);
+            r.fill (0.0f);
+            voice->render (ps, m, 130.8128, sr, 0.8f, 1.0f, 1.0f, 0.0f, 0.0f, l.data(), r.data(), nullptr, per);
+            float pk = 0.0f;
+            for (int i = 0; i < per; ++i)
+                pk = juce::jmax (pk, std::abs (l[(size_t) i]));
+            physPeaks[(size_t) c] = pk / juce::MathConstants<float>::sqrt2;   // (centre pan: equal power)
+        }
+        physPeaksOf = ps;
+        physPeaksValid = true;
+    }
+    float peak = 1.0e-4f;
+    for (auto v : physPeaks)
+        peak = juce::jmax (peak, v);
+    juce::Path p;
+    const float midY = plot.getCentreY(), halfH = plot.getHeight() * 0.5f;
+    p.startNewSubPath (plot.getX(), midY);
+    for (int c = 0; c < kCols; ++c)
+        p.lineTo (plot.getX() + plot.getWidth() * (float) c / (float) (kCols - 1), midY - halfH * physPeaks[(size_t) c] / peak);
+    for (int c = kCols - 1; c >= 0; --c)
+        p.lineTo (plot.getX() + plot.getWidth() * (float) c / (float) (kCols - 1), midY + halfH * physPeaks[(size_t) c] / peak);
+    p.closeSubPath();
+    g.setColour (accent.withAlpha (view.level > 0.0f ? 0.55f : 0.2f));
+    g.fillPath (p);
+    g.setColour (accent);
+    g.strokePath (p, juce::PathStrokeType (1.0f));
+    g.setColour (juce::Colours::white.withAlpha (0.6f));
+    g.setFont (theme::font (10.5f, true));
+    g.drawText (params::physExciters[(int) ps.exciter].toUpperCase() + " > " + params::physResonators[(int) ps.resonator].toUpperCase()
+                    + "  -  0.75 S",
+                area.reduced (12.0f, 6.0f), juce::Justification::topLeft);
 }
 
 void SlotPreview::paintGranular (juce::Graphics& g)
@@ -808,6 +927,13 @@ void SlotPreview::paintContent (juce::Graphics& g)
         auto value = [&] (double t) { return slotValue (idx, t, 0.0); };
         g.setColour (accent.withAlpha (0.07f + 0.13f * (1.0f - depth)));
         g.strokePath (wavePath (frameRect (depth), value, false, 0.85f), juce::PathStrokeType (1.0f));
+    }
+
+    if (view.indexModulated())   // where modulation has moved the index: lighter, at its own depth
+    {
+        auto live = [&] (double t) { return slotValue (view.liveIndex, t, 0.0); };
+        g.setColour (accent.withAlpha (0.45f));
+        g.strokePath (wavePath (frameRect (view.liveIndex), live, false, 0.85f), { 1.8f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded });
     }
 
     auto current = [&] (double t) { return slotValue (view.index, t, 0.0); };

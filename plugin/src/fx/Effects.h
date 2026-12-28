@@ -44,6 +44,16 @@ public:
 std::unique_ptr<Effect> createEffect (int type);
 
 //==============================================================================
+/** Moves slot settings while a chain runs (the global mod routes): asked per chunk of FxPool::chunk samples. */
+struct FxModulator
+{
+    virtual ~FxModulator() = default;
+    virtual bool modulates (int slot) const noexcept = 0;
+    /** `settings` arrives as the slot's own; `sample` is the chunk's first sample in the processed buffer. */
+    virtual void apply (int slot, int sample, FxSlotSettings& settings) const noexcept = 0;
+};
+
+//==============================================================================
 /** A pool of effect slots shared by all buses. A slot keeps its engines (and so its tail) while it is moved;
     the chains are lists of pool slots run in series. Engines are created on the message thread, only for the
     types a slot has used (ensureEngine), so empty slots cost nothing; on / off and type changes cross-fade
@@ -63,8 +73,9 @@ public:
     void restart (int slot) noexcept { slots[(size_t) slot].generation.fetch_add (1, std::memory_order_relaxed); }
 
     /** Audio thread: runs `count` pool slots in order, in place on a mono or stereo buffer. `settings` is
-        indexed by pool slot. */
-    void process (juce::AudioBuffer<float>&, const int* chain, int count, const FxSlotSettings* settings, double bpm);
+        indexed by pool slot; `mod` (optional) moves them per chunk. */
+    void process (juce::AudioBuffer<float>&, const int* chain, int count, const FxSlotSettings* settings, double bpm,
+                  const FxModulator* mod = nullptr);
 
     /** Current gain reduction (dB) of a pool slot; 0 when it has no meter or is off. */
     float getSlotReductionDb (int slot) const noexcept { return slots[(size_t) slot].meter.load (std::memory_order_relaxed); }

@@ -13,32 +13,45 @@ namespace
     constexpr int kBrowseId = 1'000'000;
     constexpr int kClearId = 1'000'001;
 
-    juce::Array<juce::File> sortedChildren (const juce::File& dir, int what, const juce::String& pattern = "*")
+    // The menus are built from LibraryIndex snapshots (scanned off the message thread): no disk access here.
+    using Node = LibraryIndex::Node;
+    using Entry = LibraryIndex::Entry;
+
+    std::vector<const Entry*> wavFiles (const Node& node)
     {
-        auto files = dir.findChildFiles (what, false, pattern);
-        files.sort();
-        return files;
+        std::vector<const Entry*> out;
+        for (const auto& e : node.files)
+            if (e.file.hasFileExtension ("wav"))
+                out.push_back (&e);
+        return out;
     }
 
-    juce::Array<juce::File> wavFiles (const juce::File& dir)
+    // Waveform mode: mirrors the folder tree; every single-cycle .wav is an item, and a multi-frame .wav is a
+    // submenu of its frames ("<file>#N", 1-based). Each item's id indexes `targets` (id - 1).
+    void addWaveformMenu (juce::PopupMenu& menu, const Node& node, std::vector<juce::File>& targets)
     {
-        return sortedChildren (dir, juce::File::findFiles, "*.wav;*.WAV");
-    }
-
-    // Waveform mode: mirrors the folder tree; every .wav is an item. Each item's id indexes `targets` (id - 1).
-    void addWaveformMenu (juce::PopupMenu& menu, const juce::File& dir, std::vector<juce::File>& targets, int depth)
-    {
-        if (depth < 6)
-            for (const auto& sub : sortedChildren (dir, juce::File::findDirectories))
-            {
-                juce::PopupMenu subMenu;
-                addWaveformMenu (subMenu, sub, targets, depth + 1);
-                if (subMenu.getNumItems() > 0)
-                    menu.addSubMenu (sub.getFileName(), subMenu);
-            }
-
-        for (const auto& f : wavFiles (dir))
+        for (const auto& sub : node.subs)
         {
+            juce::PopupMenu subMenu;
+            addWaveformMenu (subMenu, sub, targets);
+            if (subMenu.getNumItems() > 0)
+                menu.addSubMenu (sub.dir.getFileName(), subMenu);
+        }
+
+        for (const auto* e : wavFiles (node))
+        {
+            const auto& f = e->file;
+            if (e->frames > 1)
+            {
+                juce::PopupMenu framesMenu;
+                for (int n = 1; n <= e->frames; ++n)
+                {
+                    targets.push_back (juce::File (f.getFullPathName() + "#" + juce::String (n)));
+                    framesMenu.addItem ((int) targets.size(), "Frame " + juce::String (n));
+                }
+                menu.addSubMenu (f.getFileNameWithoutExtension() + "  -  " + juce::String (e->frames) + " frames", framesMenu);
+                continue;
+            }
             targets.push_back (f);
             menu.addItem ((int) targets.size(), f.getFileNameWithoutExtension());
         }
@@ -47,74 +60,64 @@ namespace
     // Wavetable mode: a folder of single cycles is itself a wavetable (one frame per file), so folders
     // are the items. Only real multi-frame .wav files are listed as files (single cycles would be one
     // frame: Index would have nothing to move through).
-    bool isMultiFrameWav (const juce::File& f)
+    void addWavetableMenu (juce::PopupMenu& menu, const Node& node, std::vector<juce::File>& targets, int depth)
     {
-        constexpr juce::int64 singleCycleMaxBytes = 2048 * 4 * 2 + 4096;   // < two 2048-sample frames of stereo 16-bit (+ chunks)
-        return f.getSize() > singleCycleMaxBytes && wavetableFrameCount (f.getFullPathName().toStdString()) > 1;
-    }
+        const auto wavs = wavFiles (node);
 
-    void addWavetableMenu (juce::PopupMenu& menu, const juce::File& dir, std::vector<juce::File>& targets, int depth)
-    {
-        const auto wavs = wavFiles (dir);
-        const auto subs = sortedChildren (dir, juce::File::findDirectories);
-
-        if (depth > 0 && wavs.size() > 1 && ! subs.isEmpty())
+        if (depth > 0 && wavs.size() > 1 && ! node.subs.empty())
         {
-            targets.push_back (dir);
-            menu.addItem ((int) targets.size(), "This folder  -  " + juce::String (wavs.size()) + " frames");
+            targets.push_back (node.dir);
+            menu.addItem ((int) targets.size(), "This folder  -  " + juce::String ((int) wavs.size()) + " frames");
             menu.addSeparator();
         }
 
-        if (depth < 6)
-            for (const auto& sub : subs)
+        for (const auto& sub : node.subs)
+        {
+            const auto subWavs = wavFiles (sub);
+            const bool hasMultiFrame = std::any_of (subWavs.begin(), subWavs.end(), [] (const Entry* e) { return e->frames > 1; });
+
+            if (sub.subs.empty() && ! hasMultiFrame)
             {
-                const auto subWavs = wavFiles (sub);
-                const bool hasSubdirs = ! sortedChildren (sub, juce::File::findDirectories).isEmpty();
-                const bool hasMultiFrame = std::any_of (subWavs.begin(), subWavs.end(), isMultiFrameWav);
-
-                if (! hasSubdirs && ! hasMultiFrame)
+                // Plain folder of single cycles: pick it directly
+                if (subWavs.size() > 1)
                 {
-                    // Plain folder of single cycles: pick it directly
-                    if (subWavs.size() > 1)
-                    {
-                        targets.push_back (sub);
-                        menu.addItem ((int) targets.size(), sub.getFileName() + "  -  " + juce::String (subWavs.size()) + " frames");
-                    }
-                    continue;
+                    targets.push_back (sub.dir);
+                    menu.addItem ((int) targets.size(), sub.dir.getFileName() + "  -  " + juce::String ((int) subWavs.size()) + " frames");
                 }
-
-                juce::PopupMenu subMenu;
-                addWavetableMenu (subMenu, sub, targets, depth + 1);
-                if (subMenu.getNumItems() > 0)
-                    menu.addSubMenu (sub.getFileName(), subMenu);
+                continue;
             }
 
-        for (const auto& f : wavs)
-            if (isMultiFrameWav (f))
+            juce::PopupMenu subMenu;
+            addWavetableMenu (subMenu, sub, targets, depth + 1);
+            if (subMenu.getNumItems() > 0)
+                menu.addSubMenu (sub.dir.getFileName(), subMenu);
+        }
+
+        for (const auto* e : wavs)
+            if (e->frames > 1)
             {
-                targets.push_back (f);
-                menu.addItem ((int) targets.size(), f.getFileNameWithoutExtension()
-                                                        + "  -  " + juce::String (wavetableFrameCount (f.getFullPathName().toStdString())) + " frames");
+                targets.push_back (e->file);
+                menu.addItem ((int) targets.size(), e->file.getFileNameWithoutExtension() + "  -  " + juce::String (e->frames) + " frames");
             }
     }
 
     // Multisample mode: mirrors the folder tree; every .sfz is an item.
-    void addMultisampleMenu (juce::PopupMenu& menu, const juce::File& dir, std::vector<juce::File>& targets, int depth)
+    void addMultisampleMenu (juce::PopupMenu& menu, const Node& node, std::vector<juce::File>& targets)
     {
-        if (depth < 6)
-            for (const auto& sub : sortedChildren (dir, juce::File::findDirectories))
-            {
-                juce::PopupMenu subMenu;
-                addMultisampleMenu (subMenu, sub, targets, depth + 1);
-                if (subMenu.getNumItems() > 0)
-                    menu.addSubMenu (sub.getFileName(), subMenu);
-            }
-
-        for (const auto& f : sortedChildren (dir, juce::File::findFiles, "*.sfz;*.SFZ"))
+        for (const auto& sub : node.subs)
         {
-            targets.push_back (f);
-            menu.addItem ((int) targets.size(), f.getFileNameWithoutExtension());
+            juce::PopupMenu subMenu;
+            addMultisampleMenu (subMenu, sub, targets);
+            if (subMenu.getNumItems() > 0)
+                menu.addSubMenu (sub.dir.getFileName(), subMenu);
         }
+
+        for (const auto& e : node.files)
+            if (e.file.hasFileExtension ("sfz"))
+            {
+                targets.push_back (e.file);
+                menu.addItem ((int) targets.size(), e.file.getFileNameWithoutExtension());
+            }
     }
 
     float raw (ModerProcessor& p, const juce::String& id) { return p.state().getRawParameterValue (id)->load(); }
@@ -179,6 +182,17 @@ SlotCard::SlotCard (ModerProcessor& p, int s)
               "a single note just plays"),
       vcoArpSpeed (p.state(), params::keyId (s, "vco64_arp_speed"), "Speed", theme::unison),
       vcoTable (p, s, ui::slotAccent (s)),
+      physExciter (p.state(), params::keyId (s, "phys_exciter"), ui::slotAccent (s),
+                   "What excites the resonator: Pluck (a noise burst), Strike (a hammer, Force = harder), "
+                   "Bow (friction, held), Blow (a reed and breath, held), Noise (held)"),
+      physResonator (p.state(), params::keyId (s, "phys_resonator"), ui::slotAccent (s),
+                     "What rings: String (a waveguide, every harmonic), Tube (half as long, inverted: odd harmonics, "
+                     "clarinet-like), Modal (16 tuned resonators: bars, bells, glass, drums)"),
+      physDecay (p.state(), params::keyId (s, "phys_decay"), "Decay", ui::slotAccent (s)),
+      physTone (p.state(), params::keyId (s, "phys_tone"), "Tone", ui::slotAccent (s)),
+      physPosition (p.state(), params::keyId (s, "phys_position"), "Position", ui::slotAccent (s)),
+      physMaterial (p.state(), params::keyId (s, "phys_material"), "Material", ui::slotAccent (s)),
+      physForce (p.state(), params::keyId (s, "phys_force"), "Force", ui::slotAccent (s)),
       fmTabs (juce::StringArray { "OPERATOR", "UNISON" }, { ui::slotAccent (s), theme::unison }),
       groupTabs (juce::StringArray { "UNISON", "WARP" }, { theme::unison, ui::slotAccent (s) }),
       noiseTabs (juce::StringArray { "SPECTRUM", "WARP" }, { ui::slotAccent (s), ui::slotAccent (s) }),
@@ -186,8 +200,13 @@ SlotCard::SlotCard (ModerProcessor& p, int s)
                   "Oversampling while a warp is on: higher = less aliasing, more CPU (every unison / stack voice of this slot). "
                   "Auto picks it from the pitch played: low notes need far less than high ones")
 {
+    // Scan the library now, so the source menu is ready when first opened
+    library->prefetch (ModerProcessor::wavetableRoot());
+    library->prefetch (ModerProcessor::multisampleRoot());
+    library->prefetch (ModerProcessor::oneShotRoot());
+
     type.setOrder ({ params::TypeOff, params::TypeBasic, params::TypeWaveform, params::TypeWavetable, params::TypeFm,
-                     params::TypeMultisample, params::TypeVco64, params::TypeNoise, params::TypeWaveChain,
+                     params::TypeMultisample, params::TypeVco64, params::TypePhysical, params::TypeNoise, params::TypeWaveChain,
                      params::TypeGranular, params::TypeSpectral, params::TypeCustom });
     addAndMakeVisible (groupTabs);
     addChildComponent (noiseTabs);
@@ -206,11 +225,15 @@ SlotCard::SlotCard (ModerProcessor& p, int s)
     for (int l = 0; l < kNumLanes; ++l)
     {
         laneSends[(size_t) l] = std::make_unique<Knob> (p.state(), params::slotSendId (params::keyOsc (s), params::keySlot (s), l), "", laneColour (l));
-        laneSends[(size_t) l]->slider.setTooltip ("Send level of this slot into lane " + juce::String (l + 1) + " (LANES tab)");
+        laneSends[(size_t) l]->slider.setTooltip ("Send level of this slot into voice lane " + juce::String (l + 1));
         addAndMakeVisible (*laneSends[(size_t) l]);
     }
     laneMask.setChipWidth (26.0f);
-    laneMask.setTooltip ("The lanes of this oscillator the slot feeds (LANES tab): click to toggle");
+    laneMask.setTooltip ("The voice lanes this slot feeds: click to toggle");
+    laneMask.setPath (processor, params::kVoicePath, [this]
+    {
+        return juce::roundToInt (processor.state().getRawParameterValue (params::keyId (slot, "type"))->load()) != params::TypeOff;
+    });
     addAndMakeVisible (laneMask);   // after the knobs: the chips sit over their (empty) title rows
     addChildComponent (model);
     addChildComponent (noiseKind);
@@ -263,6 +286,15 @@ SlotCard::SlotCard (ModerProcessor& p, int s)
     addChildComponent (vcoArp);
     addChildComponent (vcoArpSpeed);
     addChildComponent (vcoTable);
+    for (auto* c : std::initializer_list<juce::Component*> { &physExciter, &physResonator, &physDecay, &physTone, &physPosition,
+                                                              &physMaterial, &physForce })
+        addChildComponent (c);
+    physDecay.slider.setTooltip ("Decay: how long the resonator rings (T60, 50 ms .. 20 s). The amp envelope still ends the note");
+    physTone.slider.setTooltip ("Tone: high-frequency loss. Low = dark and soft (upper partials die first), high = bright and metallic");
+    physPosition.slider.setTooltip ("Position: where it is plucked, struck or bowed. Near the end = thin and bright, the middle = hollow");
+    physMaterial.slider.setTooltip ("Material. String / Tube: stiffness (partials stretch sharp, piano-like). "
+                                    "Modal: harmonic -> wooden bar -> bell -> drum membrane");
+    physForce.slider.setTooltip ("Force: Pluck / Strike hardness (brighter, shorter), Bow / Blow pressure, Noise level. Velocity adds to it");
     vcoArpSpeed.slider.setTooltip ("Arp speed: notes per second (0.5 .. 128 Hz; the fast end is the classic C64 chord shimmer)");
     vcoVoices.slider.setTooltip ("Unison as on SID: 1 = the voice alone, 2 = plus a copy detuned up, 3 = plus one detuned down");
     vcoDetune.slider.setTooltip ("Unison detune: how far the copies sit above / below the voice (0 .. 100 cents)");
@@ -430,13 +462,18 @@ void SlotCard::refresh()
         vcoArp.setVisible (isVco);
         vcoArpSpeed.setVisible (isVco);
         vcoTable.setVisible (isVco);
-        phase.setVisible (! isNoise && ! isFm && ! isMs && ! isSpec && ! isChain && ! isGrain && ! isVco);
+        const bool isPhys = t == params::TypePhysical;
+        for (auto* c : std::initializer_list<juce::Component*> { &physExciter, &physResonator, &physDecay, &physTone, &physPosition,
+                                                                  &physMaterial, &physForce })
+            c->setVisible (isPhys);
+        phase.setVisible (! isNoise && ! isFm && ! isMs && ! isSpec && ! isChain && ! isGrain && ! isVco && ! isPhys);
         octave.slider.setTooltip (isNoise ? "Noise rate in octaves, on top of Key Track (plain steps, no phase lock: noise has its own clock)"
                                   : isFm  ? "Octave of the FM slot: every operator's ratio is relative to this pitch"
                                   : isMs  ? "Multisample octave: transposes the samples, and picks the regions for the transposed note"
                                   : isSpec ? "Spectral octave: transposes the resynthesis (with Key Trk), and picks the .sfz zone for the transposed note"
                                   : isChain ? "WaveChain octave: transposes the key-tracked steps (fixed-pitch steps stay where they are)"
                                   : isGrain ? "Granular octave: transposes the grains (with Key Trk) and, in Pitch mode, their emission rate"
+                                  : isPhys ? "Physical octave: the resonator's pitch (the exciter follows it)"
                                   : isVco ? "SID octave: locked to the shared phase like the other slots (the arp, table semitone steps and detuned voices run free)"
                                           : "Slot octave: plays at 2^octave times the oscillator pitch, locked to the shared phase");
         semitones.slider.setTooltip (isNoise ? "Noise rate in semitones, on top of the octave"
@@ -591,6 +628,14 @@ void SlotCard::refresh()
     }
     else if (t == params::TypeCustom)
         text = "Custom wave. Press SCULPT on the preview to shape it";
+    else if (t == params::TypePhysical)
+    {
+        const int ex = juce::roundToInt (raw (processor, params::keyId (slot, "phys_exciter")));
+        const int rs = juce::roundToInt (raw (processor, params::keyId (slot, "phys_resonator")));
+        text = params::physExciters[ex] + " into a " + params::physResonators[rs].toLowerCase()
+               + (ex <= 1 ? ": fires at the note start, rings for Decay." : ": plays while the note is held.")
+               + " Velocity hits harder.";
+    }
     else if (t == params::TypeVco64)
         text = "C64-style chip oscillator (6581 DAC and combined waveforms), oversampled 2x..16x by pitch. "
                "Width is the pulse width; up to 3 unison voices.";
@@ -664,7 +709,7 @@ void SlotCard::paint (juce::Graphics& g)
         g.drawRoundedRectangle (lp, 8.0f, 1.0f);
         g.setColour (theme::textMuted.withMultipliedAlpha (on ? 1.0f : theme::disabledAlpha));
         g.setFont (theme::font (10.5f, true));
-        g.drawText ("LANES", lanesTitle, juce::Justification::centredLeft);
+        g.drawText ("VOICE LANES", lanesTitle, juce::Justification::centredLeft);
     }
 
     // Header: icon + name
@@ -683,12 +728,19 @@ void SlotCard::paint (juce::Graphics& g)
     g.setFont (theme::font (13.0f, true));
     g.drawText ("SLOT " + juce::String (params::keySlot (slot) + 1), header, juce::Justification::centredLeft);
 
-    if (model.isVisible() || noiseKind.isVisible() || fmPreset.isVisible() || vcoWave.isVisible())
+    if (model.isVisible() || noiseKind.isVisible() || fmPreset.isVisible() || vcoWave.isVisible() || physExciter.isVisible())
     {
         g.setColour (theme::textMuted);
         g.setFont (theme::font (11.0f, true));
-        g.drawText (noiseKind.isVisible() ? "NOISE" : fmPreset.isVisible() ? "ROUTING" : vcoWave.isVisible() ? "WAVE" : "MODEL",
+        g.drawText (noiseKind.isVisible() ? "NOISE" : fmPreset.isVisible() ? "ROUTING" : vcoWave.isVisible() ? "WAVE"
+                    : physExciter.isVisible() ? "EXCITER" : "MODEL",
                     modelLabelArea, juce::Justification::centredRight);
+    }
+    if (physResonator.isVisible())
+    {
+        g.setColour (theme::textMuted);
+        g.setFont (theme::font (10.0f, true));
+        g.drawText ("RESONATOR", physResLabel, juce::Justification::centredLeft);
     }
 
     g.setFont (theme::font (11.0f));
@@ -745,6 +797,22 @@ void SlotCard::paint (juce::Graphics& g)
         return;
     }
 
+    if (isPhysicalSlot())   // its macros: one well over the band
+    {
+        const auto f = physArea.toFloat();
+        const bool active = on;
+        g.setColour (accent.withAlpha (active ? 0.08f : 0.03f));
+        g.fillRoundedRectangle (f, 10.0f);
+        g.setColour (accent.withAlpha (active ? 0.4f : 0.15f));
+        g.drawRoundedRectangle (f, 10.0f, 1.0f);
+        g.setColour (active ? accent : theme::textMuted);
+        g.setFont (theme::font (11.5f, true));
+        g.drawText ("RESONATOR", physTitle, juce::Justification::centredLeft);
+        g.setColour (theme::textMuted.withMultipliedAlpha (0.85f));
+        g.setFont (theme::font (10.5f));
+        g.drawText ("all five are mod matrix destinations", physTitle.withTrimmedLeft (86), juce::Justification::centredLeft);
+        return;
+    }
     if (isVco64Slot())   // its own unison: one well over the band, no stack
     {
         well (vcoUnisonArea, vcoUnisonTitle, "UNISON + ARP",
@@ -781,6 +849,7 @@ void SlotCard::resized()
     noiseKind.setBounds (model.getBounds());
     fmPreset.setBounds (model.getBounds());
     vcoWave.setBounds (model.getBounds().withLeft (model.getX() - 34));   // ("Tri + Saw + Pulse" is long)
+    physExciter.setBounds (model.getBounds());
     header.removeFromRight (isVco64Slot() ? 40 : 6);
     modelLabelArea = header.removeFromRight (isFmSlot() ? 60 : 50);
     b.removeFromBottom (10);
@@ -839,6 +908,16 @@ void SlotCard::resized()
         auto arpCol = u.reduced (2, 10);
         vcoArpLabel = arpCol.removeFromTop (arpCol.getHeight() / 2).withTrimmedLeft (4);
         vcoArp.setBounds (arpCol.removeFromTop (26).withSizeKeepingCentre (arpCol.getWidth(), 24));
+    }
+    {
+        // Physical: the five macros across the whole band
+        physArea = unisonArea.getUnion (stackArea);
+        auto u = physArea.reduced (8, 4);
+        physTitle = u.removeFromTop (20).withTrimmedLeft (4);
+        const int knobW = juce::jmin (90, u.getWidth() / 5);
+        u = u.withSizeKeepingCentre (knobW * 5, u.getHeight());
+        for (auto* k : { &physDecay, &physTone, &physPosition, &physMaterial, &physForce })
+            k->setBounds (u.removeFromLeft (knobW));
     }
     {
         auto st = stackArea.reduced (8, 4);
@@ -946,6 +1025,13 @@ void SlotCard::resized()
         dxPill->setBounds (left.removeFromTop (30));
         left.removeFromTop (8);
     }
+    else if (physResonator.isVisible())
+    {
+        auto row = left.removeFromTop (26);
+        physResLabel = row.removeFromLeft (76);
+        physResonator.setBounds (row.removeFromLeft (110).withSizeKeepingCentre (110, 24));
+        left.removeFromTop (6);
+    }
     else if (vcoRing.isVisible())
     {
         auto row = left.removeFromTop (26);
@@ -1024,7 +1110,7 @@ void SlotCard::showPage (bool warp)
 // A multisample slot has no warp either: its bottom band is the unison page alone, the preview shows its key map.
 bool SlotCard::unisonShown() const
 {
-    return ! isNoiseSlot() && ! isVco64Slot() && (isFmSlot() ? fmUnisonPage : ! warpPage);   // (VCO64: its own unison knobs)
+    return ! isNoiseSlot() && ! isVco64Slot() && ! isPhysicalSlot() && (isFmSlot() ? fmUnisonPage : ! warpPage);   // (VCO64: its own unison knobs)
 }
 
 void SlotCard::showFmPage (bool unison)
@@ -1040,7 +1126,7 @@ void SlotCard::applyNoiseLayout()
 {
     const bool noise = isNoiseSlot();
     const bool fm = isFmSlot();
-    const bool ms = isSampleLayout() || isVco64Slot();   // (VCO64: no warp either, the unison page alone)
+    const bool ms = isSampleLayout() || isVco64Slot() || isPhysicalSlot();   // (VCO64: no warp either, the unison page alone)
     if ((fm || ms) && warpPage)
     {
         warpPage = false;   // no warp page for FM, multisamples or VCO64 (switching back shows the unison page)
@@ -1077,22 +1163,25 @@ void SlotCard::buildSourceMenu (ModerProcessor::SourceKind kind, juce::PopupMenu
     const bool spectral = kind == ModerProcessor::SourceKind::Spectral || kind == ModerProcessor::SourceKind::Granular;
     const bool multisample = kind == ModerProcessor::SourceKind::Multisample || spectral;   // Spectral: the .sfz tree (and Browse for audio)
     const auto root = multisample ? ModerProcessor::multisampleRoot() : ModerProcessor::wavetableRoot();
+    const auto tree = library->get (root);
 
-    if (root.isDirectory())
+    if (tree == nullptr)
+        menu.addItem (-1, "Scanning the library...", false);
+    else if (! tree->subs.empty() || ! tree->files.empty())
     {
         if (multisample)
         {
-            addMultisampleMenu (menu, root, targets, 0);
+            addMultisampleMenu (menu, *tree, targets);
             juce::PopupMenu shots;   // the one-shots live beside Multisamples; offered as their own submenu
-            if (const auto shotRoot = ModerProcessor::oneShotRoot(); shotRoot.isDirectory())
-                addMultisampleMenu (shots, shotRoot, targets, 0);
+            if (const auto shotTree = library->get (ModerProcessor::oneShotRoot()))
+                addMultisampleMenu (shots, *shotTree, targets);
             if (shots.getNumItems() > 0)
                 menu.addSubMenu ("OneShots", shots);
         }
         else if (kind == ModerProcessor::SourceKind::Wavetable)
-            addWavetableMenu (menu, root, targets, 0);
+            addWavetableMenu (menu, *tree, targets, 0);
         else
-            addWaveformMenu (menu, root, targets, 0);
+            addWaveformMenu (menu, *tree, targets);
     }
     else
         menu.addItem (-1, (multisample ? "No multisamples at " : "No wavetables at ") + root.getFullPathName(), false);
@@ -1182,33 +1271,17 @@ OscPanel::OscPanel (ModerProcessor& p, int o)
       osc (o),
       display (p, o),
       stage(),
-      tabs ([] { juce::StringArray l; for (int s = 1; s <= kNumGeneratorSlots; ++s) l.add (juce::String (s)); l.add ("LANES"); return l; }(),
-            [] { std::vector<juce::Colour> c; for (int s = 0; s < kNumGeneratorSlots; ++s) c.push_back (ui::slotAccent (s)); c.push_back (theme::filter1); return c; }()),
-      lanes (p, o - 1, theme::filter1, "LANES"),
+      tabs ([] { juce::StringArray l; for (int s = 1; s <= kNumGeneratorSlots; ++s) l.add (juce::String (s)); return l; }(),
+            [] { std::vector<juce::Colour> c; for (int s = 0; s < kNumGeneratorSlots; ++s) c.push_back (ui::slotAccent (s)); return c; }()),
       octave (p.state(), params::oscId (o, "octave"), "Octave", theme::pitch),
       semi   (p.state(), params::oscId (o, "semi"),   "Step",   theme::pitch),
       fine   (p.state(), params::oscId (o, "fine"),   "Fine",   theme::pitch),
-      level  (p.state(), params::oscId (o, "level"),  "Level",  theme::pitch),
-      master (p.state(), params::masterLevel,          "Master", theme::master)
+      macroCard (p)
 {
+    addAndMakeVisible (macroCard);
     addAndMakeVisible (display);
-    for (int l = 0; l < kNumLanes; ++l)
-    {
-        voiceSends[(size_t) l] = std::make_unique<Knob> (p.state(), params::oscSendId (o, l), "", laneColour (l));
-        voiceSends[(size_t) l]->slider.setTooltip ("Send level of this oscillator into voice lane " + juce::String (l + 1));
-        addAndMakeVisible (*voiceSends[(size_t) l]);
-    }
-    voiceLanes.setChipWidth (26.0f);
-    voiceLanes.setTooltip ("The voice lanes this oscillator feeds: click to toggle");
-    addAndMakeVisible (voiceLanes);   // after the knobs: the chips sit over their (empty) title rows
-    voiceLanesLabel.setFont (theme::font (10.5f, true));
-    voiceLanesLabel.setColour (juce::Label::textColourId, theme::textMuted);
-    voiceLanesLabel.setJustificationType (juce::Justification::centred);
-    addAndMakeVisible (voiceLanesLabel);
     addChildComponent (stage);
     addAndMakeVisible (tabs);
-    addChildComponent (lanes);
-    level.slider.setTooltip ("Level of this oscillator (after its lanes) into the voice");
     for (int s = 0; s < kNumGeneratorSlots; ++s)
     {
         cards.push_back (std::make_unique<SlotCard> (p, params::slotKey (o, s)));
@@ -1225,7 +1298,7 @@ OscPanel::OscPanel (ModerProcessor& p, int o)
             resized();
         };
     }
-    for (auto* k : { &octave, &semi, &fine, &level, &master })
+    for (auto* k : { &octave, &semi, &fine })
         addAndMakeVisible (k);
 
     tabs.onChange = [this] (int i) { showSlot (i); };
@@ -1252,14 +1325,14 @@ void OscPanel::showSlot (int s)
 {
     for (int i = 0; i < (int) cards.size(); ++i)
         cards[(size_t) i]->setVisible (i == s);
-    lanes.setVisible (s == kLanesTab);
+    timerCallback();
     if (s < (int) cards.size())
         cards[(size_t) s]->refresh();
 }
 
 void OscPanel::timerCallback()
 {
-    // Dot on tabs whose slot is switched on (and on LANES when an insert is)
+    // Dot on tabs whose slot is switched on
     for (int s = 0; s < kNumGeneratorSlots; ++s)
     {
         const bool on = juce::roundToInt (raw (processor, params::keyId (params::slotKey (osc, s), "type"))) != params::TypeOff;
@@ -1268,13 +1341,6 @@ void OscPanel::timerCallback()
     for (int s = 0; s < kNumGeneratorSlots; ++s)
         tabs.setMonitorState (s, processor.monitor (ModerProcessor::Monitor::Mute, osc - 1, s),
                               processor.monitor (ModerProcessor::Monitor::Solo, osc - 1, s), processor.monitorSilenced (osc - 1, s));
-    tabs.setBadge (kLanesTab, LanePanel::anyActive (processor, osc - 1), theme::filter1);
-    if (voiceLanes.mask() != shownVoiceLanes)   // a lane that is off keeps its send but dims it
-    {
-        shownVoiceLanes = voiceLanes.mask();
-        for (int l = 0; l < kNumLanes; ++l)
-            voiceSends[(size_t) l]->setAlpha ((shownVoiceLanes >> l & 1) != 0 ? 1.0f : theme::disabledAlpha);
-    }
     if (tabs.getSelected() < (int) cards.size())
         cards[(size_t) tabs.getSelected()]->refresh();
 }
@@ -1308,36 +1374,62 @@ void OscPanel::resized()
     b.removeFromTop (10);
     for (auto& c : cards)
         c->setBounds (b);
-    lanes.setBounds (b);
 
-    // Knobs grow with the panel width, leaving room for the voice-lanes group (four slightly smaller knobs)
+    // Knobs grow with the panel width
     const int knobW = juce::jlimit (78, 104, (knobRow.getWidth() - 24) / 9);
-    for (auto* k : { &octave, &semi, &fine, &level })
+    for (auto* k : { &octave, &semi, &fine })
         k->setBounds (knobRow.removeFromLeft (knobW).reduced (2, 0));
-    master.setBounds (knobRow.removeFromRight (knobW).reduced (2, 0));
+
+    // Macros: their own card in the rest of the row (a gap keeps it apart from the pitch knobs)
+    knobRow.removeFromLeft (16);
+    macroCard.setBounds (knobRow.removeFromRight (juce::jmin (knobRow.getWidth(), params::kNumMacros * 64 + 20)));
+}
+
+//==============================================================================
+OscPanel::MacroCard::MacroCard (ModerProcessor& p)
+{
+    for (int m = 0; m < params::kNumMacros; ++m)
     {
-        knobRow.reduce (10, 0);
-        const int laneW = juce::jmin (knobW - 12, knobRow.getWidth() / kNumLanes - 4);
-        voicePanel = knobRow.withSizeKeepingCentre (laneW * kNumLanes + 16, knobRow.getHeight());
-        auto inner = voicePanel.reduced (8, 0);
-        voiceLanesLabel.setBounds (inner.removeFromTop (16).translated (0, -1));
-        inner.removeFromBottom (2);
-        voiceLanes.setBounds (inner.getX(), inner.getY(), inner.getWidth(), 16);
-        for (auto& k : voiceSends)
-            k->setBounds (inner.removeFromLeft (laneW));
+        auto k = std::make_unique<Knob> (p.state(), params::macroId (m), juce::String(), theme::macro);
+        k->slider.setTextBoxStyle (juce::Slider::TextBoxBelow, false, 56, 16);
+        addAndMakeVisible (*k);
+        knobs.push_back (std::move (k));
+
+        // The handle names the macro and drags it onto a knob (added after the knob: it sits over the knob's
+        // empty name row)
+        auto h = std::make_unique<ModSourceHandle>();
+        h->setSource (static_cast<int> (moder::macroModSource (m)), juce::String (m + 1));
+        h->setCompact (true);
+        h->setTooltip ("Macro " + juce::String (m + 1) + ": drag onto a knob");
+        addAndMakeVisible (*h);
+        handles.push_back (std::move (h));
     }
 }
 
-void OscPanel::paint (juce::Graphics& g)
+void OscPanel::MacroCard::paint (juce::Graphics& g)
 {
-    // VOICE LANES group: an inset panel behind the lane chips and their send knobs
-    if (voicePanel.isEmpty())
-        return;
-    const auto lp = voicePanel.toFloat().reduced (0.5f);
-    g.setColour (theme::grid.withAlpha (0.35f));
-    g.fillRoundedRectangle (lp, 10.0f);
-    g.setColour (theme::panelBorder);
-    g.drawRoundedRectangle (lp, 10.0f, 1.0f);
+    const auto b = getLocalBounds().toFloat().reduced (1.0f);
+    g.setColour (theme::macro.withAlpha (0.06f));
+    g.fillRoundedRectangle (b, 12.0f);
+    g.setColour (theme::macro.withAlpha (0.35f));
+    g.drawRoundedRectangle (b, 12.0f, 1.2f);
+    g.setColour (theme::textMuted);
+    g.setFont (theme::font (10.5f, true));
+    g.drawText ("MACROS", getLocalBounds().reduced (12, 0).removeFromTop (22), juce::Justification::centredLeft);
+}
+
+void OscPanel::MacroCard::resized()
+{
+    auto b = getLocalBounds().reduced (8, 0);
+    b.removeFromTop (20);   // title
+    b.removeFromBottom (4);
+    const int w = b.getWidth() / (int) knobs.size();
+    for (size_t m = 0; m < knobs.size(); ++m)
+    {
+        auto col = b.removeFromLeft (w);
+        handles[m]->setBounds (col.removeFromTop (24));
+        knobs[m]->setBounds (col.withTrimmedTop (-12).reduced (2, 0)); // (over the knob's empty name row)
+    }
 }
 
 } // namespace moder

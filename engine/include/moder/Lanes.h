@@ -16,14 +16,13 @@
 
 namespace moder {
 
-// Signal paths: every oscillator has one (fed by its slots) and the voice has one (fed by the
-// oscillators). A path is kNumLanes lanes over a pool of kInsertsPerPath inserts; an insert is off, a filter, a
-// waveshaper, a distortion, a ring modulator, a resonator, a flanger or a formant filter, and has its own dry / wet mix. Each source picks the
-// lanes it feeds (a slot its oscillator's, an oscillator the voice's; any number of them, see
-// GeneratorSlot::lanes). A lane runs its inserts on the sum of its sources, then its volume and pan,
-// and goes to the path's output or into a later lane. So:
-//   serial      sources -> lane 1 -> lane 2 (lane 1's output)
-//   parallel    source -> lanes 1 and 2, both to the output (their volumes mix them)
+// The signal path: the voice has one, fed by the slots of every oscillator (after their oscillator's amp
+// envelope). A path is kNumLanes lanes over a pool of kInsertsPerPath inserts; an insert is off, a filter, a
+// waveshaper, a distortion, a ring modulator, a resonator, a flanger or a formant filter, and has its own dry / wet mix. Each slot picks the
+// lanes it feeds (any number of them, see GeneratorSlot::lanes). A lane runs its inserts on the sum of its sources, then its volume and pan,
+// and goes to the path's output, a bus or a later lane. So:
+//   serial      slots -> lane 1 -> lane 2 (lane 1's output)
+//   parallel    slot -> lanes 1 and 2, both to the output (their volumes mix them)
 //   separate    slot 1 -> lane 1, slot 2 -> lane 2: each its own chain
 // An empty lane passes its input through.
 
@@ -56,7 +55,7 @@ struct LaneParameters {
     float volume = 1.0f; // linear, 0..1
     float pan = 0.0f;    // -1 (left) .. 1 (right), equal-power balance (centre = unity)
     int output = -1;     // -1 = the path's output, else a later lane (an earlier one, or itself, counts as the output);
-                         // -2 - b = bus b (0-based; the voice path only, elsewhere it is the path's output)
+                         // -2 - b = bus b (0-based)
 
     // The lane this one feeds (-1 = the path's output).
     int target(int self) const noexcept { return output > self && output < kNumLanes ? output : -1; }
@@ -261,6 +260,14 @@ public:
             ins.reset(*pool_);
         primed_ = 0;
         wasFed_ = 0;
+        peakL_.fill(0.0f);
+        peakR_.fill(0.0f);
+    }
+
+    // For meters: a lane's peak output (after its volume and pan) over the last block, 0 when it was not
+    // fed; ch 0 = left, 1 = right.
+    float lanePeak(int lane, int ch) const noexcept {
+        return (ch == 0 ? peakL_ : peakR_)[static_cast<size_t>(lane)];
     }
 
     // laneL / laneR: kNumLanes stereo buffers [0..n) holding each lane's input (summed by the caller), used
@@ -275,6 +282,7 @@ public:
             const auto ls = static_cast<size_t>(lane);
             const auto& lp = p.lanes[ls];
             if ((fed & bit) == 0) {
+                peakL_[ls] = peakR_[ls] = 0.0f;
                 if ((wasFed_ & bit) != 0)
                     resetLane(lp, lane); // hand back the comb lines; the next input starts from rest
                 continue;
@@ -308,11 +316,17 @@ public:
             float* dstR = to >= 0 ? laneR[to] : bus > 0 ? busR[bus - 1] : outR;
             if (to >= 0)
                 fed |= 1u << to;
+            float peakL = 0.0f, peakR = 0.0f;
             for (int i = 0; i < n; ++i) {
                 const float fi = static_cast<float>(i);
-                dstL[i] += l[i] * (l0 + dl * fi);
-                dstR[i] += r[i] * (r0 + dr * fi);
+                const float ol = l[i] * (l0 + dl * fi), orr = r[i] * (r0 + dr * fi);
+                dstL[i] += ol;
+                dstR[i] += orr;
+                peakL = std::max(peakL, std::abs(ol));
+                peakR = std::max(peakR, std::abs(orr));
             }
+            peakL_[ls] = peakL;
+            peakR_[ls] = peakR;
         }
         wasFed_ = fed;
         // Pool slots no lane runs any more: hand back their state
@@ -333,7 +347,7 @@ private:
 
     std::array<InsertProcessor, kInsertsPerPath> inserts_{};
     std::uint32_t ran_ = 0;
-    std::array<float, kNumLanes> gainL_{}, gainR_{};
+    std::array<float, kNumLanes> gainL_{}, gainR_{}, peakL_{}, peakR_{};
     CombPool* pool_ = nullptr;
     unsigned wasFed_ = 0, primed_ = 0;
 };

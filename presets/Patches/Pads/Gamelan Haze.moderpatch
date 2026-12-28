@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<ModerPatch name="Gamelan Haze" category="Pads" version="1">
+  <Description>Osc 1: a WaveChain looping gamelan and bowl strikes; Osc 2: a granular cloud of the aurora pad. Bronze dissolving in fog.</Description>
+  <MODER osc2_s1_granular_path="@presets/Multisamples/Pads/Aurora.sfz"
+         patch_name="Gamelan Haze" patch_category="Pads">
+    <PARAM id="env1_attack" value="1499.999877929688"/>
+    <PARAM id="env1_decay" value="1999.999755859375"/>
+    <PARAM id="env1_release" value="3500.000244140625"/>
+    <PARAM id="env1_sustain" value="1.0"/>
+    <PARAM id="osc1_s1_send1" value="1.0"/>
+    <PARAM id="osc1_s1_type" value="9.0"/>
+    <PARAM id="osc1_s2_send1" value="1.0"/>
+    <PARAM id="osc1_s3_send1" value="1.0"/>
+    <PARAM id="osc1_s4_send1" value="1.0"/>
+    <PARAM id="osc1_s5_send1" value="1.0"/>
+    <PARAM id="osc2_s1_send1" value="1.0"/>
+    <PARAM id="osc2_s1_type" value="10.0"/>
+    <PARAM id="osc2_s2_send1" value="1.0"/>
+    <PARAM id="osc2_s3_send1" value="1.0"/>
+    <PARAM id="osc2_s4_send1" value="1.0"/>
+    <PARAM id="osc2_s5_send1" value="1.0"/>
+    <PARAM id="voice_lane1_volume" value="0.6439999938011169"/>
+    <PARAM id="voice_lane2_volume" value="0.3219999969005585"/>
+    <PARAM id="voice_lane3_volume" value="0.3219999969005585"/>
+    <PARAM id="voice_lane4_volume" value="0.3219999969005585"/>
+    <BUSFX>
+      <SLOT pool="0" bus="3" order="0" type="11.0" on="1.0" mode="0.0" mix="0.3499999940395355"
+            p1="0.5" p2="0.4000000059604645" p3="0.1000000014901161" p4="0.5"
+            p5="0.6000000238418579" p6="0.0" p7="0.0" p8="0.0" p9="0.0" p10="0.0"
+            p11="0.0"/>
+    </BUSFX>
+    <WAVECHAIN>
+      <SLOT steps="3.0" loop_end="2.0" s1_seconds="1.200000047683716" s1_fade="0.6000000238418579"
+            s1_level="0.800000011920929" s2_source="1.0" s2_seconds="1.200000047683716"
+            s2_fade="0.6000000238418579" s2_level="0.6000000238418579" s2_semis="7.0"
+            s3_seconds="1.200000047683716" s3_fade="0.6000000238418579" s3_level="0.5"
+            s3_semis="12.0" key="0">
+        <SOURCE path="@presets/OneShots/Pitched/Gamelan.sfz"/>
+        <SOURCE path="@presets/OneShots/Pitched/Bowl.sfz"/>
+      </SLOT>
+    </WAVECHAIN>
+    <GRANULAR>
+      <SLOT size="200.0" density="10.0" spray="0.4000000059604645" pan_rand="0.800000011920929"
+            key="8"/>
+    </GRANULAR>
+  </MODER>
+</ModerPatch>

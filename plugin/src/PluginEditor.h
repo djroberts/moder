@@ -12,6 +12,8 @@
 #include "ui/ModUI.h"
 #include "ui/ModerLookAndFeel.h"
 #include "ui/OscPanel.h"
+#include "ui/PatchBar.h"
+#include "ui/RoutingView.h"
 #include "ui/ModSeqPanel.h"
 #include "ui/ArpSeqPanel.h"
 #include "ui/EnvSeqPanel.h"
@@ -54,6 +56,11 @@ public:
         applyVoiceTab(tab);
     }
 
+    // The routing view (header button): the patch's signal flow over the cards; toggles.
+    void toggleRouting();
+    // Opens the card of a routing view node (closing the view).
+    void navigateTo(const moder::RoutingNode&);
+
 private:
     void applyVoiceTab(int tab);
     enum { kPageEnv1 = 0, kPageLfo1 = params::kNumEnvs, kPageMatrix = kPageLfo1 + params::kNumLfos, kNumModPages = kPageMatrix + 1 };
@@ -76,6 +83,8 @@ private:
     void showGateMenu(moder::GateSocket&);
     void sourceDragged(int source, const juce::MouseEvent&);
     void sourceDropped(int source, const juce::MouseEvent&);
+    bool addRoute(int source, const juce::String& destId);
+    juce::String dropNote(int source, const juce::String& destId) const;
     void drawSectionTitle(juce::Graphics&, juce::Rectangle<int> panel, const juce::String& title,
                           const juce::String& subtitle, juce::Colour accent, float subtitleIndent = 0.0f) const;
 
@@ -109,6 +118,8 @@ private:
     void showStepPage(int page);
     moder::WireOverlay wires_;
     std::unique_ptr<moder::IconButton> settings_; // header, top right
+    std::unique_ptr<moder::IconButton> routing_;  // header, left of settings: the routing view
+    std::unique_ptr<moder::PatchBar> patchBar_;   // header, after the brand
     std::unique_ptr<moder::OverlayContent> view_, closingView_; // a card covering the other cards (zone editor)
     juce::Rectangle<int> cardsArea_;
     std::unique_ptr<moder::Overlay> overlay_, closing_; // closing_: removed, deleted after the callback that closed it

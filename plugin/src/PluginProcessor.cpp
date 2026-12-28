@@ -121,7 +121,11 @@ private:
 };
 
 ModerProcessor::ModerProcessor()
-    : AudioProcessor(BusesProperties().withOutput("Output", juce::AudioChannelSet::stereo(), true)),
+    : AudioProcessor(BusesProperties()
+                         .withOutput("Output", juce::AudioChannelSet::stereo(), true)
+                         .withOutput("Out 3/4", juce::AudioChannelSet::stereo(), false)
+                         .withOutput("Out 5/6", juce::AudioChannelSet::stereo(), false)
+                         .withOutput("Out 7/8", juce::AudioChannelSet::stereo(), false)),
       apvts_(*this, nullptr, "MODER", createLayout()) {
     auto raw = [this](const juce::String& id) {
         auto* v = apvts_.getRawParameterValue(id);
@@ -134,11 +138,7 @@ ModerProcessor::ModerProcessor()
         op.octave = raw(params::oscId(o, "octave"));
         op.semitones = raw(params::oscId(o, "semi"));
         op.fine = raw(params::oscId(o, "fine"));
-        op.level = raw(params::oscId(o, "level"));
-        op.lanes = raw(params::oscLanesId(o));
         op.ampEnv = raw(params::oscAmpEnvId(o));
-        for (int l = 0; l < params::kNumLanes; ++l)
-            op.sends[static_cast<size_t>(l)] = raw(params::oscSendId(o, l));
     }
     for (int key = 0; key < params::kNumSlotKeys; ++key) {
         auto& p = slots_[static_cast<size_t>(key)];
@@ -187,6 +187,13 @@ ModerProcessor::ModerProcessor()
         p.vcoDetune = raw(params::keyId(key, "vco64_detune"));
         p.vcoArp = raw(params::keyId(key, "vco64_arp"));
         p.vcoArpSpeed = raw(params::keyId(key, "vco64_arp_speed"));
+        p.physExciter = raw(params::keyId(key, "phys_exciter"));
+        p.physResonator = raw(params::keyId(key, "phys_resonator"));
+        p.physDecay = raw(params::keyId(key, "phys_decay"));
+        p.physTone = raw(params::keyId(key, "phys_tone"));
+        p.physPosition = raw(params::keyId(key, "phys_position"));
+        p.physMaterial = raw(params::keyId(key, "phys_material"));
+        p.physForce = raw(params::keyId(key, "phys_force"));
     }
     for (int path = 0; path < params::kNumPaths; ++path) {
         auto& pp = paths_[static_cast<size_t>(path)];
@@ -201,6 +208,8 @@ ModerProcessor::ModerProcessor()
         auto& bp = buses_[static_cast<size_t>(bus)];
         bp.volume = raw(params::busId(bus, "volume"));
         bp.pan = raw(params::busId(bus, "pan"));
+        if (bus != params::kMainBus)
+            bp.output = raw(params::busId(bus, "out"));
     }
     for (int path = 0; path < params::kNumPaths; ++path) {
         auto& pp = paths_[static_cast<size_t>(path)];
@@ -283,6 +292,7 @@ ModerProcessor::ModerProcessor()
         lp.fade = raw(params::lfoId(l, "fade"));
         lp.smooth = raw(params::lfoId(l, "smooth"));
         lp.amount = raw(params::lfoId(l, "amount"));
+        lp.global = raw(params::lfoId(l, "global"));
     }
     for (int q = 1; q <= params::kNumModSeqs; ++q) {
         auto& sp = modSeqs_[static_cast<size_t>(q - 1)];
@@ -336,7 +346,8 @@ ModerProcessor::ModerProcessor()
         mp.bipolar = raw(params::modId(m, "bipolar"));
         mp.on = raw(params::modId(m, "on"));
     }
-    masterDb_ = raw(params::masterLevel);
+    for (int m = 0; m < moder::kNumMacros; ++m)
+        macros_[static_cast<size_t>(m)] = raw(params::macroId(m));
     voiceMode_ = raw(params::voiceMode);
     glideTime_ = raw(params::glideTime);
     glideAlways_ = raw(params::glideAlways);
@@ -347,6 +358,11 @@ ModerProcessor::ModerProcessor()
         s.store(-1, std::memory_order_relaxed);
     for (auto& s : uiVoices_.envSeqPos)
         s.store(-1.0f, std::memory_order_relaxed);
+    // The Init patch, what patches are stored against. Taken after one load, so it holds what loading normalises
+    // into the state (e.g. the default insert curves) and a reloaded patch saves back unchanged.
+    initState_ = createStateXml();
+    applyStateXml(*initState_);
+    initState_ = createStateXml();
 }
 
 moder::AhdsrEnvelope::Parameters ModerProcessor::EnvParams::read() const {
@@ -460,15 +476,8 @@ juce::AudioProcessorValueTreeState::ParameterLayout ModerProcessor::createLayout
                                                      Attr().withStringFromValueFunction([](float v, int) {
                                                          return (v > 0.04f ? "+" : "") + String(v, 1) + " ct";
                                                      })));
-    layout.add(std::make_unique<AudioParameterFloat>(ParameterID{params::oscId(kOsc, "level"), 2}, osc + "Level",
-                                                     NormalisableRange<float>{0.0f, 1.0f}, 1.0f, percent));
-    layout.add(std::make_unique<AudioParameterInt>(ParameterID{params::oscLanesId(kOsc), 2}, osc + "Voice Lanes", 0, params::kAllLanes, 1,
-                                                   laneMask));
     layout.add(std::make_unique<AudioParameterChoice>(ParameterID{params::oscAmpEnvId(kOsc), 4}, osc + "Amp Envelope",
                                                       params::ampEnvChoices, 0));
-    for (int l = 0; l < params::kNumLanes; ++l)
-        layout.add(std::make_unique<AudioParameterFloat>(ParameterID{params::oscSendId(kOsc, l), 3}, osc + "Voice Lane " + String(l + 1) + " Send",
-                                                         NormalisableRange<float>{0.0f, 1.0f}, 0.5f, percent));
 
     for (int s = 0; s < moder::kNumGeneratorSlots; ++s) {
         const String slot = osc + "Slot " + String(s + 1) + " ";
@@ -615,6 +624,25 @@ juce::AudioProcessorValueTreeState::ParameterLayout ModerProcessor::createLayout
                                                          Attr().withStringFromValueFunction([](float v, int) {
                                                              return String(roundToInt(v * 100.0f)) + " ct";
                                                          }).withValueFromStringFunction([](const String& t) { return t.getFloatValue() / 100.0f; })));
+        // Physical generator (version 8): exciter, resonator and the five macros
+        layout.add(std::make_unique<AudioParameterChoice>(ParameterID{params::slotId(kOsc, s, "phys_exciter"), 8}, slot + "Phys Exciter",
+                                                          params::physExciters, 0));
+        layout.add(std::make_unique<AudioParameterChoice>(ParameterID{params::slotId(kOsc, s, "phys_resonator"), 8}, slot + "Phys Resonator",
+                                                          params::physResonators, 0));
+        layout.add(std::make_unique<AudioParameterFloat>(ParameterID{params::slotId(kOsc, s, "phys_decay"), 8}, slot + "Phys Decay",
+                                                         NormalisableRange<float>{0.0f, 1.0f}, 0.5f,
+                                                         Attr().withStringFromValueFunction([](float v, int) {
+                                                             const float t = moder::phys::t60Seconds(v);
+                                                             return t < 1.0f ? String(roundToInt(t * 1000.0f)) + " ms" : String(t, 2) + " s";
+                                                         })));
+        layout.add(std::make_unique<AudioParameterFloat>(ParameterID{params::slotId(kOsc, s, "phys_tone"), 8}, slot + "Phys Tone",
+                                                         NormalisableRange<float>{0.0f, 1.0f}, 0.6f, percent));
+        layout.add(std::make_unique<AudioParameterFloat>(ParameterID{params::slotId(kOsc, s, "phys_position"), 8}, slot + "Phys Position",
+                                                         NormalisableRange<float>{0.0f, 1.0f}, 0.2f, percent));
+        layout.add(std::make_unique<AudioParameterFloat>(ParameterID{params::slotId(kOsc, s, "phys_material"), 8}, slot + "Phys Material",
+                                                         NormalisableRange<float>{0.0f, 1.0f}, 0.0f, percent));
+        layout.add(std::make_unique<AudioParameterFloat>(ParameterID{params::slotId(kOsc, s, "phys_force"), 8}, slot + "Phys Force",
+                                                         NormalisableRange<float>{0.0f, 1.0f}, 0.6f, percent));
     }
     } // oscillators
 
@@ -651,6 +679,9 @@ juce::AudioProcessorValueTreeState::ParameterLayout ModerProcessor::createLayout
         layout.add(std::make_unique<AudioParameterFloat>(pid(params::busId(bus, "pan")), bn + "Pan",
                                                          NormalisableRange<float>{-1.0f, 1.0f}, 0.0f,
                                                          Attr().withStringFromValueFunction([](float v, int) { return panText(v); })));
+        if (bus != params::kMainBus) // (version 9)
+            layout.add(std::make_unique<AudioParameterChoice>(ParameterID{params::busId(bus, "out"), 9}, bn + "Output",
+                                                              params::busOutputs, 0));
     }
 
     // Envelopes: 1 = amp (version 1), 2..8 modulate (version 2; 4..8 and the amounts version 3). Times in ms, as in aptum.
@@ -696,6 +727,8 @@ juce::AudioProcessorValueTreeState::ParameterLayout ModerProcessor::createLayout
             layout.add(std::make_unique<AudioParameterFloat>(lid("fade"), lfo + "Fade", timeRange(), 0.0f, timeAttr()));
             layout.add(std::make_unique<AudioParameterFloat>(lid("smooth"), lfo + "Smooth", NormalisableRange<float>{0.0f, 1.0f}, 0.0f, percent));
             layout.add(std::make_unique<AudioParameterFloat>(lid("amount"), lfo + "Amount", NormalisableRange<float>{0.0f, 1.0f}, 1.0f, percent));
+            // (version 11) one LFO for the whole synth: reaches the bus volumes / pans / effects
+            layout.add(std::make_unique<AudioParameterBool>(ParameterID{params::lfoId(l, "global"), 11}, lfo + "Global", false));
         }
 
         // Mod sequencers: 16 patterns of 32 steps (state properties, see modSeqPattern), the playing pattern
@@ -780,11 +813,9 @@ juce::AudioProcessorValueTreeState::ParameterLayout ModerProcessor::createLayout
         layout.add(std::make_unique<AudioParameterBool>(mid("on"), name + "On", true));
     }
 
-    layout.add(std::make_unique<AudioParameterFloat>(ParameterID{params::masterLevel, 1}, "Master Level",
-                                                     NormalisableRange<float>{-60.0f, 6.0f, 0.01f}, -6.0f,
-                                                     Attr().withStringFromValueFunction([](float v, int) {
-                                                         return v <= -59.99f ? String("-inf dB") : String(v, 1) + " dB";
-                                                     })));
+    for (int m = 0; m < params::kNumMacros; ++m) // (version 10)
+        layout.add(std::make_unique<AudioParameterFloat>(ParameterID{params::macroId(m), 10}, "Macro " + String(m + 1),
+                                                         NormalisableRange<float>{0.0f, 1.0f}, 0.0f, percent));
     {
         NormalisableRange<float> glideRange{0.0f, 2000.0f};
         glideRange.setSkewForCentre(200.0f);
@@ -847,12 +878,86 @@ void ModerProcessor::processBusFx(int bus, juce::AudioBuffer<float>& audio) {
         for (size_t q = 0; q < out.p.size(); ++q)
             out.p[q] = f.v[params::BusFxP1 + q].load(std::memory_order_relaxed);
     }
-    busFxPool_.process(audio, chain.data(), count, busFxSettings_.data(), synthParams_.bpm);
+    busFxPool_.process(audio, chain.data(), count, busFxSettings_.data(), synthParams_.bpm, &busFxMod_);
+}
+
+void ModerProcessor::BusFxModulator::apply(int slot, int sample, moderfx::FxSlotSettings& s) const noexcept {
+    const auto& t = target[static_cast<size_t>(slot)];
+    for (int key = params::BusFxMix; key < params::kNumBusFxKeys; ++key) {
+        const int g = t[static_cast<size_t>(key)];
+        if (g < 0)
+            continue;
+        float& v = key == params::BusFxMix ? s.mix : s.p[static_cast<size_t>(key - params::BusFxP1)];
+        v = juce::jlimit(0.0f, 1.0f, v + synth->globalOffsetAt(g, sample)); // (all 0..1, linear)
+    }
+}
+
+// The synth's global targets that land on the buses (its plan is rebuilt by every setParameters).
+void ModerProcessor::collectGlobalTargets() noexcept {
+    busFxMod_.synth = &synth_;
+    for (auto& t : busFxMod_.target)
+        t.fill(-1);
+    busFxMod_.any.fill(false);
+    for (auto& t : busModTarget_)
+        t = {-1, -1};
+    const auto& plan = synth_.modPlan();
+    for (int g = 0; g < plan.numGlobalTargets; ++g) {
+        const auto& t = plan.globalTargets[static_cast<size_t>(g)];
+        if (t.param == moder::ModParam::BusFx && t.a < params::kBusFxPool && t.b >= params::BusFxMix && t.b < params::kNumBusFxKeys) {
+            busFxMod_.target[t.a][t.b] = static_cast<std::int8_t>(g);
+            busFxMod_.any[t.a] = true;
+        } else if ((t.param == moder::ModParam::BusVolume || t.param == moder::ModParam::BusPan) && t.a < params::kNumFxBuses) {
+            busModTarget_[t.a][t.param == moder::ModParam::BusVolume ? 0 : 1] = g;
+        }
+    }
+}
+
+std::array<float, 2> ModerProcessor::busGains(int bus, int sample) const noexcept {
+    const auto& bp = buses_[static_cast<size_t>(bus)];
+    const auto& t = busModTarget_[static_cast<size_t>(bus)];
+    float vol = bp.volume->load(), pan = bp.pan->load();
+    if (t[0] >= 0) {
+        const auto s = moder::modScale(moder::ModParam::BusVolume);
+        vol = s.fromNorm(s.toNorm(vol) + synth_.globalOffsetAt(t[0], sample));
+    }
+    if (t[1] >= 0) {
+        const auto s = moder::modScale(moder::ModParam::BusPan);
+        pan = s.fromNorm(s.toNorm(pan) + synth_.globalOffsetAt(t[1], sample));
+    }
+    vol = juce::jlimit(0.0f, 1.0f, vol);
+    pan = juce::jlimit(-1.0f, 1.0f, pan);
+    return {vol * std::sqrt(1.0f - pan), vol * std::sqrt(1.0f + pan)}; // as the lanes
+}
+
+// A bus whose volume / pan is modulated: its gains applied in place, ramped per 64 samples from where the last
+// ones ended (left / right: in, the previous gains; out, the last).
+void ModerProcessor::applyModulatedGain(juce::AudioBuffer<float>& audio, int bus, float& left, float& right) const noexcept {
+    constexpr int kSlice = 64;
+    for (int s = 0; s < audio.getNumSamples(); s += kSlice) {
+        const int n = juce::jmin(kSlice, audio.getNumSamples() - s);
+        const auto g = busGains(bus, s);
+        audio.applyGainRamp(0, s, n, left, g[0]);
+        audio.applyGainRamp(1, s, n, right, g[1]);
+        left = g[0];
+        right = g[1];
+    }
 }
 
 bool ModerProcessor::isBusesLayoutSupported(const BusesLayout& layouts) const {
     const auto out = layouts.getMainOutputChannelSet();
-    return out == juce::AudioChannelSet::mono() || out == juce::AudioChannelSet::stereo();
+    if (out != juce::AudioChannelSet::mono() && out != juce::AudioChannelSet::stereo())
+        return false;
+    for (int b = 1; b < layouts.outputBuses.size(); ++b) // the aux pairs: off or stereo
+        if (!layouts.outputBuses[b].isDisabled() && layouts.outputBuses[b] != juce::AudioChannelSet::stereo())
+            return false;
+    return layouts.inputBuses.isEmpty();
+}
+
+bool ModerProcessor::outputPairActive(int pair) const {
+    if (pair == 0)
+        return true;
+    const auto* bus = getBus(false, pair);
+    return bus != nullptr && bus->isEnabled();
 }
 
 void ModerProcessor::readPath(int path, moder::PathParameters& out) const {
@@ -964,15 +1069,8 @@ void ModerProcessor::pullParameters() {
     osc.octave = static_cast<int>(op.octave->load());
     osc.semitones = static_cast<int>(op.semitones->load());
     osc.fineCents = op.fine->load();
-    osc.level = op.level->load();
     osc.muted = monitorSilenced(o);
-    osc.lanes = static_cast<std::uint8_t>(juce::jlimit(0, params::kAllLanes, static_cast<int>(op.lanes->load())));
-    {
-        osc.ampEnv = juce::jlimit(0, params::kAmpEnvNone - 1, static_cast<int>(op.ampEnv->load()));
-    }
-    for (size_t l = 0; l < osc.laneGain.size(); ++l)
-        osc.laneGain[l] = op.sends[l]->load();
-    readPath(o, osc.path);
+    osc.ampEnv = juce::jlimit(0, params::kAmpEnvNone - 1, static_cast<int>(op.ampEnv->load()));
 
     for (int si = 0; si < moder::kNumGeneratorSlots; ++si) {
         const int s = params::slotKey(o + 1, si); // slot key: sources are kept per key
@@ -1051,6 +1149,20 @@ void ModerProcessor::pullParameters() {
             slot.unison = 1; // (its own unison, above)
             slot.stack = 0;
             break;
+        case params::TypePhysical:
+            // As noise: the engine runs the exciter and resonator; the table only marks the slot as active.
+            slot.table = &moder::builtinWavetable(moder::Waveform::Sine);
+            slot.physical = true;
+            slot.physicalSettings.exciter = static_cast<moder::PhysExciter>(juce::jlimit(0, moder::kNumPhysExciters - 1, static_cast<int>(sp.physExciter->load())));
+            slot.physicalSettings.resonator = static_cast<moder::PhysResonator>(juce::jlimit(0, moder::kNumPhysResonators - 1, static_cast<int>(sp.physResonator->load())));
+            slot.physicalSettings.decay = sp.physDecay->load();
+            slot.physicalSettings.tone = sp.physTone->load();
+            slot.physicalSettings.position = sp.physPosition->load();
+            slot.physicalSettings.material = sp.physMaterial->load();
+            slot.physicalSettings.force = sp.physForce->load();
+            slot.unison = 1;
+            slot.stack = 0;
+            break;
         case params::TypeSpectral:
             // As noise: the engine resynthesises the analysed source; the table only marks the slot as active.
             slot.spectral = sources_.getSpectral(s);
@@ -1099,7 +1211,7 @@ void ModerProcessor::pullParameters() {
             slot.unison = 1;
             slot.stack = 0;
         }
-        if (slot.noise || slot.fm || slot.multisample != nullptr || slot.spectral != nullptr || slot.waveChain != nullptr
+        if (slot.noise || slot.fm || slot.physical || slot.multisample != nullptr || slot.spectral != nullptr || slot.waveChain != nullptr
             || slot.granular != nullptr) {
             slot.phase = 0.0f;
             slot.pulseWidth = 0.0f;
@@ -1111,7 +1223,7 @@ void ModerProcessor::pullParameters() {
             slot.warp.second[w] = sp.warpSecond[w]->load();
             slot.warp.src[w] = juce::jlimit(0, moder::kNumGeneratorSlots - 1, static_cast<int>(sp.warpSource[w]->load()));
         }
-        if (slot.multisample != nullptr || slot.vco64)
+        if (slot.multisample != nullptr || slot.vco64 || slot.physical)
             slot.warp = moder::WarpStack{}; // warps don't apply to samples (yet) or the VCO64 chip oscillator
         if (slot.spectral != nullptr || slot.granular != nullptr || slot.waveChain != nullptr)
             slot.warp.mode.fill(moder::WarpMode::Off); // no warps: the amounts are the spectral / granular / chain macros
@@ -1148,6 +1260,7 @@ void ModerProcessor::pullParameters() {
         ls.fade = lp.fade->load() * 0.001f;
         ls.smooth = lp.smooth->load();
         ls.amount = lp.amount->load();
+        ls.global = lp.global->load() > 0.5f;
         for (size_t k = 0; k < ls.pull.size(); ++k)
             ls.pull[k] = lfoPull_[l][k].load(std::memory_order_relaxed);
     }
@@ -1191,7 +1304,8 @@ void ModerProcessor::pullParameters() {
         r.bipolar = mp.bipolar->load() > 0.5f;
     }
 
-    p.gain = juce::Decibels::decibelsToGain(masterDb_->load(), -60.0f);
+    for (size_t m = 0; m < macros_.size(); ++m)
+        p.macros[m] = macros_[m]->load();
     p.voiceMode = static_cast<moder::VoiceMode>(juce::jlimit(0, 2, static_cast<int>(voiceMode_->load())));
     p.glideSeconds = glideTime_->load() * 0.001f;
     p.glideAlways = glideAlways_->load() > 0.5f;
@@ -1248,6 +1362,8 @@ void ModerProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBu
     arpSeqPlayer_.setTransport(playing, ppq);
     pullParameters(); // grabs the current source pointers; they stay valid until audioBlockFinished() x2
     pullArpSeqParameters();
+    collectGlobalTargets();
+    synth_.beginBlock(); // (the global targets' values over this block, for the buses below)
 
     const int numSamples = buffer.getNumSamples();
     const int numChannels = buffer.getNumChannels();
@@ -1275,50 +1391,101 @@ void ModerProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBu
     for (int q = 0; q < moder::kNumArpSeqs; ++q)
         uiVoices_.arpSeqStep[static_cast<size_t>(q)].store(arpSeqPlayer_.playingStep(q), std::memory_order_relaxed);
 
+    // Buses sent straight to an output pair (bus1_out): pair 0..3, -1 = into main, -2 = its pair is off (silent:
+    // a bus sent out never joins main)
+    auto auxPairFits = [&](int pair) {
+        const auto* b = getBus(false, pair);
+        return b != nullptr && b->getNumberOfChannels() == 2 && b->getChannelIndexInProcessBlockBuffer(1) < numChannels;
+    };
+    std::array<int, params::kNumBuses> directPair{};
+    std::array<std::array<float, 4>, params::kNumBuses> directGain{}; // from l, from r, to l, to r
+    for (int bus = 0; bus < params::kNumBuses; ++bus) {
+        const int choice = juce::roundToInt(buses_[static_cast<size_t>(bus)].output->load());
+        const int pair = choice - 1;
+        directPair[static_cast<size_t>(bus)] =
+            pair < 0 || pair >= params::kNumOutputPairs ? -1 : pair == 0 || auxPairFits(pair) ? pair : -2; // -2: silent
+    }
     {
         juce::AudioBuffer<float> mainView(mainBuffer_.getArrayOfWritePointers(), 2, numSamples);
         for (int bus = 0; bus < params::kNumBuses; ++bus) {
             juce::AudioBuffer<float> view(busBuffer_.getArrayOfWritePointers() + 2 * bus, 2, numSamples);
             processBusFx(bus, view);
-            const auto& bp = buses_[static_cast<size_t>(bus)];
-            const float vol = juce::jlimit(0.0f, 1.0f, bp.volume->load());
-            const float pan = juce::jlimit(-1.0f, 1.0f, bp.pan->load());
-            const float gl = vol * std::sqrt(1.0f - pan), gr = vol * std::sqrt(1.0f + pan); // as the lanes
             auto& g0l = busGain_[static_cast<size_t>(2 * bus)];
             auto& g0r = busGain_[static_cast<size_t>(2 * bus + 1)];
+            const auto g = busGains(bus, 0);
             if (!busGainPrimed_) {
+                g0l = g[0];
+                g0r = g[1];
+            }
+            // Ramp from the last gains to the new ones. Modulated volume / pan: applied here, per 64 samples
+            // (the bus then joins at unity); otherwise one ramp over the block, applied where it goes.
+            float fromL = g0l, fromR = g0r, gl = g[0], gr = g[1];
+            const auto& mt = busModTarget_[static_cast<size_t>(bus)];
+            if (mt[0] >= 0 || mt[1] >= 0) {
+                applyModulatedGain(view, bus, g0l, g0r);
+                fromL = fromR = gl = gr = 1.0f;
+            } else {
                 g0l = gl;
                 g0r = gr;
             }
-            mainView.addFromWithRamp(0, 0, view.getReadPointer(0), numSamples, g0l, gl);
-            mainView.addFromWithRamp(1, 0, view.getReadPointer(1), numSamples, g0r, gr);
-            g0l = gl;
-            g0r = gr;
+            const bool silent = directPair[static_cast<size_t>(bus)] == -2;
+            busPeak_[static_cast<size_t>(bus)] = {silent ? 0.0f : view.getMagnitude(0, 0, numSamples) * std::max(fromL, gl),
+                                                  silent ? 0.0f : view.getMagnitude(1, 0, numSamples) * std::max(fromR, gr)};
+            if (directPair[static_cast<size_t>(bus)] >= 0)
+                directGain[static_cast<size_t>(bus)] = {fromL, fromR, gl, gr}; // written out after main
+            else if (directPair[static_cast<size_t>(bus)] == -1) {
+                mainView.addFromWithRamp(0, 0, view.getReadPointer(0), numSamples, fromL, gl);
+                mainView.addFromWithRamp(1, 0, view.getReadPointer(1), numSamples, fromR, gr);
+            }
         }
         busGainPrimed_ = true;
         processBusFx(params::kMainBus, mainView);
         // Main's own volume / pan, after its effects
-        const auto& mp = buses_[static_cast<size_t>(params::kMainBus)];
-        const float vol = juce::jlimit(0.0f, 1.0f, mp.volume->load());
-        const float pan = juce::jlimit(-1.0f, 1.0f, mp.pan->load());
-        const float gl = vol * std::sqrt(1.0f - pan), gr = vol * std::sqrt(1.0f + pan);
+        const auto g = busGains(params::kMainBus, 0);
         if (!mainGainPrimed_) {
-            mainGain_ = {gl, gr};
+            mainGain_ = g;
             mainGainPrimed_ = true;
         }
-        mainView.applyGainRamp(0, 0, numSamples, mainGain_[0], gl);
-        mainView.applyGainRamp(1, 0, numSamples, mainGain_[1], gr);
-        mainGain_ = {gl, gr};
+        const auto& mt = busModTarget_[static_cast<size_t>(params::kMainBus)];
+        if (mt[0] >= 0 || mt[1] >= 0) {
+            applyModulatedGain(mainView, params::kMainBus, mainGain_[0], mainGain_[1]);
+        } else {
+            mainView.applyGainRamp(0, 0, numSamples, mainGain_[0], g[0]);
+            mainView.applyGainRamp(1, 0, numSamples, mainGain_[1], g[1]);
+            mainGain_ = g;
+        }
+        busPeak_[static_cast<size_t>(params::kMainBus)] = {mainView.getMagnitude(0, 0, numSamples),
+                                                           mainView.getMagnitude(1, 0, numSamples)};
     }
     renderAudition(numSamples);
-    for (int c = 0; c < numChannels; ++c) {
-        if (numChannels == 1) {
-            buffer.copyFrom(0, 0, mainBuffer_, 0, 0, numSamples);
-            buffer.addFrom(0, 0, mainBuffer_, 1, 0, numSamples);
-            buffer.applyGain(0, 0, numSamples, 0.5f);
-            break;
+    // (the host's buffer may hold fewer channels than the layout says: trust the buffer)
+    juce::AudioBuffer<float> mainOut(buffer.getArrayOfWritePointers(), juce::jmin(numChannels, getMainBusNumOutputChannels()),
+                                     numSamples);
+    if (mainOut.getNumChannels() == 1) {
+        mainOut.copyFrom(0, 0, mainBuffer_, 0, 0, numSamples);
+        mainOut.addFrom(0, 0, mainBuffer_, 1, 0, numSamples);
+        mainOut.applyGain(0, 0, numSamples, 0.5f);
+    } else {
+        for (int c = 0; c < mainOut.getNumChannels(); ++c)
+            mainOut.copyFrom(c, 0, mainBuffer_, c % 2, 0, numSamples);
+    }
+    for (int c = mainOut.getNumChannels(); c < numChannels; ++c) // the aux pairs
+        buffer.clear(c, 0, numSamples);
+    for (int bus = 0; bus < params::kNumBuses; ++bus) {
+        const int pair = directPair[static_cast<size_t>(bus)];
+        if (pair < 0)
+            continue;
+        auto out = pair == 0 ? mainOut : getBusBuffer(buffer, false, pair);
+        const auto& g = directGain[static_cast<size_t>(bus)];
+        const float* l = busBuffer_.getReadPointer(2 * bus);
+        const float* r = busBuffer_.getReadPointer(2 * bus + 1);
+        if (out.getNumChannels() == 1) { // a mono main output
+            out.addFromWithRamp(0, 0, l, numSamples, 0.5f * g[0], 0.5f * g[2]);
+            out.addFromWithRamp(0, 0, r, numSamples, 0.5f * g[1], 0.5f * g[3]);
+        } else if (out.getNumChannels() >= 2) {
+            out.addFromWithRamp(0, 0, l, numSamples, g[0], g[2]);
+            out.addFromWithRamp(1, 0, r, numSamples, g[1], g[3]);
         }
-        buffer.copyFrom(c, 0, mainBuffer_, c % 2, 0, numSamples);
     }
 
     int newest = -1;
@@ -1327,15 +1494,21 @@ void ModerProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBu
         const auto vs = static_cast<size_t>(v);
         for (int e = 0; e < moder::kNumEnvelopes; ++e)
             uiVoices_.envPos[static_cast<size_t>(e)][vs].store(voice.envelopePosition(e), std::memory_order_relaxed);
-        for (int l = 0; l < moder::kNumLfos; ++l)
+        for (int l = 0; l < moder::kNumLfos; ++l) // (a global LFO has no voices of its own)
             uiVoices_.lfoPhase[static_cast<size_t>(l)][vs].store(
-                voice.isActive() ? static_cast<float>(voice.lfoPhase(l)) : -1.0f, std::memory_order_relaxed);
+                voice.isActive() && !synthParams_.lfo[static_cast<size_t>(l)].global ? static_cast<float>(voice.lfoPhase(l)) : -1.0f,
+                std::memory_order_relaxed);
         uiVoices_.age[vs].store(voice.age(), std::memory_order_relaxed);
         if (voice.isActive() && (newest < 0 || voice.age() > synth_.voice(newest).age()))
             newest = v;
     }
     for (int l = 0; l < moder::kNumLfos; ++l) {
         const auto ls = static_cast<size_t>(l);
+        if (synthParams_.lfo[ls].global) { // runs with or without notes
+            uiVoices_.newestLfoPhase[ls].store(static_cast<float>(synth_.globalLfoPhase(l)), std::memory_order_relaxed);
+            uiVoices_.lfoValue[ls].store(synth_.globalLfoValue(l), std::memory_order_relaxed);
+            continue;
+        }
         const bool free = synthParams_.lfo[ls].trigger == moder::LfoTrigger::Free;
         uiVoices_.newestLfoPhase[ls].store(newest < 0 ? -1.0f : static_cast<float>(free ? synth_.freeLfoPhase(l) : synth_.voice(newest).lfoPhase(l)),
                                            std::memory_order_relaxed);
@@ -1355,8 +1528,34 @@ void ModerProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBu
                  : newest < 0 ? -1.0f : static_cast<float>(synth_.voice(newest).envSeqPos(q)),
             std::memory_order_relaxed);
     }
+    // Lane meters: the loudest voice's peak, held and decaying (about 20 dB a second), so a UI timer sees it
+    {
+        const float decay = std::pow(0.1f, static_cast<float>(numSamples / getSampleRate()));
+        auto hold = [decay](std::atomic<float>& a, float peak) {
+            a.store(std::max(peak, a.load(std::memory_order_relaxed) * decay), std::memory_order_relaxed);
+        };
+        for (int pa = 0; pa < moder::kNumPaths; ++pa)
+            for (int l = 0; l < moder::kNumLanes; ++l) {
+                float peakL = 0.0f, peakR = 0.0f;
+                for (int v = 0; v < UiVoices::kVoices; ++v)
+                    if (synth_.voice(v).isActive()) {
+                        peakL = std::max(peakL, synth_.voice(v).lanePeak(l, 0));
+                        peakR = std::max(peakR, synth_.voice(v).lanePeak(l, 1));
+                    }
+                auto& level = uiVoices_.laneLevel[static_cast<size_t>(pa)][static_cast<size_t>(l)];
+                hold(level[0], peakL);
+                hold(level[1], peakR);
+                hold(uiVoices_.lanePeak[static_cast<size_t>(pa)][static_cast<size_t>(l)], std::max(peakL, peakR));
+            }
+        for (int b = 0; b < params::kNumFxBuses; ++b)
+            for (int c = 0; c < 2; ++c)
+                hold(uiVoices_.busLevel[static_cast<size_t>(b)][static_cast<size_t>(c)], busPeak_[static_cast<size_t>(b)][static_cast<size_t>(c)]);
+    }
     for (int m = 0; m < moder::kMaxModRoutes; ++m)
-        uiVoices_.modOffset[static_cast<size_t>(m)].store(newest < 0 ? 0.0f : synth_.voice(newest).modOffset(m), std::memory_order_relaxed);
+        uiVoices_.modOffset[static_cast<size_t>(m)].store(synth_.routeIsGlobal(m) ? synth_.globalModOffset(m)
+                                                          : newest < 0             ? 0.0f
+                                                                                   : synth_.voice(newest).modOffset(m),
+                                                          std::memory_order_relaxed);
 
     sources_.audioBlockFinished();
 }
@@ -1690,7 +1889,7 @@ void ModerProcessor::setSlotSource(int slot, SourceKind kind, const juce::File& 
     auto file = chosen;
 
     // A single-cycle file as a wavetable would be one frame: Index would do nothing. Use its folder as
-    // the wavetable instead (one frame per file, e.g. an AKWF folder) and point Index at that file.
+    // the wavetable instead (one frame per file, e.g. Wavetables/Moder/Cycles) and point Index at that file.
     if (kind == SourceKind::Wavetable && file.existsAsFile() &&
         moder::wavetableFrameCount(file.getFullPathName().toStdString()) <= 1) {
         const auto frames = wavetableFrames(file.getParentDirectory().getFullPathName().toStdString());
@@ -1751,6 +1950,9 @@ juce::File ModerProcessor::resolveStoredPath(const juce::String& stored) {
         // The one-shots used to live under Multisamples.
         if (relative.startsWith("Multisamples/OneShots/"))
             relative = "OneShots/" + relative.substring(22);
+        // The generated "Weird" wavetable folder was renamed to "Misc".
+        if (relative.startsWith("Wavetables/Moder/Weird/"))
+            relative = "Wavetables/Moder/Misc/" + relative.substring(23);
         return presetRoot().getChildFile(relative);
     }
     return juce::File{stored};
@@ -1964,7 +2166,7 @@ juce::AudioProcessorEditor* ModerProcessor::createEditor() {
     return new ModerEditor(*this);
 }
 
-void ModerProcessor::getStateInformation(juce::MemoryBlock& destData) {
+std::unique_ptr<juce::XmlElement> ModerProcessor::createStateXml() {
     saveInsertsToState();
     saveBusFxToState();
     saveFmToState();
@@ -1972,7 +2174,11 @@ void ModerProcessor::getStateInformation(juce::MemoryBlock& destData) {
     saveWaveChainToState();
     saveGranularToState();
     saveVco64TablesToState();
-    if (auto xml = apvts_.copyState().createXml()) {
+    return apvts_.copyState().createXml();
+}
+
+void ModerProcessor::getStateInformation(juce::MemoryBlock& destData) {
+    if (auto xml = createStateXml()) {
         // Editor view state (window size, selected tabs) travels with the session, not the preset
         auto* view = xml->createNewChildElement("VIEW");
         for (const auto& nv : viewState_)
@@ -1983,6 +2189,144 @@ void ModerProcessor::getStateInformation(juce::MemoryBlock& destData) {
 
 void ModerProcessor::setStateInformation(const void* data, int sizeInBytes) {
     if (auto xml = getXmlFromBinary(data, sizeInBytes))
+        applyStateXml(*xml);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Patches: the state as it differs from Init. PARAM children that equal Init's value, root properties
+// equal to Init's and child trees identical to Init's are left out; loading starts from Init again.
+
+namespace {
+const juce::Identifier kPatchName{"patch_name"}, kPatchCategory{"patch_category"};
+constexpr const char* kPatchTag = "ModerPatch";
+
+juce::XmlElement* paramChild(juce::XmlElement& state, const juce::String& id) {
+    for (auto* c : state.getChildWithTagNameIterator("PARAM"))
+        if (c->getStringAttribute("id") == id)
+            return c;
+    return nullptr;
+}
+
+bool sameValue(double a, double b) { return std::abs(a - b) <= 1.0e-5 * std::max(1.0, std::abs(a)); }
+
+// Whether `a` and `b` have the same children with this tag (in order)
+bool sameChildren(const juce::XmlElement& a, const juce::XmlElement& b, const juce::String& tag) {
+    std::vector<const juce::XmlElement*> x, y;
+    for (auto* c : a.getChildWithTagNameIterator(tag))
+        x.push_back(c);
+    for (auto* c : b.getChildWithTagNameIterator(tag))
+        y.push_back(c);
+    if (x.size() != y.size())
+        return false;
+    for (size_t i = 0; i < x.size(); ++i)
+        if (!x[i]->isEquivalentTo(y[i], false))
+            return false;
+    return true;
+}
+} // namespace
+
+juce::File ModerProcessor::patchRoot() { return presetRoot().getChildFile("Patches"); }
+
+std::vector<ModerProcessor::PatchEntry> ModerProcessor::scanPatches(const juce::File& root) {
+    std::vector<PatchEntry> out;
+    for (const auto& f : root.findChildFiles(juce::File::findFiles, true, juce::String("*") + kPatchExtension))
+        out.push_back({f.getParentDirectory() == root ? juce::String() : f.getParentDirectory().getFileName(),
+                       f.getFileNameWithoutExtension(), f});
+    std::sort(out.begin(), out.end(), [](const PatchEntry& a, const PatchEntry& b) {
+        const int c = a.category.compareNatural(b.category);
+        return c != 0 ? c < 0 : a.name.compareNatural(b.name) < 0;
+    });
+    return out;
+}
+
+std::unique_ptr<juce::XmlElement> ModerProcessor::createPatchXml(const juce::String& name, const juce::String& category,
+                                                                 const juce::String& description) {
+    apvts_.state.setProperty(kPatchName, name, nullptr);
+    apvts_.state.setProperty(kPatchCategory, category, nullptr);
+    auto state = createStateXml();
+    if (state == nullptr)
+        return nullptr;
+    auto& init = *initState_;
+    for (int i = state->getNumChildElements(); --i >= 0;) {
+        auto* c = state->getChildElement(i);
+        if (c->hasTagName("PARAM")) {
+            auto* d = paramChild(init, c->getStringAttribute("id"));
+            if (d != nullptr && sameValue(d->getDoubleAttribute("value"), c->getDoubleAttribute("value")))
+                state->removeChildElement(c, true);
+        } else if (sameChildren(init, *state, c->getTagName())) {
+            state->removeChildElement(c, true); // (all children with this tag are as in Init)
+        }
+    }
+    for (int i = state->getNumAttributes(); --i >= 0;) {
+        const auto attr = state->getAttributeName(i);
+        if (init.hasAttribute(attr) && init.getStringAttribute(attr) == state->getAttributeValue(i))
+            state->removeAttribute(attr);
+    }
+    auto patch = std::make_unique<juce::XmlElement>(kPatchTag);
+    patch->setAttribute("name", name);
+    patch->setAttribute("category", category);
+    patch->setAttribute("version", 1);
+    if (description.isNotEmpty())
+        patch->createNewChildElement("Description")->addTextElement(description);
+    patch->addChildElement(state.release());
+    return patch;
+}
+
+bool ModerProcessor::savePatch(const juce::File& file, const juce::String& name, const juce::String& category,
+                               const juce::String& description) {
+    auto xml = createPatchXml(name, category, description);
+    if (xml == nullptr || !file.getParentDirectory().createDirectory())
+        return false;
+    return xml->writeTo(file);
+}
+
+bool ModerProcessor::loadPatchXml(const juce::XmlElement& patch) {
+    const auto* stored = patch.hasTagName(kPatchTag) ? patch.getChildByName(apvts_.state.getType().toString()) : nullptr;
+    if (stored == nullptr || initState_ == nullptr)
+        return false;
+    juce::XmlElement state(*initState_);
+    for (int i = 0; i < stored->getNumAttributes(); ++i)
+        state.setAttribute(stored->getAttributeName(i), stored->getAttributeValue(i));
+    // Other children (FX, ZONEMAP, ...) may repeat a tag: a tag the patch has replaces all of Init's
+    for (auto* c : stored->getChildIterator())
+        if (!c->hasTagName("PARAM"))
+            while (auto* d = state.getChildByName(c->getTagName()))
+                state.removeChildElement(d, true);
+    for (auto* c : stored->getChildIterator()) {
+        if (c->hasTagName("PARAM")) {
+            if (auto* d = paramChild(state, c->getStringAttribute("id")))
+                d->setAttribute("value", c->getStringAttribute("value"));            continue; // (an id this version doesn't have)
+        }
+        state.addChildElement(new juce::XmlElement(*c));
+    }
+    state.setAttribute(kPatchName, patch.getStringAttribute("name", state.getStringAttribute(kPatchName)));
+    state.setAttribute(kPatchCategory, patch.getStringAttribute("category", state.getStringAttribute(kPatchCategory)));
+    applyStateXml(state);
+    return true;
+}
+
+bool ModerProcessor::loadPatch(const juce::File& file) {
+    if (const auto xml = juce::XmlDocument::parse(file))
+        return loadPatchXml(*xml);
+    return false;
+}
+
+void ModerProcessor::loadInitPatch() {
+    if (initState_ == nullptr)
+        return;
+    juce::XmlElement state(*initState_);
+    state.setAttribute(kPatchName, "Init");
+    state.removeAttribute(kPatchCategory);
+    applyStateXml(state);
+}
+
+juce::String ModerProcessor::patchName() const { return apvts_.state.getProperty(kPatchName, "Init").toString(); }
+juce::String ModerProcessor::patchCategory() const { return apvts_.state.getProperty(kPatchCategory).toString(); }
+
+void ModerProcessor::applyStateXml(const juce::XmlElement& source) {
+    auto xmlCopy = std::make_unique<juce::XmlElement>(source);
+    auto* xml = xmlCopy.get();
+    {
         if (xml->hasTagName(apvts_.state.getType())) {
             if (auto* view = xml->getChildByName("VIEW")) {
                 viewState_.clear();
@@ -2014,6 +2358,7 @@ void ModerProcessor::setStateInformation(const void* data, int sizeInBytes) {
             loadEnvSeqPatternsFromState();
             loadAutomationFromState();
         }
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -2528,6 +2873,60 @@ void ModerProcessor::clearModSlot(int slot) {
             p->endChangeGesture();
         }
     setModDest(slot, {});
+}
+
+bool ModerProcessor::modSourceIsGlobal(int source) const {
+    const auto s = static_cast<moder::ModSource>(source);
+    auto raw = [this](const juce::String& id) { return apvts_.getRawParameterValue(id)->load(); };
+    if (const int l = moder::modSourceLfo(s); l >= 0)
+        return raw(params::lfoId(l + 1, "global")) > 0.5f;
+    if (const int q = moder::modSourceModSeq(s); q >= 0)
+        return raw(params::modSeqId(q + 1, "trigger")) < 0.5f; // Free
+    if (const int q = moder::modSourceEnvSeq(s); q >= 0)
+        return raw(params::envSeqId(q + 1, "trigger")) < 0.5f;
+    return s == moder::ModSource::ModWheel || s == moder::ModSource::Aftertouch || moder::modSourceMacro(s) >= 0
+           || moder::modSourceArpSeq(s) >= 0;
+}
+
+bool ModerProcessor::modSourceCanBeGlobal(int source) const {
+    const auto s = static_cast<moder::ModSource>(source);
+    return modSourceIsGlobal(source) || moder::modSourceLfo(s) >= 0 || moder::modSourceModSeq(s) >= 0 || moder::modSourceEnvSeq(s) >= 0;
+}
+
+juce::String ModerProcessor::modSourceGlobalAction(int source) const {
+    if (modSourceIsGlobal(source) || !modSourceCanBeGlobal(source))
+        return {};
+    const auto name = params::modSources[source];
+    return moder::modSourceLfo(static_cast<moder::ModSource>(source)) >= 0 ? "makes " + name + " global"
+                                                                             : "sets " + name + " to Free";
+}
+
+void ModerProcessor::makeModSourceGlobal(int source) {
+    if (modSourceIsGlobal(source))
+        return;
+    const auto s = static_cast<moder::ModSource>(source);
+    const int lfo = moder::modSourceLfo(s), modSeq = moder::modSourceModSeq(s), envSeq = moder::modSourceEnvSeq(s);
+    if (lfo >= 0)
+        setParam(apvts_, params::lfoId(lfo + 1, "global"), 1.0f);
+    else if (modSeq >= 0)
+        setParam(apvts_, params::modSeqId(modSeq + 1, "trigger"), 0.0f);
+    else if (envSeq >= 0)
+        setParam(apvts_, params::envSeqId(envSeq + 1, "trigger"), 0.0f);
+}
+
+bool ModerProcessor::modDestIsGlobal(const juce::String& destId) const {
+    const auto* d = params::modDestById(destId);
+    if (d == nullptr)
+        return false;
+    if (moder::isLfoParam(d->target.param))
+        return apvts_.getRawParameterValue(params::lfoId(d->target.a + 1, "global"))->load() > 0.5f;
+    return d->isGlobal();
+}
+
+bool ModerProcessor::modRouteWorks(int slot) const {
+    const int src = juce::roundToInt(apvts_.getRawParameterValue(params::modId(slot, "src"))->load());
+    const auto dest = modDest(slot);
+    return src <= 0 || dest.isEmpty() || !modDestIsGlobal(dest) || modSourceIsGlobal(src);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -3053,6 +3452,10 @@ void ModerProcessor::removeBusFx(int bus, int slot) {
     f.v[params::BusFxOn].store(0.0f);
     renumberBus(bus, pool, -1, -1);
     clearBusFxAutomation(pool);
+    const auto prefix = "busfx" + juce::String(pool + 1) + "_"; // its mod routes go with it
+    for (int m = 0; m < params::kNumModSlots; ++m)
+        if (modDest(m).startsWith(prefix))
+            clearModSlot(m);
     refreshAutomationNames();
 }
 

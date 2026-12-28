@@ -104,14 +104,14 @@ void LfoDisplay::timerCallback()
         return;
 
     auto v = [this] (const char* key) { return state.getRawParameterValue (params::lfoId (index + 1, key))->load(); };
-    const std::array<float, 6> now { v ("shape"), v ("phase"), v ("smooth"), v ("delay"), v ("fade"), v ("trigger") };
+    const std::array<float, 7> now { v ("shape"), v ("phase"), v ("smooth"), v ("delay"), v ("fade"), v ("trigger"), v ("global") };
     const auto& ui = processor.uiVoices();
     const float p = ui.newestLfoPhase[(size_t) index].load (std::memory_order_relaxed);
 
     // Only the last few notes played; more dots just becomes a mess (free LFOs share one phase)
     std::array<float, ModerProcessor::UiVoices::kVoices> phases {};
     ui.newestLfo (phases, 3, index);
-    const bool freeRunning = juce::roundToInt (now[5]) == (int) LfoTrigger::Free;
+    const bool freeRunning = juce::roundToInt (now[5]) == (int) LfoTrigger::Free || now[6] > 0.5f;   // (global: one LFO)
     bool voicesChanged = false;
     for (size_t k = 0; k < voicePhases.size(); ++k)
     {
@@ -415,11 +415,51 @@ void LfoDisplay::mouseMove (const juce::MouseEvent& e)
 }
 
 //==============================================================================
+LfoScopeToggle::LfoScopeToggle (juce::Colour c) : juce::Button ("global"), accent (c)
+{
+    setClickingTogglesState (true);
+    setMouseCursor (juce::MouseCursor::PointingHandCursor);
+    setTooltip ("VOICE: every note runs its own LFO.\n"
+                "GLOBAL: one LFO for the whole synth. All voices move together, it keeps running between notes, "
+                "and it can also modulate the bus effects, bus volume and pan. Notes still restart it (Trigger).");
+}
+
+void LfoScopeToggle::paintButton (juce::Graphics& g, bool highlighted, bool down)
+{
+    // Segmented pill:  [ VOICE | GLOBAL ]  - the active side is a raised knob in the accent colour
+    auto b = getLocalBounds().toFloat().reduced (1.0f, 1.0f);
+    const bool global = getToggleState();
+    const bool hoverRight = highlighted && getMouseXYRelative().x >= getWidth() / 2;
+
+    g.setColour (theme::track);
+    g.fillRoundedRectangle (b, b.getHeight() * 0.5f);
+
+    auto left = b.withWidth (b.getWidth() * 0.5f), right = left.withX (b.getCentreX());
+    auto knob = (global ? right : left).reduced (1.5f);
+    if (down)
+        knob = knob.reduced (0.5f);
+    g.setColour (accent.withAlpha (highlighted ? 0.95f : 0.85f));
+    g.fillRoundedRectangle (knob, knob.getHeight() * 0.5f);
+
+    g.setFont (theme::font (10.0f, true).withExtraKerningFactor (0.06f));
+    auto label = [&] (juce::Rectangle<float> seg, const char* text, bool active, bool hover)
+    {
+        g.setColour (active ? juce::Colours::white : hover ? theme::textStrong.withAlpha (0.75f) : theme::textMuted);
+        g.drawText (text, seg, juce::Justification::centred);
+    };
+    label (left, "VOICE", ! global, highlighted && ! hoverRight && global);
+    label (right, "GLOBAL", global, hoverRight && ! global);
+}
+
+//==============================================================================
 LfoPanel::LfoPanel (ModerProcessor& p, int i, juce::Colour accent)
-    : shape (*p.state().getParameter (params::lfoId (i + 1, "shape")), accent),
+    : scope (accent),
+      shape (*p.state().getParameter (params::lfoId (i + 1, "shape")), accent),
       display (p, i, accent),
       trigger (p.state(), params::lfoId (i + 1, "trigger"), accent,
-               "Free: one clock for every voice (locks to the host beat when synced)\nRetrigger: restarts on every note\nOne Shot: one cycle per note, then holds"),
+               "Free: one clock for every voice (locks to the host beat when synced)\nRetrigger: restarts on every note\n"
+               "One Shot: one cycle per note, then holds\n"
+               "(Global: a note played legato, in Mono or Legato mode, carries on instead)"),
       rate     (p.state(), params::lfoId (i + 1, "rate"),     "Rate",   accent),
       division (p.state(), params::lfoId (i + 1, "division"), "Rate",   accent),
       phase    (p.state(), params::lfoId (i + 1, "phase"),    "Phase",  accent),
@@ -439,6 +479,7 @@ LfoPanel::LfoPanel (ModerProcessor& p, int i, juce::Colour accent)
         addAndMakeVisible (c);
 
     syncAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (p.state(), params::lfoId (i + 1, "sync"), sync);
+    scopeAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (p.state(), params::lfoId (i + 1, "global"), scope);
     updateLook();
 }
 
@@ -471,6 +512,7 @@ void LfoPanel::resized()
     trigger.setBounds (controls.removeFromRight (100).withSizeKeepingCentre (100, 24));
     controls.removeFromRight (6);
     triggerLabel = controls;
+    // (scope lives in the LFO card's title row: the editor places it)
 
     const int w = knobs.getWidth() / 6;
     auto first = knobs.removeFromLeft (w);

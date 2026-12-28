@@ -3,6 +3,7 @@
 #include "../ModDestinations.h"
 #include "../Parameters.h"
 #include "LanePanel.h"
+#include "../fx/FxTypes.h"
 
 #include <map>
 
@@ -18,6 +19,7 @@ juce::Colour modSourceColour (int s)
     if (modSourceModSeq (src) >= 0) return theme::unison;
     if (modSourceArpSeq (src) >= 0) return theme::pitch;
     if (modSourceEnvSeq (src) >= 0) return theme::tri;
+    if (modSourceMacro (src) >= 0) return theme::macro;
     switch (src)
     {
         case S::Velocity:   return theme::saw;
@@ -34,6 +36,8 @@ juce::Colour modSourceColour (int s)
         case S::ArpSeq1: case S::ArpSeq2: case S::ArpSeq3:
         case S::EnvSeq1: case S::EnvSeq2: case S::EnvSeq3:
         case S::ModSeq4: case S::ArpSeq4: case S::EnvSeq4:
+        case S::Macro1: case S::Macro2: case S::Macro3: case S::Macro4:
+        case S::Macro5: case S::Macro6: case S::Macro7: case S::Macro8:
         case S::Count:      break;
     }
     return theme::textMuted;
@@ -55,11 +59,63 @@ void ModSourceHandle::setSource (int s, const juce::String& t, bool canDrag)
     repaint();
 }
 
+namespace
+{
+// Compact handle: the centred group's width (dot, gap, text, gap, grip)
+constexpr float kCompactDot = 8.0f, kCompactGap = 5.0f, kCompactGrip = 7.0f;
+juce::Font compactFont() { return theme::font (12.5f, true); }
+float compactGroupWidth (const juce::String& text, bool draggable)
+{
+    return kCompactDot + kCompactGap + juce::GlyphArrangement::getStringWidth (compactFont(), text)
+         + (draggable ? kCompactGap + kCompactGrip : 0.0f);
+}
+}
+
+juce::Point<float> ModSourceHandle::socketCentre() const
+{
+    const float h = (float) getHeight() * 0.5f;
+    if (! compact)
+        return { 11.0f, h };
+    return { ((float) getWidth() - compactGroupWidth (text, draggable)) * 0.5f + kCompactDot * 0.5f, h };
+}
+
 void ModSourceHandle::paint (juce::Graphics& g)
 {
     auto b = getLocalBounds().toFloat();
     const auto accent = draggable ? modSourceColour (source) : theme::textMuted;
     const bool hot = draggable && (isMouseOver() || dragging);
+
+    if (compact)
+    {
+        // One centred group: socket dot, text, grip. The hover pill hugs the group (with padding).
+        const auto font = compactFont();
+        const float dotD = kCompactDot, gap = kCompactGap, gripW = kCompactGrip;
+        const float textW = juce::GlyphArrangement::getStringWidth (font, text);
+        const float groupW = compactGroupWidth (text, draggable);
+        auto group = juce::Rectangle<float> (groupW, b.getHeight()).withCentre (b.getCentre());
+        if (hot)
+        {
+            g.setColour (accent.withAlpha (0.12f));
+            g.fillRoundedRectangle (group.expanded (7.0f, 0.0f).withSizeKeepingCentre (groupW + 14.0f, 20.0f), 10.0f);
+        }
+        const auto dot = group.removeFromLeft (dotD).withSizeKeepingCentre (dotD, dotD);
+        g.setColour (accent);
+        g.fillEllipse (dot);
+        group.removeFromLeft (gap);
+        g.setColour (theme::textStrong);
+        g.setFont (font);
+        g.drawText (text, group.removeFromLeft (textW + 1.0f), juce::Justification::centredLeft, false);
+        if (draggable)
+        {
+            group.removeFromLeft (gap - 1.0f);
+            const auto grip = group.removeFromLeft (gripW).withSizeKeepingCentre (gripW, 11.0f);
+            g.setColour (hot ? accent : theme::textMuted.withAlpha (0.7f));
+            for (int y = 0; y < 3; ++y)
+                for (int x = 0; x < 2; ++x)
+                    g.fillEllipse (grip.getX() + (float) x * 4.6f, grip.getY() + (float) y * 4.3f, 2.2f, 2.2f);
+        }
+        return;
+    }
 
     if (hot)
     {
@@ -430,6 +486,7 @@ static bool slotDestApplies (ModerProcessor& processor, const params::ModDest& d
     const bool slotParam = p == P::SlotLevel || p == P::SlotPan || p == P::SlotIndex || p == P::SlotPhase || p == P::SlotWidth
                            || p == P::SlotDetune || p == P::SlotBlend || p == P::SlotSpread || p == P::SlotNoiseTone
                            || p == P::SlotFmAmount || p == P::SlotFmFeedback || p == P::SlotVcoRing || p == P::SlotVcoRingHz
+                           || (pi >= (int) P::SlotPhysDecay && pi <= (int) P::SlotPhysForce)
                            || (pi >= (int) P::SlotWarp1 && pi < (int) P::SlotWarp1 + moder::kNumWarpStages)
                            || (pi >= (int) P::SlotFmLevel1 && pi < (int) P::SlotFmLevel1 + params::kNumFmOps);
     if (! slotParam)
@@ -441,10 +498,13 @@ static bool slotDestApplies (ModerProcessor& processor, const params::ModDest& d
     if (t == params::TypeOff)
         return false;   // an unused slot has no sub-menu at all
     const bool noise = t == params::TypeNoise, fm = t == params::TypeFm, vco = t == params::TypeVco64;
+    const bool phys = t == params::TypePhysical;
+    if (pi >= (int) P::SlotPhysDecay && pi <= (int) P::SlotPhysForce)
+        return phys;
     const bool sampleLayout = t == params::TypeMultisample || t == params::TypeSpectral || t == params::TypeWaveChain || t == params::TypeGranular;
 
     if (pi >= (int) P::SlotWarp1 && pi < (int) P::SlotWarp1 + moder::kNumWarpStages)
-        return ! fm && ! vco && ! sampleLayout
+        return ! fm && ! vco && ! phys && ! sampleLayout
                && juce::roundToInt (raw (params::warpModeId (key, pi - (int) P::SlotWarp1))) != 0;   // a stage that's off moves nothing
     if (pi >= (int) P::SlotFmLevel1 && pi < (int) P::SlotFmLevel1 + params::kNumFmOps)
         return fm;
@@ -452,13 +512,13 @@ static bool slotDestApplies (ModerProcessor& processor, const params::ModDest& d
     {
         case P::SlotLevel:
         case P::SlotPan:        return true;
-        case P::SlotPhase:      return ! noise && ! fm && ! vco && ! sampleLayout;
+        case P::SlotPhase:      return ! noise && ! fm && ! vco && ! phys && ! sampleLayout;
         case P::SlotIndex:      return t == params::TypeWavetable || t == params::TypeSpectral || t == params::TypeWaveChain || t == params::TypeGranular
                                        || (t == params::TypeCustom && processor.customFrameCount (key) > 1);
         case P::SlotWidth:      return vco || (t == params::TypeBasic && juce::roundToInt (raw (params::keyId (key, "shape"))) == params::ShapePulse);
         case P::SlotDetune:
         case P::SlotBlend:
-        case P::SlotSpread:     return ! noise && ! vco;   // the unison page (VCO64 has its own)
+        case P::SlotSpread:     return ! noise && ! vco && ! phys;   // the unison page (VCO64 has its own)
         case P::SlotNoiseTone:  return noise;
         case P::SlotFmAmount:
         case P::SlotFmFeedback: return fm;
@@ -477,6 +537,7 @@ juce::PopupMenu buildModDestMenu (ModerProcessor& processor, const juce::String&
         std::vector<std::pair<juce::String, std::unique_ptr<Node>>> children;   // in order of first appearance
         std::vector<int> items;
         int lanesOfPath = -1;
+        bool buses = false;   // the buses, built from their effects as they are now
         Node& child (const juce::String& name)
         {
             for (auto& c : children)
@@ -505,6 +566,11 @@ juce::PopupMenu buildModDestMenu (ModerProcessor& processor, const juce::String&
             Node* node = &root;
             node = p == params::kVoicePath ? &node->child ("Voice Lanes") : &node->child (params::pathName (p)).child ("Lanes");
             node->lanesOfPath = p;
+            continue;
+        }
+        if (dest.isGlobal())
+        {
+            root.child ("Buses (global)").buses = true;
             continue;
         }
         if (dest.id != current && ! slotDestApplies (processor, dest))
@@ -551,10 +617,42 @@ juce::PopupMenu buildModDestMenu (ModerProcessor& processor, const juce::String&
         return m;
     };
 
+    // Each bus: Volume, Pan, then its effects in order (by name) with their own settings
+    auto busesMenu = [&]
+    {
+        juce::PopupMenu m;
+        m.addSectionHeader ("After the voices: global sources only");
+        for (int bus = 0; bus < params::kNumFxBuses; ++bus)
+        {
+            juce::PopupMenu bm;
+            item (bm, params::busId (bus, "volume"), "Volume");
+            item (bm, params::busId (bus, "pan"), "Pan");
+            const auto chain = processor.busFxChain (bus);
+            if (! chain.empty())
+                bm.addSeparator();
+            for (size_t k = 0; k < chain.size(); ++k)
+            {
+                const int pool = chain[k];
+                const int type = juce::roundToInt (processor.busFxValue (pool, params::BusFxType));
+                const auto& info = moderfx::fxInfo (type);
+                juce::PopupMenu fm;
+                for (int q = 0; q < moderfx::numFxParams; ++q)
+                    if (info.params[(size_t) q].isNotEmpty())
+                        item (fm, params::busFxDestId (pool, params::BusFxP1 + q), info.params[(size_t) q]);
+                item (fm, params::busFxDestId (pool, params::BusFxMix), "Mix");
+                bm.addSubMenu (juce::String ((int) k + 1) + ". " + info.name, fm);
+            }
+            m.addSubMenu (params::busName (bus), bm);
+        }
+        return m;
+    };
+
     std::function<juce::PopupMenu (const Node&)> make = [&] (const Node& n)
     {
         if (n.lanesOfPath >= 0)
             return lanesMenu (n.lanesOfPath);
+        if (n.buses)
+            return busesMenu();
         juce::PopupMenu m;
         for (int d : n.items)
             m.addItem (d + 2, dests[(size_t) d].name, true, dests[(size_t) d].id == current);
@@ -568,6 +666,23 @@ juce::PopupMenu buildModDestMenu (ModerProcessor& processor, const juce::String&
     menu.addSeparator();
     menu.addItem (1, juce::String::fromUTF8 ("\xe2\x80\x94  none"), true, current.isEmpty());
     return menu;
+}
+
+//==============================================================================
+void WarnChip::paintButton (juce::Graphics& g, bool highlighted, bool down)
+{
+    auto b = getLocalBounds().toFloat().reduced (1.0f, 5.0f);
+    if (down)
+        b = b.reduced (0.5f);
+    const auto c = theme::pulse;
+    const bool clickable = isEnabled();
+    g.setColour (c.withAlpha (clickable && highlighted ? 0.28f : 0.16f));
+    g.fillRoundedRectangle (b, b.getHeight() * 0.5f);
+    g.setColour (c.withAlpha (0.9f));
+    g.drawRoundedRectangle (b, b.getHeight() * 0.5f, 1.2f);
+    g.setColour (c.darker (0.45f));
+    g.setFont (theme::font (9.5f, true).withExtraKerningFactor (0.06f));
+    g.drawText (getButtonText(), b, juce::Justification::centred);
 }
 
 //==============================================================================
@@ -607,6 +722,8 @@ ModRow::ModRow (ModerProcessor& p, int index)
     bipolar.onStateChange = [this] { if (bipolar.getToggleState() != isBipolar) updateLook(); };
     clear.setTooltip ("Clear this slot");
     clear.onClick = [this] { processor.clearModSlot (slot); refresh(); };
+    fix.onClick = [this] { processor.makeModSourceGlobal (source); refresh(); };
+    addChildComponent (fix);
 
     for (auto* c : std::initializer_list<juce::Component*> { &enabled, &sourceBox, &destButton, &amount, &bipolar, &clear })
         addAndMakeVisible (c);
@@ -619,6 +736,11 @@ ModRow::ModRow (ModerProcessor& p, int index)
 
 void ModRow::refresh()
 {
+    if (const bool w = processor.modRouteWorks (slot); w != works)
+    {
+        works = w;
+        updateLook();
+    }
     const auto d = processor.modDest (slot);
     const auto name = d.isEmpty() ? juce::String() : processor.modDestName (d);   // inserts rename as they change
     if (d == dest && name == shownName && destButton.getButtonText().isNotEmpty())
@@ -650,8 +772,30 @@ void ModRow::updateLook()
     sourceBox.setColour (juce::ComboBox::textColourId, source != 0 ? theme::textStrong : theme::textMuted);
     destButton.setColour (juce::TextButton::textColourOffId, dest.isNotEmpty() ? theme::textStrong : theme::textMuted);
 
-    // Unused slots and switched-off routes fade back
-    const float alpha = ! isUsed() ? 0.45f : (isOn ? 1.0f : 0.5f);
+    // A per-voice source on a global destination does nothing: say so, and offer the switch that fixes it
+    works = processor.modRouteWorks (slot);
+    const bool broken = isUsed() && ! works;
+    const bool fixable = broken && processor.modSourceCanBeGlobal (source);
+    if (broken)
+    {
+        const auto srcName = params::modSources[juce::jlimit (0, params::modSources.size() - 1, source)];
+        const auto why = srcName + " runs per voice, but " + processor.modDestName (dest)
+                       + " is global (one value for all voices): this route does nothing.";
+        fix.setButtonText (fixable ? (modSourceLfo ((ModSource) source) >= 0 ? "GLOBAL?" : "FREE?") : "PER VOICE");
+        fix.setTooltip (fixable ? why + "\nClick: " + processor.modSourceGlobalAction (source) + "."
+                                : why + "\nPick a global source: a global LFO, a free-running sequencer, an arp sequencer, "
+                                        "mod wheel, aftertouch or a macro.");
+        fix.setEnabled (fixable);
+        fix.setMouseCursor (fixable ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor);
+    }
+    if (fix.isVisible() != broken)
+    {
+        fix.setVisible (broken);
+        resized();
+    }
+
+    // Unused slots and switched-off (or not working) routes fade back
+    const float alpha = ! isUsed() ? 0.45f : (isOn && ! broken ? 1.0f : 0.5f);
     amount.setAlpha (alpha);
     bipolar.setAlpha (alpha);
     enabled.setAlpha (isUsed() ? 1.0f : 0.45f);
@@ -682,7 +826,7 @@ void ModRow::paint (juce::Graphics& g)
     arrow.startNewSubPath (a.getX(), a.getY());
     arrow.lineTo (a.getRight(), a.getCentreY());
     arrow.lineTo (a.getX(), a.getBottom());
-    g.setColour (source != 0 && dest.isNotEmpty() && isOn ? c : theme::textMuted.withAlpha (0.6f));
+    g.setColour (source != 0 && dest.isNotEmpty() && isOn && works ? c : theme::textMuted.withAlpha (0.6f));
     g.strokePath (arrow, { 1.6f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded });
 }
 
@@ -701,6 +845,11 @@ void ModRow::resized()
     const int srcW = juce::jmin (104, (b.getWidth() - 14) * 2 / 5);
     sourceBox.setBounds (b.removeFromLeft (srcW));
     arrowArea = b.removeFromLeft (14);
+    if (fix.isVisible())
+    {
+        fix.setBounds (b.removeFromRight (juce::jmin (66, b.getWidth() / 3)));
+        b.removeFromRight (4);
+    }
     destButton.setBounds (b);
 }
 

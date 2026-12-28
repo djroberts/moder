@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<ModerPatch name="Junk Shop" category="FX" version="1">
+  <Description>Osc 1: a WaveChain looping spring boing, guiro, static and a pitch drop; Osc 2: dust noise. Hold a key and rummage.</Description>
+  <MODER patch_name="Junk Shop" patch_category="FX">
+    <PARAM id="env1_attack" value="0.9999998807907104"/>
+    <PARAM id="env1_decay" value="999.9999389648438"/>
+    <PARAM id="env1_release" value="600.0001220703125"/>
+    <PARAM id="env1_sustain" value="1.0"/>
+    <PARAM id="osc1_s1_send1" value="1.0"/>
+    <PARAM id="osc1_s1_type" value="9.0"/>
+    <PARAM id="osc1_s2_send1" value="1.0"/>
+    <PARAM id="osc1_s3_send1" value="1.0"/>
+    <PARAM id="osc1_s4_send1" value="1.0"/>
+    <PARAM id="osc1_s5_send1" value="1.0"/>
+    <PARAM id="osc2_s1_level" value="0.300000011920929"/>
+    <PARAM id="osc2_s1_noise_tone" value="0.5"/>
+    <PARAM id="osc2_s1_noise_type" value="5.0"/>
+    <PARAM id="osc2_s1_send1" value="1.0"/>
+    <PARAM id="osc2_s1_type" value="5.0"/>
+    <PARAM id="osc2_s2_send1" value="1.0"/>
+    <PARAM id="osc2_s3_send1" value="1.0"/>
+    <PARAM id="osc2_s4_send1" value="1.0"/>
+    <PARAM id="osc2_s5_send1" value="1.0"/>
+    <PARAM id="voice_lane1_volume" value="0.2820000052452087"/>
+    <PARAM id="voice_lane2_volume" value="0.1410000026226044"/>
+    <PARAM id="voice_lane3_volume" value="0.1410000026226044"/>
+    <PARAM id="voice_lane4_volume" value="0.1410000026226044"/>
+    <BUSFX>
+      <SLOT pool="0" bus="3" order="0" type="3.0" on="1.0" mode="2.0" mix="0.300000011920929"
+            p1="0.5" p2="0.5" p3="0.4000000059604645" p4="0.5333333611488342"
+            p5="0.4000000059604645" p6="0.0" p7="0.0" p8="0.0" p9="0.0" p10="0.0"
+            p11="0.0"/>
+      <SLOT pool="1" bus="3" order="1" type="1.0" on="1.0" mode="0.0" mix="0.300000011920929"
+            p1="0.449999988079071" p2="0.6000000238418579" p3="0.2000000029802322"
+            p4="1.0" p5="0.800000011920929" p6="0.0" p7="0.0" p8="0.0" p9="0.0"
+            p10="0.0" p11="0.0"/>
+    </BUSFX>
+    <WAVECHAIN>
+      <SLOT steps="4.0" loop_end="3.0" s1_seconds="0.3499999940395355" s2_source="1.0"
+            s2_seconds="0.300000011920929" s2_level="0.800000011920929" s3_source="2.0"
+            s3_level="0.6000000238418579" s4_source="3.0" s4_seconds="0.4000000059604645"
+            s4_level="0.800000011920929" key="0">
+        <SOURCE path="@presets/OneShots/Fixed/SpringBoing.sfz"/>
+        <SOURCE path="@presets/OneShots/Fixed/Guiro.sfz"/>
+        <SOURCE path="@presets/OneShots/Fixed/StaticBurst.sfz"/>
+        <SOURCE path="@presets/OneShots/Fixed/PitchDrop.sfz"/>
+      </SLOT>
+    </WAVECHAIN>
+  </MODER>
+</ModerPatch>

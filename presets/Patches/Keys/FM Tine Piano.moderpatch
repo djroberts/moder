@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<ModerPatch name="FM Tine Piano" category="Keys" version="1">
+  <Description>Classic FM electric piano: a 1:1 body and a bright 14:1 tine that fades fast. Velocity brings the bark.</Description>
+  <MODER patch_name="FM Tine Piano" patch_category="Keys">
+    <PARAM id="env1_attack" value="0.9999998807907104"/>
+    <PARAM id="env1_decay" value="3000.00048828125"/>
+    <PARAM id="env1_release" value="449.9999694824219"/>
+    <PARAM id="env1_sustain" value="1.0"/>
+    <PARAM id="osc1_s1_fm_feedback" value="0.0"/>
+    <PARAM id="osc1_s1_send1" value="1.0"/>
+    <PARAM id="osc1_s1_type" value="6.0"/>
+    <PARAM id="osc1_s2_send1" value="1.0"/>
+    <PARAM id="osc1_s3_send1" value="1.0"/>
+    <PARAM id="osc1_s4_send1" value="1.0"/>
+    <PARAM id="osc1_s5_send1" value="1.0"/>
+    <PARAM id="osc2_s1_send1" value="1.0"/>
+    <PARAM id="osc2_s2_send1" value="1.0"/>
+    <PARAM id="osc2_s3_send1" value="1.0"/>
+    <PARAM id="osc2_s4_send1" value="1.0"/>
+    <PARAM id="osc2_s5_send1" value="1.0"/>
+    <PARAM id="voice_lane1_volume" value="0.1509999930858612"/>
+    <PARAM id="voice_lane2_volume" value="0.07500000298023224"/>
+    <PARAM id="voice_lane3_volume" value="0.07500000298023224"/>
+    <PARAM id="voice_lane4_volume" value="0.07500000298023224"/>
+    <BUSFX>
+      <SLOT pool="0" bus="3" order="0" type="7.0" on="1.0" mode="0.0" mix="0.6000000238418579"
+            p1="0.3499999940395355" p2="0.25" p3="1.0" p4="0.0" p5="0.0"
+            p6="0.0" p7="0.0" p8="0.0" p9="0.0" p10="0.0" p11="0.0"/>
+      <SLOT pool="1" bus="3" order="1" type="2.0" on="1.0" mode="0.0" mix="0.300000011920929"
+            p1="1.0" p2="0.0" p3="0.0" p4="0.0" p5="0.0" p6="0.0" p7="0.0"
+            p8="0.0" p9="0.0" p10="0.0" p11="0.0"/>
+      <SLOT pool="2" bus="3" order="2" type="1.0" on="1.0" mode="1.0" mix="0.1500000059604645"
+            p1="0.449999988079071" p2="0.6000000238418579" p3="0.2000000029802322"
+            p4="1.0" p5="0.800000011920929" p6="0.0" p7="0.0" p8="0.0" p9="0.0"
+            p10="0.0" p11="0.0"/>
+    </BUSFX>
+    <FM>
+      <SLOT r1_2="1.0" r3_4="1.0" r3_out="0.6000000238418579" fmop1_decay="2500.0"
+            fmop1_sustain="0.0" fmop1_release="600.0001220703125" fmop2_level="0.449999988079071"
+            fmop2_velocity="0.699999988079071" fmop2_decay="1200.000244140625"
+            fmop2_sustain="0.1500000059604645" fmop2_release="499.9998474121094"
+            fmop3_detune="4.000000953674316" fmop3_level="0.6000000238418579"
+            fmop3_decay="1800.000244140625" fmop3_sustain="0.0" fmop3_release="499.9998474121094"
+            fmop4_coarse="14.0" fmop4_level="0.25" fmop4_velocity="0.800000011920929"
+            fmop4_decay="179.9999847412109" fmop4_sustain="0.0" fmop4_release="200.0"
+            fmop5_level="0.0" fmop6_level="0.0" key="0"/>
+    </FM>
+  </MODER>
+</ModerPatch>

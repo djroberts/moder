@@ -1,0 +1,171 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<ModerPatch name="Bowed Section" category="Strings" version="1">
+  <Description>Osc 1: a physically bowed string; Osc 2: the orchestral strings multisample. Bow noise and body over a real section.</Description>
+  <MODER osc2_s1_multisample_path="@presets/Multisamples/Strings/Orchestral.sfz"
+         mod1_dst="osc1_s1_phys_force" mod2_dst="osc1_fine" mod3_dst="voice_fx1_cutoff"
+         mod4_dst="voice_fx1_cutoff" patch_name="Bowed Section" patch_category="Strings">
+    <PARAM id="env1_attack" value="200.0"/>
+    <PARAM id="env1_decay" value="999.9999389648438"/>
+    <PARAM id="env1_release" value="899.9999389648438"/>
+    <PARAM id="env1_sustain" value="1.0"/>
+    <PARAM id="lfo2_delay" value="249.9999847412109"/>
+    <PARAM id="lfo2_fade" value="400.0"/>
+    <PARAM id="lfo2_rate" value="5.200001239776611"/>
+    <PARAM id="mod1_amt" value="0.2999999523162842"/>
+    <PARAM id="mod1_src" value="9.0"/>
+    <PARAM id="mod2_amt" value="0.08000004291534424"/>
+    <PARAM id="mod2_bipolar" value="1.0"/>
+    <PARAM id="mod2_src" value="5.0"/>
+    <PARAM id="mod3_amt" value="0.1200000047683716"/>
+    <PARAM id="mod3_src" value="7.0"/>
+    <PARAM id="mod4_amt" value="0.2999999523162842"/>
+    <PARAM id="mod4_src" value="9.0"/>
+    <PARAM id="osc1_s1_level" value="0.449999988079071"/>
+    <PARAM id="osc1_s1_phys_decay" value="0.6000000238418579"/>
+    <PARAM id="osc1_s1_phys_exciter" value="2.0"/>
+    <PARAM id="osc1_s1_phys_force" value="0.5"/>
+    <PARAM id="osc1_s1_phys_position" value="0.1500000059604645"/>
+    <PARAM id="osc1_s1_phys_tone" value="0.5"/>
+    <PARAM id="osc1_s1_send1" value="1.0"/>
+    <PARAM id="osc1_s1_type" value="12.0"/>
+    <PARAM id="osc1_s2_send1" value="1.0"/>
+    <PARAM id="osc1_s3_send1" value="1.0"/>
+    <PARAM id="osc1_s4_send1" value="1.0"/>
+    <PARAM id="osc1_s5_send1" value="1.0"/>
+    <PARAM id="osc2_s1_send1" value="1.0"/>
+    <PARAM id="osc2_s1_type" value="7.0"/>
+    <PARAM id="osc2_s2_send1" value="1.0"/>
+    <PARAM id="osc2_s3_send1" value="1.0"/>
+    <PARAM id="osc2_s4_send1" value="1.0"/>
+    <PARAM id="osc2_s5_send1" value="1.0"/>
+    <PARAM id="voice_lane1_volume" value="0.261000007390976"/>
+    <PARAM id="voice_lane2_volume" value="0.1309999972581863"/>
+    <PARAM id="voice_lane3_volume" value="0.1309999972581863"/>
+    <PARAM id="voice_lane4_volume" value="0.1309999972581863"/>
+    <ZONEMAP slot="8" name="Orchestral" warnings="">
+      <SAMPLE path="@presets/Multisamples/Strings/Orchestral_S1.flac" start="0"
+              end="349235" loop="2" loopStart="174618" loopEnd="349235" crossfade="0.0"/>
+      <SAMPLE path="@presets/Multisamples/Strings/Orchestral_S2.flac" start="0"
+              end="349235" loop="2" loopStart="174618" loopEnd="349235" crossfade="0.0"/>
+      <SAMPLE path="@presets/Multisamples/Strings/Orchestral_S3.flac" start="0"
+              end="349235" loop="2" loopStart="174618" loopEnd="349235" crossfade="0.0"/>
+      <SAMPLE path="@presets/Multisamples/Strings/Orchestral_S4.flac" start="0"
+              end="349235" loop="2" loopStart="174618" loopEnd="349235" crossfade="0.4571459889411926"/>
+      <SAMPLE path="@presets/Multisamples/Strings/Orchestral_S5.flac" start="0"
+              end="349235" loop="2" loopStart="174618" loopEnd="349235" crossfade="0.0"/>
+      <SAMPLE path="@presets/Multisamples/Strings/Orchestral_S6.flac" start="0"
+              end="349235" loop="2" loopStart="174618" loopEnd="349235" crossfade="0.0"/>
+      <SAMPLE path="@presets/Multisamples/Strings/Orchestral_S7.flac" start="0"
+              end="349235" loop="2" loopStart="174618" loopEnd="349235" crossfade="0.0"/>
+      <SAMPLE path="@presets/Multisamples/Strings/Orchestral_S8.flac" start="0"
+              end="349235" loop="2" loopStart="174618" loopEnd="349235" crossfade="0.0"/>
+      <SAMPLE path="@presets/Multisamples/Strings/Orchestral_S9.flac" start="0"
+              end="349235" loop="2" loopStart="174618" loopEnd="349235" crossfade="0.0"/>
+      <SAMPLE path="@presets/Multisamples/Strings/Orchestral_S10.flac" start="0"
+              end="349235" loop="2" loopStart="174618" loopEnd="349235" crossfade="0.0"/>
+      <SAMPLE path="@presets/Multisamples/Strings/Orchestral_S11.flac" start="0"
+              end="349235" loop="2" loopStart="174618" loopEnd="349235" crossfade="0.0"/>
+      <SAMPLE path="@presets/Multisamples/Strings/Orchestral_S12.flac" start="0"
+              end="349235" loop="2" loopStart="174618" loopEnd="349235" crossfade="0.4571459889411926"/>
+      <SAMPLE path="@presets/Multisamples/Strings/Orchestral_S13.flac" start="0"
+              end="349235" loop="2" loopStart="174618" loopEnd="349235" crossfade="0.0"/>
+      <SAMPLE path="@presets/Multisamples/Strings/Orchestral_S14.flac" start="0"
+              end="349235" loop="2" loopStart="174618" loopEnd="349235" crossfade="0.0"/>
+      <SAMPLE path="@presets/Multisamples/Strings/Orchestral_S15.flac" start="0"
+              end="349235" loop="2" loopStart="174618" loopEnd="349235" crossfade="0.0"/>
+      <SAMPLE path="@presets/Multisamples/Strings/Orchestral_S16.flac" start="0"
+              end="349235" loop="2" loopStart="174618" loopEnd="349235" crossfade="0.0"/>
+      <SAMPLE path="@presets/Multisamples/Strings/Orchestral_S17.flac" start="0"
+              end="349235" loop="2" loopStart="174618" loopEnd="349235" crossfade="0.0"/>
+      <SAMPLE path="@presets/Multisamples/Strings/Orchestral_S18.flac" start="0"
+              end="349235" loop="2" loopStart="174618" loopEnd="349235" crossfade="0.0"/>
+      <SAMPLE path="@presets/Multisamples/Strings/Orchestral_S19.flac" start="0"
+              end="349235" loop="2" loopStart="174618" loopEnd="349235" crossfade="0.0"/>
+      <SAMPLE path="@presets/Multisamples/Strings/Orchestral_S20.flac" start="0"
+              end="349235" loop="2" loopStart="174618" loopEnd="349235" crossfade="0.4571459889411926"/>
+      <SAMPLE path="@presets/Multisamples/Strings/Orchestral_S21.flac" start="0"
+              end="349235" loop="2" loopStart="174618" loopEnd="349235" crossfade="0.0"/>
+      <SAMPLE path="@presets/Multisamples/Strings/Orchestral_S22.flac" start="0"
+              end="349235" loop="2" loopStart="174618" loopEnd="349235" crossfade="0.0"/>
+      <SAMPLE path="@presets/Multisamples/Strings/Orchestral_S23.flac" start="0"
+              end="349235" loop="2" loopStart="174618" loopEnd="349235" crossfade="0.0"/>
+      <SAMPLE path="@presets/Multisamples/Strings/Orchestral_S24.flac" start="0"
+              end="349235" loop="2" loopStart="174618" loopEnd="349235" crossfade="0.0"/>
+      <ZONE sample="0" keyLo="0" keyHi="47" velLo="1" velHi="127" root="42"
+            keyTrack="1.0" tune="0.0" gain="0.1659999936819077" pan="0.0"
+            velTrack="0.0"/>
+      <ZONE sample="1" keyLo="48" keyHi="53" velLo="1" velHi="127" root="48"
+            keyTrack="1.0" tune="0.0" gain="0.01499999966472387" pan="0.0"
+            velTrack="0.0"/>
+      <ZONE sample="2" keyLo="54" keyHi="59" velLo="1" velHi="127" root="54"
+            keyTrack="1.0" tune="0.0" gain="0.0" pan="0.0" velTrack="0.0"/>
+      <ZONE sample="3" keyLo="60" keyHi="65" velLo="1" velHi="127" root="60"
+            keyTrack="1.0" tune="0.0" gain="0.0" pan="0.0" velTrack="0.0"/>
+      <ZONE sample="4" keyLo="66" keyHi="71" velLo="1" velHi="127" root="66"
+            keyTrack="1.0" tune="0.0" gain="0.0" pan="0.0" velTrack="0.0"/>
+      <ZONE sample="5" keyLo="72" keyHi="77" velLo="1" velHi="127" root="72"
+            keyTrack="1.0" tune="0.0" gain="0.0" pan="0.0" velTrack="0.0"/>
+      <ZONE sample="6" keyLo="78" keyHi="83" velLo="1" velHi="127" root="78"
+            keyTrack="1.0" tune="0.0" gain="0.324999988079071" pan="0.0"
+            velTrack="0.0"/>
+      <ZONE sample="7" keyLo="84" keyHi="127" velLo="1" velHi="127" root="84"
+            keyTrack="1.0" tune="0.0" gain="0.0" pan="0.0" velTrack="0.0"/>
+      <ZONE sample="8" keyLo="0" keyHi="47" velLo="1" velHi="127" root="42"
+            keyTrack="1.0" tune="0.0" gain="0.0" pan="0.0" velTrack="0.0"/>
+      <ZONE sample="9" keyLo="48" keyHi="53" velLo="1" velHi="127" root="48"
+            keyTrack="1.0" tune="0.0" gain="1.419999957084656" pan="0.0"
+            velTrack="0.0"/>
+      <ZONE sample="10" keyLo="54" keyHi="59" velLo="1" velHi="127" root="54"
+            keyTrack="1.0" tune="0.0" gain="0.0" pan="0.0" velTrack="0.0"/>
+      <ZONE sample="11" keyLo="60" keyHi="65" velLo="1" velHi="127" root="60"
+            keyTrack="1.0" tune="0.0" gain="0.0" pan="0.0" velTrack="0.0"/>
+      <ZONE sample="12" keyLo="66" keyHi="71" velLo="1" velHi="127" root="66"
+            keyTrack="1.0" tune="0.0" gain="0.6769999861717224" pan="0.0"
+            velTrack="0.0"/>
+      <ZONE sample="13" keyLo="72" keyHi="77" velLo="1" velHi="127" root="72"
+            keyTrack="1.0" tune="0.0" gain="0.0" pan="0.0" velTrack="0.0"/>
+      <ZONE sample="14" keyLo="78" keyHi="83" velLo="1" velHi="127" root="78"
+            keyTrack="1.0" tune="0.0" gain="0.0" pan="0.0" velTrack="0.0"/>
+      <ZONE sample="15" keyLo="84" keyHi="127" velLo="1" velHi="127" root="84"
+            keyTrack="1.0" tune="0.0" gain="0.0" pan="0.0" velTrack="0.0"/>
+      <ZONE sample="16" keyLo="0" keyHi="47" velLo="1" velHi="127" root="42"
+            keyTrack="1.0" tune="0.0" gain="0.1230000033974648" pan="0.0"
+            velTrack="0.0"/>
+      <ZONE sample="17" keyLo="48" keyHi="53" velLo="1" velHi="127" root="48"
+            keyTrack="1.0" tune="0.0" gain="0.1129999980330467" pan="0.0"
+            velTrack="0.0"/>
+      <ZONE sample="18" keyLo="54" keyHi="59" velLo="1" velHi="127" root="54"
+            keyTrack="1.0" tune="0.0" gain="0.0" pan="0.0" velTrack="0.0"/>
+      <ZONE sample="19" keyLo="60" keyHi="65" velLo="1" velHi="127" root="60"
+            keyTrack="1.0" tune="0.0" gain="0.01799999922513962" pan="0.0"
+            velTrack="0.0"/>
+      <ZONE sample="20" keyLo="66" keyHi="71" velLo="1" velHi="127" root="66"
+            keyTrack="1.0" tune="0.0" gain="0.0" pan="0.0" velTrack="0.0"/>
+      <ZONE sample="21" keyLo="72" keyHi="77" velLo="1" velHi="127" root="72"
+            keyTrack="1.0" tune="0.0" gain="0.1000000014901161" pan="0.0"
+            velTrack="0.0"/>
+      <ZONE sample="22" keyLo="78" keyHi="83" velLo="1" velHi="127" root="78"
+            keyTrack="1.0" tune="0.0" gain="0.0" pan="0.0" velTrack="0.0"/>
+      <ZONE sample="23" keyLo="84" keyHi="127" velLo="1" velHi="127" root="84"
+            keyTrack="1.0" tune="0.0" gain="0.0" pan="0.0" velTrack="0.0"/>
+    </ZONEMAP>
+    <FX>
+      <INSERT path="0" slot="0" lane="0" order="0" kind="1.0" mix="1.0" filter="2.0"
+              cutoff="4000.000244140625" res="0.0" drive="0.0" keytrack="0.5"
+              shaper_mode="0.0" smooth="0.0" floor="-54.0" pre="3.576278686523438e-7"
+              post="3.576278686523438e-7" dist_mode="0.0" dist_drive="12.0"
+              dist_shape="0.0" dist_out="3.576278686523438e-7" ring_mode="0.0"
+              ring_track="0.0" ring_ratio="1.0" ring_hz="100.0000076293945"
+              rs_mode="0.0" rs_tune="0.0" rs_decay="400.0" rs_bright="0.5"
+              fl_rate="0.300000011920929" fl_depth="0.6000000238418579" fl_delay="2.0"
+              fl_feedback="0.5" fm_vowel="0.0" fm_shift="0.0" fm_sharp="0.3499999940395355"/>
+    </FX>
+    <BUSFX>
+      <SLOT pool="0" bus="3" order="0" type="1.0" on="1.0" mode="3.0" mix="0.300000011920929"
+            p1="0.6000000238418579" p2="0.6000000238418579" p3="0.2000000029802322"
+            p4="1.0" p5="0.800000011920929" p6="0.0" p7="0.0" p8="0.0" p9="0.0"
+            p10="0.0" p11="0.0"/>
+    </BUSFX>
+  </MODER>
+</ModerPatch>

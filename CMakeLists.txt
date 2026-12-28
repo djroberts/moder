@@ -32,6 +32,12 @@ if(MODER_COPY_PRESETS)
         file(RENAME "${MODER_PRESET_DIR}/wavetables.moder-rename" "${MODER_PRESET_DIR}/Wavetables")
         message(STATUS "Renamed ${MODER_PRESET_DIR}/wavetables to Wavetables")
     endif()
+    # The generated "Weird" wavetable folder is now "Misc"; move an installed one so it isn't left behind.
+    set(_moder_wt "${MODER_PRESET_DIR}/Wavetables/Moder")
+    if(IS_DIRECTORY "${_moder_wt}/Weird" AND NOT EXISTS "${_moder_wt}/Misc")
+        file(RENAME "${_moder_wt}/Weird" "${_moder_wt}/Misc")
+        message(STATUS "Renamed ${_moder_wt}/Weird to Misc")
+    endif()
     add_custom_target(moder_presets ALL
         COMMAND ${CMAKE_COMMAND} -E make_directory "${MODER_PRESET_DIR}"
         COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different

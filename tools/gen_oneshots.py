@@ -688,14 +688,156 @@ def gong():
     return modal(n(4.0), [(110 * r, a, d) for r, a, d in ratios], strike=0.01)
 
 
+# ---------------------------------------------------------------- pitched, set 3
+
+def banjo():
+    x = karplus(n(1.2), 0.997, 0.97, 101)
+    return mix((biquad(x, "hp", 300, 0.7), 1.0), (biquad(x, "bp", 2800, 3.0), 0.7))
+
+
+def sitar():
+    # a bright pluck with a buzzing, sweeping jawari resonance
+    x = karplus(n(2.5), 0.9993, 0.92, 102)
+    buzz = [math.tanh(5.0 * s) for s in x]
+    out = svf_lp_env(buzz, lambda t: 1500 + 4000 * (0.5 + 0.5 * math.sin(TAU * 1.3 * t)), q=3.0)
+    return mix((x, 0.6), (out, 0.5))
+
+
+def dulcimer():
+    a = karplus(n(2.5), 0.9992, 0.8, 103)
+    b = karplus(n(2.5), 0.9991, 0.8, 104)
+    return mix((a, 0.6), (b, 0.6), (modal(n(0.05), [(F0 * 6.0, 0.3, 0.01)]), 1.0))
+
+
+def gamelan():
+    return additive(n(3.5), [(1.0, 1.0, 2.2), (1.007, 0.7, 2.2), (2.41, 0.5, 1.0), (3.86, 0.3, 0.6), (5.93, 0.15, 0.3)], 0.0008)
+
+
+def bottle():
+    length = n(1.4)
+    tone = [math.sin(TAU * F0 * i / SR) + 0.08 * math.sin(TAU * 2 * F0 * i / SR) for i in range(length)]
+    air = biquad(noise(length, 105), "bp", F0, 8.0)
+    e = [min(1, i / n(0.08)) * (1.0 if i < n(1.0) else max(0.0, 1 - (i - n(1.0)) / n(0.4))) for i in range(length)]
+    return [(0.8 * t + 1.5 * a) * v for t, a, v in zip(tone, air, e)]
+
+
+def pipe_flute():
+    length = n(1.3)
+    out = []
+    for i in range(length):
+        t = i / SR
+        vib = 1 + 0.003 * math.sin(TAU * 5.0 * t) * min(1, t / 0.4)
+        s = sum(a * math.sin(TAU * F0 * h * vib * t) for h, a in ((1, 1.0), (3, 0.25), (5, 0.08)))
+        out.append(s)
+    chiff = decay(biquad(noise(length, 106), "bp", 2 * F0, 3.0), 0.04)
+    e = [min(1, i / n(0.05)) * (1.0 if i < n(1.0) else max(0.0, 1 - (i - n(1.0)) / n(0.3))) for i in range(length)]
+    return [(s + 0.6 * c) * v for s, c, v in zip(out, chiff, e)]
+
+
+def choir_aa():
+    x = vowel(n(1.8), [(730, 6, 1.0), (1090, 8, 0.5), (2440, 10, 0.2)], 107)
+    return [s * min(1, i / n(0.15)) * math.exp(-i / n(1.2)) for i, s in enumerate(x)]
+
+
+def reed_horn():
+    length = n(1.0)
+    sq = [1.0 if ((F0 * i / SR) % 1.0) < 0.2 else -0.25 for i in range(length)]
+    f = svf_lp_env(sq, lambda t: 600 + 2400 * min(1, t / 0.06) * (0.7 + 0.3 * math.exp(-t / 0.3)), q=1.5)
+    return [math.tanh(1.5 * s) * min(1, i / n(0.03)) * (1.0 if i < n(0.8) else max(0.0, 1 - (i - n(0.8)) / n(0.2)))
+            for i, s in enumerate(f)]
+
+
+def fm_metal():
+    return mix((fm(n(2.5), 1.414, 6.0, 0.3, 1.1), 1.0), (fm(n(2.5), 2.76, 3.0, 0.1, 0.5, fb_ratio=3.0), 0.3))
+
+
+def wobble_pluck():
+    length = n(0.9)
+    raw = mix((saw(length, F0, -6, 108), 0.5), (saw(length, F0, 6, 109), 0.5))
+    f = svf_lp_env(raw, lambda t: 300 + 3000 * math.exp(-t / 0.3) * (0.5 + 0.5 * math.cos(TAU * 8.0 * t)), q=4.0)
+    return [s * math.exp(-i / n(0.4)) for i, s in enumerate(f)]
+
+
+# ---------------------------------------------------------------- fixed, set 3
+
+def woodblock():
+    return modal(n(0.2), [(1100, 1.0, 0.04), (2650, 0.4, 0.015)], strike=0.0001)
+
+
+def triangle_hit():
+    return modal(n(2.5), [(1210 * r, a, d) for r, a, d in ((1.0, 1.0, 1.2), (2.72, 0.6, 0.9), (4.95, 0.4, 0.7), (7.3, 0.25, 0.5))],
+                 strike=0.0001)
+
+
+def cabasa():
+    length = n(0.15)
+    x = biquad(noise(length, 110), "hp", 6500, 0.7)
+    return [s * min(1, i / n(0.02)) * math.exp(-i / n(0.04)) for i, s in enumerate(x)]
+
+
+def guiro():
+    length = n(0.4)
+    x = biquad(noise(length, 111), "bp", 3000, 1.5)
+    return [s * (0.5 + 0.5 * math.sin(TAU * 45 * i / SR)) ** 4 * math.sin(math.pi * i / length) for i, s in enumerate(x)]
+
+
+def timbale():
+    shell = modal(n(0.6), [(390, 1.0, 0.2), (720, 0.5, 0.15), (1240, 0.3, 0.08)], strike=0.0002)
+    return mix((shell, 1.0), (decay(biquad(noise(n(0.05), 112), "bp", 4000, 1.0), 0.01), 0.4))
+
+
+def tabla():
+    length = n(0.6)
+    out, ph = [], 0.0
+    for i in range(length):
+        t = i / SR
+        ph += TAU * (300 + 80 * (1 - math.exp(-t / 0.05))) / SR   # the heel bends the pitch up
+        out.append((math.sin(ph) + 0.4 * math.sin(2 * ph) + 0.2 * math.sin(3 * ph)) * math.exp(-t / 0.18))
+    return out
+
+
+def taiko():
+    body = sweep(n(1.8), 55, 40, 0.06, 0.6)
+    skin = decay(onepole_lp(noise(n(1.0), 113), 900), 0.12)
+    return mix((body, 1.0), (skin, 1.5))
+
+
+def spring_boing():
+    length = n(0.9)
+    out, ph = [], 0.0
+    for i in range(length):
+        t = i / SR
+        ph += TAU * (220 + 180 * math.sin(TAU * 9.0 * t) * math.exp(-t / 0.3)) / SR
+        out.append(math.sin(ph) * math.exp(-t / 0.3))
+    return out
+
+
+def static_burst():
+    r = random.Random(114)
+    x = [r.uniform(-1, 1) if r.random() < 0.08 else 0.0 for _ in range(n(0.4))]
+    return decay(mix((biquad(x, "bp", 2500, 0.8), 1.0), (biquad(noise(n(0.4), 115), "hp", 3000, 0.7), 0.3)), 0.15)
+
+
+def pitch_drop():
+    length = n(0.6)
+    out, ph = [], 0.0
+    for i in range(length):
+        t = i / SR
+        ph += TAU * (1800 * math.exp(-t / 0.12) + 60) / SR
+        out.append(math.tanh(2 * math.sin(ph)) * math.exp(-t / 0.25))
+    return out
+
+
 PITCHED = [piano, pluck_bright, pluck_soft, fm_bell, fm_epiano, marimba, glass, organ_perc, brass_stab, formant_ah,
            harp, koto, buzz_string, steel_pan, kalimba, vibes, celesta, tubular, xylo, music_box, clavi, harpsi,
            pluck_bass, acid_blip, sub_drop, square_stab, sync_stab, choir_oo, formant_ee, organ_full, fm_tine,
-           fm_glock, fm_bass, pizz, chime_cluster, pad_swell, bowl]
+           fm_glock, fm_bass, pizz, chime_cluster, pad_swell, bowl,
+           banjo, sitar, dulcimer, gamelan, bottle, pipe_flute, choir_aa, reed_horn, fm_metal, wobble_pluck]
 FIXED = [click, wood_tick, kick, tom, snare, hat_closed, hat_open, metal_hit, noise_breath, zap,
          kick_tight, kick_boom, kick_drive, snare_tight, snare_fat, rim, clap, snap, tom_low, tom_high, conga,
          bongo, cowbell, clave, shaker, tambourine, crash, ride, hat_pedal, bit_glitch, laser, riser_blip, impact,
-         reverse_swell, water_drop, tick_hi, gong]
+         reverse_swell, water_drop, tick_hi, gong,
+         woodblock, triangle_hit, cabasa, guiro, timbale, tabla, taiko, spring_boing, static_burst, pitch_drop]
 
 
 def name_of(fn):

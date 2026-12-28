@@ -40,12 +40,11 @@ void setParam(ModerProcessor& p, const juce::String& id, float plainValue) {
     param->setValueNotifyingHost(param->convertTo0to1(plainValue));
 }
 
-// Every lane level (slot sends, voice sends, lane volumes) to 100 %: the defaults are 50 %, which these
+// Every lane level (slot sends, lane volumes) to 100 %: the defaults are 50 %, which these
 // level-threshold tests predate.
 void unityLanes(ModerProcessor& p) {
     for (int l = 0; l < params::kNumLanes; ++l) {
         for (int o = 1; o <= params::kNumOscs; ++o) {
-            setParam(p, params::oscSendId(o, l), 1.0f);
             for (int s = 0; s < moder::kNumGeneratorSlots; ++s)
                 setParam(p, params::slotSendId(o, s, l), 1.0f);
         }
@@ -110,10 +109,69 @@ bool waitFor(ModerProcessor& p, int slot, ModerProcessor::SourceKind kind) {
 
 } // namespace
 
+// (its own frame: main() is at the stack limit)
+[[gnu::noinline]] static void testPhysicalSlot() {
+    std::puts("physical slot: every exciter / resonator plays, the display reads it");
+    {
+        auto mp = std::make_unique<ModerProcessor>();
+        auto& m = *mp;
+        m.setRateAndBufferSizeDetails(48000.0, kBlock);
+        m.prepareToPlay(48000.0, kBlock);
+        unityLanes(m);
+        setParam(m, params::slotId(1, 0, "type"), params::TypePhysical);
+        for (int e = 0; e < params::physExciters.size(); ++e)
+            for (int r = 0; r < params::physResonators.size(); ++r) {
+                setParam(m, params::slotId(1, 0, "phys_exciter"), (float) e);
+                setParam(m, params::slotId(1, 0, "phys_resonator"), (float) r);
+                const float level = play(m, 24, 57);
+                CHECK(level > 0.005f && level < 4.0f, "%s > %s plays (%.4f)", params::physExciters[e].toRawUTF8(),
+                      params::physResonators[r].toRawUTF8(), level);
+            }
+        {
+            moder::SlotView v = moder::readSlot(m, 0);
+            CHECK(v.physical && v.physSet.resonator == moder::PhysResonator::Modal, "the display sees the slot");
+        }
+    }
+}
+
+// A folder wavetable fixture: 100 single cycles (600-sample 16-bit .wav each), frame f has 1 + f/4 saw partials.
+juce::File makeCycleFolder() {
+    const auto dir = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("moder_test_cycles");
+    dir.deleteRecursively();
+    dir.createDirectory();
+    constexpr int n = 600;
+    for (int f = 0; f < 100; ++f) {
+        juce::MemoryOutputStream pcm;
+        for (int i = 0; i < n; ++i) {
+            double v = 0.0;
+            for (int h = 1; h <= 1 + f / 4; ++h)
+                v += std::sin(juce::MathConstants<double>::twoPi * h * i / n) / h;
+            pcm.writeShort(static_cast<short>(juce::jlimit(-32767.0, 32767.0, 16000.0 * v)));
+        }
+        const auto bytes = static_cast<int>(pcm.getDataSize());
+        juce::MemoryOutputStream wav;
+        wav.write("RIFF", 4); wav.writeInt(36 + bytes); wav.write("WAVE", 4);
+        wav.write("fmt ", 4); wav.writeInt(16); wav.writeShort(1); wav.writeShort(1);
+        wav.writeInt(44100); wav.writeInt(88200); wav.writeShort(2); wav.writeShort(16);
+        wav.write("data", 4); wav.writeInt(bytes); wav.write(pcm.getData(), pcm.getDataSize());
+        dir.getChildFile(juce::String::formatted("cycle_%04d.wav", f + 1)).replaceWithData(wav.getData(), wav.getDataSize());
+    }
+    return dir;
+}
+
 int main() {
     juce::ScopedJuceInitialiser_GUI juce;
 
-    const auto akwf = juce::File(MODER_TEST_PRESETS_DIR).getChildFile("Wavetables/AKWF");
+    // Never touch the user's own settings / FM library (editors create the shared DxLibrary, which would
+    // otherwise scan the user's library folder and rewrite its cache): start from empty settings.
+    const auto testSettings = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("moder-test-settings");
+    testSettings.deleteRecursively();
+    testSettings.createDirectory();
+    setenv("MODER_SETTINGS_DIR", testSettings.getFullPathName().toRawUTF8(), 1);
+
+    const auto moderWt = juce::File(MODER_TEST_PRESETS_DIR).getChildFile("Wavetables/Moder");
+    const auto cello = moderWt.getChildFile("Cycles/Cello.wav");
+    const auto cycles = makeCycleFolder();
 
     ModerProcessor p;
     p.setRateAndBufferSizeDetails(48000.0, kBlock);
@@ -124,22 +182,57 @@ int main() {
     float peak = play(p, 50);
     CHECK(peak > 0.05f, "peak %g", double(peak));
 
+    std::puts("bus 1 to plugin output 3/4 (main when that output is off)");
+    {
+        ModerProcessor r;
+        auto layout = r.getBusesLayout();
+        layout.outputBuses.getReference(1) = juce::AudioChannelSet::stereo();
+        CHECK(r.setBusesLayout(layout), "%s", "aux output 3/4 refused");
+        r.setRateAndBufferSizeDetails(48000.0, kBlock);
+        r.prepareToPlay(48000.0, kBlock);
+        unityLanes(r);
+        setParam(r, params::laneId(params::kVoicePath, 0, "out"), (float) params::kLaneOutBus1); // voice lane 1 -> bus 1
+        setParam(r, params::busId(0, "out"), 2.0f);                                                // bus 1 -> out 3/4
+        juce::AudioBuffer<float> buffer(r.getTotalNumOutputChannels(), kBlock);
+        float mainPeak = 0.0f, auxPeak = 0.0f;
+        for (int b = 0; b < 40; ++b) {
+            juce::MidiBuffer midi;
+            if (b == 0)
+                midi.addEvent(juce::MidiMessage::noteOn(1, 60, 1.0f), 0);
+            r.processBlock(buffer, midi);
+            mainPeak = std::max({mainPeak, buffer.getMagnitude(0, 0, kBlock), buffer.getMagnitude(1, 0, kBlock)});
+            auxPeak = std::max({auxPeak, buffer.getMagnitude(2, 0, kBlock), buffer.getMagnitude(3, 0, kBlock)});
+        }
+        CHECK(buffer.getNumChannels() == 4 && auxPeak > 0.05f && mainPeak < 1.0e-6f, "main %g aux %g",
+              double(mainPeak), double(auxPeak));
+        setParam(r, params::busId(0, "out"), 3.0f); // out 5/6: not enabled -> silent, never into main
+        mainPeak = auxPeak = 0.0f;
+        for (int b = 0; b < 20; ++b) {
+            juce::MidiBuffer none;
+            r.processBlock(buffer, none);
+            mainPeak = std::max(mainPeak, buffer.getMagnitude(0, 0, kBlock));
+            if (b > 0)
+                auxPeak = std::max(auxPeak, buffer.getMagnitude(2, 0, kBlock));
+        }
+        CHECK(auxPeak == 0.0f && mainPeak < 1.0e-6f, "output off: main %g aux %g", double(mainPeak), double(auxPeak));
+    }
+
     std::puts("slot 1 off -> silence");
     setParam(p, params::slotId(1, 0, "type"), params::TypeOff);
     peak = play(p, 50);
     CHECK(peak == 0.0f, "peak %g", double(peak));
 
-    std::puts("slot 3 waveform from AKWF");
+    std::puts("slot 3 waveform from a single-cycle file");
     setParam(p, params::slotId(1, 2, "type"), params::TypeWaveform);
-    p.setSlotSource(2, ModerProcessor::SourceKind::Waveform, akwf.getChildFile("AKWF_cello/AKWF_cello_0001.wav"));
+    p.setSlotSource(2, ModerProcessor::SourceKind::Waveform, cello);
     CHECK(waitFor(p, 2, ModerProcessor::SourceKind::Waveform), "%s", p.slotStatus(2, ModerProcessor::SourceKind::Waveform).error.c_str());
     peak = play(p, 50);
     CHECK(peak > 0.05f, "peak %g", double(peak));
 
-    std::puts("slot 8 wavetable = AKWF folder, index sweeps frames");
+    std::puts("slot 8 wavetable = folder of single cycles, index sweeps frames");
     setParam(p, params::slotId(1, 2, "type"), params::TypeOff);
     setParam(p, params::slotId(1, 7, "type"), params::TypeWavetable);
-    p.setSlotSource(7, ModerProcessor::SourceKind::Wavetable, akwf.getChildFile("AKWF_0001"));
+    p.setSlotSource(7, ModerProcessor::SourceKind::Wavetable, cycles);
     CHECK(waitFor(p, 7, ModerProcessor::SourceKind::Wavetable), "%s", p.slotStatus(7, ModerProcessor::SourceKind::Wavetable).error.c_str());
     CHECK(p.slotStatus(7, ModerProcessor::SourceKind::Wavetable).numFrames == 100, "frames %d",
           p.slotStatus(7, ModerProcessor::SourceKind::Wavetable).numFrames);
@@ -156,8 +249,8 @@ int main() {
         w.prepareToPlay(48000.0, kBlock);
         unityLanes(w);
         setParam(w, params::slotId(1, 0, "type"), params::TypeWavetable);
-        w.setSlotSource(0, ModerProcessor::SourceKind::Wavetable, akwf.getChildFile("AKWF_0001/AKWF_0051.wav"));
-        CHECK(w.slotSource(0, ModerProcessor::SourceKind::Wavetable) == akwf.getChildFile("AKWF_0001"), "source %s",
+        w.setSlotSource(0, ModerProcessor::SourceKind::Wavetable, cycles.getChildFile("cycle_0051.wav"));
+        CHECK(w.slotSource(0, ModerProcessor::SourceKind::Wavetable) == cycles, "source %s",
               w.slotSource(0, ModerProcessor::SourceKind::Wavetable).getFullPathName().toRawUTF8());
         CHECK(waitFor(w, 0, ModerProcessor::SourceKind::Wavetable), "load");
         CHECK(w.slotStatus(0, ModerProcessor::SourceKind::Wavetable).numFrames == 100, "frames %d",
@@ -377,6 +470,8 @@ int main() {
         CHECK(play(r, 60, 48) > 0.01f, "restored spectral plays");
     }
 
+    testPhysicalSlot();
+
     std::puts("granular slot: an .sfz and a plain sample play as grains, settings survive the state, the editor draws");
     {
         const auto strings = juce::File(MODER_TEST_PRESETS_DIR).getChildFile("Multisamples/Strings");
@@ -523,10 +618,11 @@ int main() {
         CHECK(play(m, 80, 55) > 0.01f, "the edited chain plays");
 
         // Oscillator sources: a wavetable folder and a single cycle play by phase accumulator
-        const auto wt = ModerProcessor::wavetableRoot().getChildFile("AKWF");
-        const int table = m.addWaveChainSource(0, wt.getChildFile("AKWF_overtone"));
-        const int cycle = m.addWaveChainSource(0, wt.getChildFile("AKWF_bw_perfectwaves/AKWF_saw.wav"));
-        CHECK(ModerProcessor::isWaveChainOscillator(wt.getChildFile("AKWF_overtone"))
+        const auto wt = ModerProcessor::wavetableRoot().getChildFile("Moder");
+        const int table = m.addWaveChainSource(0, wt.getChildFile("Evolving/OvertoneScan.wav"));
+        const int cycle = m.addWaveChainSource(0, wt.getChildFile("Cycles/PerfectSaw.wav"));
+        CHECK(ModerProcessor::isWaveChainOscillator(wt.getChildFile("Evolving/OvertoneScan.wav"))
+                  && ModerProcessor::isWaveChainOscillator(cycles)
                   && !ModerProcessor::isWaveChainOscillator(shots.getChildFile("Fixed/Click.sfz")), "oscillator files");
         m.setStepValue(0, 2, params::StSource, (float) table);
         m.setStepValue(0, 2, params::StStart, 0.5f);
@@ -614,9 +710,10 @@ int main() {
         juce::MidiBuffer on;
         on.addEvent(juce::MidiMessage::noteOn(1, 64, 1.0f), 0);
         p.processBlock(buffer, on);
-        const char* folders[] = {"AKWF_0002", "AKWF_0003", "AKWF_cello", "AKWF_0001"};
+        const juce::File sources[] = {moderWt.getChildFile("Growl/Fuzz.wav"), moderWt.getChildFile("Digital/BitReduced.wav"),
+                                      moderWt.getChildFile("Cycles"), cycles};
         for (int round = 0; round < 8; ++round) {
-            p.setSlotSource(7, ModerProcessor::SourceKind::Wavetable, akwf.getChildFile(folders[round % 4]));
+            p.setSlotSource(7, ModerProcessor::SourceKind::Wavetable, sources[round % 4]);
             for (int b = 0; b < 40; ++b) {
                 juce::MidiBuffer none;
                 p.processBlock(buffer, none);
@@ -624,7 +721,7 @@ int main() {
             }
         }
         CHECK(waitFor(p, 7, ModerProcessor::SourceKind::Wavetable), "final load");
-        CHECK(p.slotStatus(7, ModerProcessor::SourceKind::Wavetable).name == "AKWF_0001", "final %s",
+        CHECK(p.slotStatus(7, ModerProcessor::SourceKind::Wavetable).name == "moder_test_cycles", "final %s",
               p.slotStatus(7, ModerProcessor::SourceKind::Wavetable).name.c_str());
     }
 
@@ -640,7 +737,7 @@ int main() {
     q.setStateInformation(state.getData(), static_cast<int>(state.getSize()));
     CHECK(std::abs(q.state().getRawParameterValue(params::oscId(1, "octave"))->load() + 2.0f) < 1e-3f, "octave not restored");
     CHECK(std::abs(q.state().getRawParameterValue(params::envId(1, "hold"))->load() - 250.0f) < 0.5f, "hold not restored");
-    CHECK(q.slotSource(7, ModerProcessor::SourceKind::Wavetable) == akwf.getChildFile("AKWF_0001"), "path %s",
+    CHECK(q.slotSource(7, ModerProcessor::SourceKind::Wavetable) == cycles, "path %s",
           q.slotSource(7, ModerProcessor::SourceKind::Wavetable).getFullPathName().toRawUTF8());
     CHECK(waitFor(q, 7, ModerProcessor::SourceKind::Wavetable), "restored source did not load");
     peak = play(q, 30);
@@ -811,13 +908,13 @@ int main() {
         setParam(fresh, params::slotId(1, 0, "stack_on"), 1.0f);
         setParam(fresh, params::slotId(1, 0, "stack_direction"), 2.0f); // centred: -12 0 +12
         setParam(fresh, params::slotId(1, 0, "detune_curve"), 1.0f);    // super
-        fresh.setSlotSource(0, ModerProcessor::SourceKind::Wavetable, akwf.getChildFile("AKWF_0001"));
+        fresh.setSlotSource(0, ModerProcessor::SourceKind::Wavetable, cycles);
         setParam(fresh, params::slotId(1, 1, "type"), params::TypeBasic);
         setParam(fresh, params::slotId(1, 1, "shape"), 2.0f);
         setParam(fresh, params::slotId(1, 1, "level"), 0.4f);
         setParam(fresh, params::slotId(1, 2, "type"), params::TypeWaveform);
         setParam(fresh, params::slotId(1, 2, "level"), 0.5f);
-        fresh.setSlotSource(2, ModerProcessor::SourceKind::Waveform, akwf.getChildFile("AKWF_cello/AKWF_cello_0001.wav"));
+        fresh.setSlotSource(2, ModerProcessor::SourceKind::Waveform, cello);
         setParam(fresh, params::oscId(1, "octave"), -1.0f);
         setParam(fresh, params::oscId(1, "fine"), 7.0f);
         setParam(fresh, params::envId(1, "attack"), 120.0f);
@@ -859,7 +956,6 @@ int main() {
         ensureFx(lanes, params::kVoicePath, 0, 0, params::KindShaper);
         lanes.setInsertCurve(params::kVoicePath, fxSlot(lanes, params::kVoicePath, 0, 0), {{0.0f, 0.0f}, {0.4f, 0.55f}, {0.75f, 0.8f}, {1.0f, 0.85f}});
         ensureFx(lanes, params::kVoicePath, 1, 1, params::KindFilter);
-        setParam(lanes, params::oscLanesId(1), 2.0f);                     // osc 1 into voice lane 2
         setParam(lanes, params::slotId(3, 0, "type"), params::TypeBasic); // a badge on osc tab 3
         // Distortion and ring inserts on the voice lanes, A1 (distortion) selected
         ModerProcessor fx;
@@ -937,6 +1033,95 @@ int main() {
             if (auto* e = dynamic_cast<ModerEditor*>(&root))
                 e->showModPage(16); // the matrix (8 envelopes, 8 LFOs)
         });
+        // A global LFO (ring on its tab, GLOBAL lit) on main volume, and a route that can't work (env 2 there)
+        setParam(mod, params::lfoId(2, "global"), 1.0f);
+        mod.addModRoute(static_cast<int>(moder::ModSource::Lfo2), params::busId(params::kMainBus, "volume"));
+        mod.addModRoute(static_cast<int>(moder::ModSource::Lfo3), params::busId(params::kMainBus, "pan"));
+        snapshot(mod, "editor_mod_lfo_global", [](juce::Component& root) {
+            if (auto* e = dynamic_cast<ModerEditor*>(&root))
+                e->showModPage(9);
+        });
+
+        // Routing view: only what exists. Init: slot 1 (in osc 1's frame) -> voice lane 1 -> main
+        {
+            using Kind = moder::RoutingNode::Kind;
+            ModerProcessor init;
+            const auto g = moder::buildRoutingGraph(init);
+            CHECK(g.nodes.size() == 4, "routing init: 4 nodes (got %d)", static_cast<int>(g.nodes.size()));
+            CHECK(g.find(Kind::Slot, 0, 0) >= 0 && g.find(Kind::Osc, 0, 0) >= 0
+                      && g.find(Kind::VoiceLane, -1, 0) >= 0 && g.find(Kind::Main, -1, params::kMainBus) >= 0,
+                  "routing init: the chain");
+            CHECK(g.edges.size() == 2, "routing init: 2 edges (slot -> lane -> main; the osc is a frame)");
+            CHECK(g.find(Kind::VoiceLane, -1, 1) < 0 && g.find(Kind::Bus, -1, 0) < 0, "routing init: unused lanes / buses hidden");
+
+            ModerProcessor r;
+            setParam(r, params::slotId(1, 1, "type"), static_cast<float>(params::TypeBasic));
+            setParam(r, params::slotLanesId(1, 1), 2.0f);                                  // slot 2 -> voice lane 2
+            setParam(r, params::laneId(params::kVoicePath, 1, "out"), 3.0f);               // voice lane 2 -> lane 3
+            setParam(r, params::laneId(params::kVoicePath, 2, "out"), static_cast<float>(params::kLaneOutBus1 + 1)); // -> bus 2
+            setParam(r, params::slotId(2, 0, "type"), static_cast<float>(params::TypeNoise));
+            setParam(r, params::slotLanesId(2, 0), 0.0f);                                  // osc 2 slot 1: no lane
+            r.addBusFx(1, moderfx::FxDelay);
+            ensureFx(r, params::kVoicePath, 2, 0, params::KindFilter);
+            r.addModRoute(static_cast<int>(moder::ModSource::Lfo1), params::slotId(1, 1, "level"));
+            r.addModRoute(static_cast<int>(moder::ModSource::Env2), params::lfoId(1, "rate"));
+            const auto h = moder::buildRoutingGraph(r);
+            CHECK(h.find(Kind::VoiceLane, -1, 2) >= 0 && h.find(Kind::VoiceLane, -1, 3) < 0, "routing: lane 2 -> lane 3 reached, lane 4 not");
+            const int lane3 = h.find(Kind::VoiceLane, -1, 2);
+            CHECK(lane3 >= 0 && h.nodes[static_cast<size_t>(lane3)].items.size() == 1, "routing: lane 3's insert listed");
+            {
+                const int s2 = h.find(Kind::Slot, 0, 1), vl2 = h.find(Kind::VoiceLane, -1, 1);
+                bool direct = false;
+                for (const auto& e : h.edges)
+                    direct |= e.from == s2 && e.to == vl2;
+                CHECK(direct, "routing: a slot wires straight into its voice lane");
+            }
+            const int noise = h.find(Kind::Slot, 1, 0);
+            CHECK(noise >= 0 && h.nodes[static_cast<size_t>(noise)].warnings.joinIntoString(",").contains("no lane"),
+                  "routing: a slot on no lane warns");
+            const int bus2 = h.find(Kind::Bus, -1, 1);
+            CHECK(bus2 >= 0 && h.nodes[static_cast<size_t>(bus2)].items.size() == 1 && h.find(Kind::Bus, -1, 0) < 0,
+                  "routing: bus 2 shown with its delay, bus 1 hidden");
+            const int slot2 = h.find(Kind::Slot, 0, 1);
+            CHECK(slot2 >= 0 && h.nodes[static_cast<size_t>(slot2)].mods.size() == 1, "routing: mod route on its slot");
+            const int lfo1 = h.find(Kind::ModSource, -1, static_cast<int>(moder::ModSource::Lfo1));
+            const int env2 = h.find(Kind::ModSource, -1, static_cast<int>(moder::ModSource::Env2));
+            CHECK(lfo1 >= 0 && env2 >= 0 && h.modEdges.size() == 2, "routing: mod sources and their wires");
+            CHECK(h.otherMods.isEmpty(), "routing: the LFO rate route wires source to source");
+            bool lfoToSlot = false, envToLfo = false;
+            for (const auto& e : h.modEdges) {
+                lfoToSlot |= e.from == lfo1 && e.to == slot2;
+                envToLfo |= e.from == env2 && e.to == lfo1;
+            }
+            CHECK(lfoToSlot && envToLfo, "routing: LFO 1 -> slot 2, Env 2 -> LFO 1");
+
+            // Mute / solo: a muted slot stays in view, badged; a solo silences (and marks) the others
+            r.setMonitor(ModerProcessor::Monitor::Mute, 0, 1, true);
+            r.setMonitor(ModerProcessor::Monitor::Solo, 1, -1, true);
+            const auto mg = moder::buildRoutingGraph(r);
+            const int ms = mg.find(Kind::Slot, 0, 1);
+            CHECK(ms >= 0 && mg.nodes[static_cast<size_t>(ms)].badges.contains("MUTED") && mg.nodes[static_cast<size_t>(ms)].silenced,
+                  "routing: muted slot badged");
+            const int o2 = mg.find(Kind::Osc, 1, 1), o1 = mg.find(Kind::Osc, 0, 0);
+            CHECK(o2 >= 0 && mg.nodes[static_cast<size_t>(o2)].badges.contains("SOLO"), "routing: soloed osc badged");
+            CHECK(o1 >= 0 && mg.nodes[static_cast<size_t>(o1)].silenced, "routing: the other osc silenced by the solo");
+            r.clearMonitor();
+            r.setMonitor(ModerProcessor::Monitor::Mute, 0, 0, true); // for the snapshot
+
+            snapshot(r, "editor_routing", [](juce::Component& root) {
+                if (auto* e = dynamic_cast<ModerEditor*>(&root)) {
+                    e->toggleRouting();
+                    CHECK(dynamic_cast<moder::RoutingView*>(e->view()) != nullptr, "routing view open");
+                }
+            });
+            std::unique_ptr<juce::AudioProcessorEditor> ed(r.createEditor());
+            if (auto* e = dynamic_cast<ModerEditor*>(ed.get())) {
+                e->toggleRouting();
+                if (auto* v = dynamic_cast<moder::RoutingView*>(e->view()))
+                    e->navigateTo(v->graph().nodes[static_cast<size_t>(h.find(Kind::VoiceLane, -1, 2))]);
+                CHECK(e->view() == nullptr, "routing: a click on a node closes the view");
+            }
+        }
 
         snapshot(lanes, "editor_lanes", [](juce::Component& root) {
             std::function<void(juce::Component&)> visit = [&](juce::Component& c) {
@@ -1392,7 +1577,7 @@ int main() {
         c.setRateAndBufferSizeDetails(48000.0, kBlock);
         c.prepareToPlay(48000.0, kBlock);
         setParam(c, params::slotId(1, 1, "type"), static_cast<float>(params::TypeWavetable));
-        c.setSlotSource(1, ModerProcessor::SourceKind::Wavetable, akwf.getChildFile("AKWF_0001"));
+        c.setSlotSource(1, ModerProcessor::SourceKind::Wavetable, cycles);
         CHECK(waitFor(c, 1, ModerProcessor::SourceKind::Wavetable), "wavetable did not load");
         c.sculptFromSource(1);
         const auto frames = c.customFrames(1);
@@ -1416,7 +1601,7 @@ int main() {
         c.setRateAndBufferSizeDetails(48000.0, kBlock);
         c.prepareToPlay(48000.0, kBlock);
         setParam(c, params::slotId(1, 1, "type"), static_cast<float>(params::TypeWavetable));
-        c.setSlotSource(1, ModerProcessor::SourceKind::Wavetable, akwf.getChildFile("AKWF_0001"));
+        c.setSlotSource(1, ModerProcessor::SourceKind::Wavetable, cycles);
         CHECK(waitFor(c, 1, ModerProcessor::SourceKind::Wavetable), "wavetable did not load");
         c.sculptFromSource(1);
         moder::SculptEditor ed(c, 1, juce::Colours::red);
@@ -1447,15 +1632,15 @@ int main() {
         play(m, 30); // (the slot level fades in over the first note)
         const float five = play(m, 30);
         CHECK(std::abs(five - one) < 1e-3f, "osc 5 slot 1 (%g) should match osc 1 slot 1 (%g)", double(five), double(one));
-        setParam(m, params::oscId(5, "level"), 0.0f);
+        setParam(m, params::slotId(5, 0, "level"), 0.0f);
         play(m, 30); // (the level fades out)
-        CHECK(play(m, 30) == 0.0f, "osc 5 level 0 not silent");
-        setParam(m, params::oscId(5, "level"), 1.0f);
+        CHECK(play(m, 30) == 0.0f, "osc 5 slot level 0 not silent");
+        setParam(m, params::slotId(5, 0, "level"), 1.0f);
 
         // A file source on osc 3 slot 8 is kept apart from osc 1 slot 8
         const int key = params::slotKey(3, 7);
         setParam(m, params::slotId(3, 7, "type"), params::TypeWaveform);
-        m.setSlotSource(key, ModerProcessor::SourceKind::Waveform, akwf.getChildFile("AKWF_cello/AKWF_cello_0001.wav"));
+        m.setSlotSource(key, ModerProcessor::SourceKind::Waveform, cello);
         CHECK(waitFor(m, key, ModerProcessor::SourceKind::Waveform), "osc 3 source did not load");
         CHECK(m.slotSource(7, ModerProcessor::SourceKind::Waveform) == juce::File{}, "osc 1 slot 8 got osc 3's source");
     }
@@ -1509,6 +1694,70 @@ int main() {
         CHECK(std::abs(play(r, 30, 57) - squashed) < 1e-3f, "restored lanes sound different");
     }
 
+    std::puts("modulation: global LFO -> bus volume / effects; route rules; effect removal clears its routes");
+    {
+        ModerProcessor m;
+        m.prepareToPlay(48000.0, kBlock);
+        const int lfo1 = static_cast<int>(moder::ModSource::Lfo1), env2 = static_cast<int>(moder::ModSource::Env2);
+        const auto mainVol = params::busId(params::kMainBus, "volume");
+        CHECK(m.modDestIsGlobal(mainVol) && !m.modDestIsGlobal(params::slotId(1, 0, "level")), "global destinations");
+        CHECK(!m.modSourceIsGlobal(lfo1) && m.modSourceCanBeGlobal(lfo1) && !m.modSourceCanBeGlobal(env2)
+                  && m.modSourceIsGlobal(static_cast<int>(moder::ModSource::Macro1)),
+              "global sources");
+        const int slot = m.addModRoute(lfo1, mainVol);
+        CHECK(slot == 0 && !m.modRouteWorks(slot), "a voice LFO on main volume should not work");
+        m.makeModSourceGlobal(lfo1);
+        CHECK(m.modSourceIsGlobal(lfo1) && m.modRouteWorks(slot), "making LFO 1 global did not fix the route");
+        setParam(m, params::modId(slot, "amt"), -1.0f);
+        setParam(m, params::lfoId(1, "rate"), 6.0f);
+
+        // A held note through main: the LFO swings main's volume (block peaks vary a lot), with no notes too
+        juce::AudioBuffer<float> buffer(2, kBlock);
+        juce::MidiBuffer on;
+        on.addEvent(juce::MidiMessage::noteOn(1, 60, 1.0f), 0);
+        m.processBlock(buffer, on);
+        float lo = 1e9f, hi = 0.0f;
+        for (int b = 0; b < 60; ++b) {
+            juce::MidiBuffer none;
+            m.processBlock(buffer, none);
+            const float blockPeak = buffer.getMagnitude(0, 0, kBlock);
+            CHECK(std::isfinite(blockPeak), "non-finite output");
+            lo = std::min(lo, blockPeak);
+            hi = std::max(hi, blockPeak);
+        }
+        CHECK(hi > 0.01f && lo < 0.5f * hi, "global LFO did not move main volume (%f..%f)", double(lo), double(hi));
+        CHECK(std::abs(m.uiVoices().modOffset[0].load()) > 0.0f, "no display offset for the global route");
+
+        // Bus effects: a route to an effect setting, gone with the effect
+        const int place = m.addBusFx(params::kMainBus, moderfx::FxChorus);
+        const int pool = m.busFxPoolSlot(params::kMainBus, place);
+        const auto mixId = params::busFxDestId(pool, params::BusFxMix);
+        CHECK(params::modDestById(mixId) != nullptr && m.modDestIsGlobal(mixId), "bus effect mix is not a global destination");
+        const int fxSlot = m.addModRoute(lfo1, mixId);
+        CHECK(fxSlot == 1 && m.modRouteWorks(fxSlot), "global LFO -> effect mix");
+        for (int b = 0; b < 8; ++b) {
+            juce::MidiBuffer none;
+            m.processBlock(buffer, none);
+            CHECK(std::isfinite(buffer.getMagnitude(0, 0, kBlock)), "non-finite with a modulated effect");
+        }
+        CHECK(m.modDestName(mixId).contains("Chorus"), "effect destination name: %s", m.modDestName(mixId).toRawUTF8());
+        m.removeBusFx(params::kMainBus, place);
+        CHECK(m.modDest(fxSlot).isEmpty(), "removing the effect left its route");
+
+        // Per-voice sources never become global; switching back to Voice breaks the route again
+        CHECK(m.addModRoute(env2, mainVol) == 1 && !m.modRouteWorks(1), "env 2 on main volume should not work");
+        setParam(m, params::lfoId(1, "global"), 0.0f);
+        CHECK(!m.modRouteWorks(slot), "voice LFO route still works");
+
+        // State round trip keeps the switch
+        setParam(m, params::lfoId(1, "global"), 1.0f);
+        juce::MemoryBlock data;
+        m.getStateInformation(data);
+        ModerProcessor r;
+        r.setStateInformation(data.getData(), static_cast<int>(data.getSize()));
+        CHECK(r.modSourceIsGlobal(lfo1) && r.modRouteWorks(slot), "global LFO not restored");
+    }
+
     std::puts("modulation: destinations match their knobs");
     {
         ModerProcessor m;
@@ -1524,12 +1773,16 @@ int main() {
             int fmKey = 0, fmOp = 0, fmField = 0; // FM operator settings: theirs
             if (param == nullptr && params::parseFmOpId(d.id, fmKey, fmOp, fmField))
                 param = &m.fmField(fmField);
-            CHECK(param != nullptr, "%s: no such parameter", d.id.toRawUTF8());
-            if (param == nullptr)
+            int busPool = 0, busKey = 0; // bus effect settings: plain 0..1
+            const bool busFx = param == nullptr && params::parseBusFxId(d.id, busPool, busKey);
+            CHECK(param != nullptr || busFx, "%s: no such parameter", d.id.toRawUTF8());
+            if (param == nullptr && !busFx)
                 continue;
+            const juce::NormalisableRange<float> busFxRange{0.0f, 1.0f};
+            const auto& range = busFx ? busFxRange : param->getNormalisableRange();
             const auto scale = moder::modScale(d.target.param);
             for (float u : {0.0f, 0.25f, 0.5f, 0.75f, 1.0f}) {
-                const float knob = param->getNormalisableRange().convertFrom0to1(u), engine = scale.fromNorm(u);
+                const float knob = range.convertFrom0to1(u), engine = scale.fromNorm(u);
                 CHECK(std::abs(knob - engine) <= 1e-3f * std::max(1.0f, std::abs(knob)), "%s at %.2f: knob %g, engine %g",
                       d.id.toRawUTF8(), double(u), double(knob), double(engine));
             }
@@ -1579,13 +1832,13 @@ int main() {
         m.setRateAndBufferSizeDetails(48000.0, kBlock);
         m.prepareToPlay(48000.0, kBlock);
         const float full = play(m, 30, 57);
-        setParam(m, params::oscId(1, "level"), 0.0f);
+        setParam(m, params::slotId(1, 0, "level"), 0.0f);
         play(m, 30, 57); // (the level fades out)
-        CHECK(play(m, 30, 57) == 0.0f, "osc level 0 not silent");
-        // velocity -> osc 1 level: back to full at velocity 1
-        const int slot = m.addModRoute(static_cast<int>(moder::ModSource::Velocity), params::oscId(1, "level"));
+        CHECK(play(m, 30, 57) == 0.0f, "slot level 0 not silent");
+        // velocity -> osc 1 slot 1 level: back to full at velocity 1
+        const int slot = m.addModRoute(static_cast<int>(moder::ModSource::Velocity), params::slotId(1, 0, "level"));
         CHECK(slot == 0, "first route went to slot %d", slot);
-        CHECK(m.addModRoute(static_cast<int>(moder::ModSource::Velocity), params::oscId(1, "level")) == 0, "duplicate route added");
+        CHECK(m.addModRoute(static_cast<int>(moder::ModSource::Velocity), params::slotId(1, 0, "level")) == 0, "duplicate route added");
         setParam(m, params::modId(0, "amt"), 1.0f);
         setParam(m, params::modId(0, "bipolar"), 0.0f);
         const float routed = play(m, 30, 57);
@@ -1600,7 +1853,7 @@ int main() {
         r.setRateAndBufferSizeDetails(48000.0, kBlock);
         r.prepareToPlay(48000.0, kBlock);
         r.setStateInformation(saved.getData(), static_cast<int>(saved.getSize()));
-        CHECK(r.modDest(0) == params::oscId(1, "level"), "destination not restored: '%s'", r.modDest(0).toRawUTF8());
+        CHECK(r.modDest(0) == params::slotId(1, 0, "level"), "destination not restored: '%s'", r.modDest(0).toRawUTF8());
         CHECK(std::abs(play(r, 30, 57) - routed) < 1e-3f, "restored route sounds different");
         r.clearModSlot(0);
         play(r, 30, 57);
@@ -1713,6 +1966,9 @@ int main() {
         auto mainVerb = fresh();
         mainVerb->addBusFx(params::kMainBus, moderfx::FxCosmos);
         CHECK(tail(*mainVerb) > 1e-4f, "main reverb left no tail");
+        auto shimmer = fresh();
+        shimmer->addBusFx(params::kMainBus, moderfx::FxShimmer);
+        CHECK(tail(*shimmer) > 1e-4f, "shimmer reverb left no tail");
 
         // State round trip keeps the routing and the chain
         juce::MemoryBlock saved;
@@ -1873,6 +2129,45 @@ int main() {
         cc.addEvent(juce::MidiMessage::controllerEvent(1, 24, 127), 0);
         s.processBlock(buffer, cc);
         CHECK(s.arpSeqPatternIndex(1) == 15 && s.arpSeqPatternIndex(0) == 0, "seq CC select: %d", s.arpSeqPatternIndex(1));
+    }
+
+    std::puts("factory patches: load, play, save -> load round trip, Init");
+    {
+        const auto patches = ModerProcessor::scanPatches(juce::File(MODER_TEST_PRESETS_DIR).getChildFile("Patches"));
+        CHECK(patches.size() >= 50, "%d patches", static_cast<int>(patches.size()));
+        auto s = std::make_unique<ModerProcessor>();
+        s->setRateAndBufferSizeDetails(48000.0, kBlock);
+        s->prepareToPlay(48000.0, kBlock);
+        for (const auto& e : patches) {
+            const auto label = (e.category + "/" + e.name).toStdString();
+            CHECK(s->loadPatch(e.file), "%s does not load", label.c_str());
+            CHECK(s->patchName() == e.name && s->patchCategory() == e.category, "%s: name / category %s / %s", label.c_str(),
+                  s->patchCategory().toRawUTF8(), s->patchName().toRawUTF8());
+            for (int i = 0; i < 300 && [&] {
+                     for (int k = 0; k < params::kNumSlotKeys; ++k)
+                         for (int kind = 0; kind < SourceManager::kNumKinds; ++kind)
+                             if (s->slotStatus(k, static_cast<ModerProcessor::SourceKind>(kind)).loading)
+                                 return true;
+                     return false;
+                 }(); ++i) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(10));
+                juce::AudioBuffer<float> b(2, kBlock);
+                juce::MidiBuffer none;
+                s->processBlock(b, none);
+            }
+            const float patchPeak = play(*s, 300, 60);
+            CHECK(patchPeak > 1.0e-3f && patchPeak < 4.0f, "%s: peak %g", label.c_str(), double(patchPeak));
+            const auto saved = s->createPatchXml(e.name, e.category);
+            const auto original = juce::XmlDocument::parse(e.file);
+            CHECK(saved != nullptr && original != nullptr &&
+                      saved->getChildByName("MODER")->isEquivalentTo(original->getChildByName("MODER"), false),
+                  "%s: saving again changes the patch", label.c_str());
+        }
+        s->loadInitPatch();
+        CHECK(s->patchName() == "Init", "init name %s", s->patchName().toRawUTF8());
+        const auto init = s->createPatchXml("Init", {});
+        CHECK(init->getChildByName("MODER")->getNumChildElements() == 0, "Init patch stores %d children",
+              init->getChildByName("MODER")->getNumChildElements());
     }
 
     if (failures == 0)

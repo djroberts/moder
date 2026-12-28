@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<ModerPatch name="Plucked Sub" category="Bass" version="1">
+  <Description>Osc 1: a physical plucked string; Osc 2: a pure sine sub an octave down. Woody attack, solid floor. Wheel: brighter string.</Description>
+  <MODER mod1_dst="osc1_s1_phys_tone" mod2_dst="osc1_s1_phys_force" patch_name="Plucked Sub"
+         patch_category="Bass">
+    <PARAM id="env1_attack" value="0.9999998807907104"/>
+    <PARAM id="env1_decay" value="899.9999389648438"/>
+    <PARAM id="env1_release" value="150.0"/>
+    <PARAM id="env1_sustain" value="0.5"/>
+    <PARAM id="mod1_amt" value="0.3500000238418579"/>
+    <PARAM id="mod1_src" value="9.0"/>
+    <PARAM id="mod2_amt" value="0.2999999523162842"/>
+    <PARAM id="mod2_src" value="7.0"/>
+    <PARAM id="osc1_octave" value="-1.0"/>
+    <PARAM id="osc1_s1_phys_decay" value="0.449999988079071"/>
+    <PARAM id="osc1_s1_phys_force" value="0.699999988079071"/>
+    <PARAM id="osc1_s1_phys_material" value="0.1000000014901161"/>
+    <PARAM id="osc1_s1_phys_position" value="0.1500000059604645"/>
+    <PARAM id="osc1_s1_phys_tone" value="0.550000011920929"/>
+    <PARAM id="osc1_s1_send1" value="1.0"/>
+    <PARAM id="osc1_s1_type" value="12.0"/>
+    <PARAM id="osc1_s2_send1" value="1.0"/>
+    <PARAM id="osc1_s3_send1" value="1.0"/>
+    <PARAM id="osc1_s4_send1" value="1.0"/>
+    <PARAM id="osc1_s5_send1" value="1.0"/>
+    <PARAM id="osc2_octave" value="-1.0"/>
+    <PARAM id="osc2_s1_level" value="0.6000000238418579"/>
+    <PARAM id="osc2_s1_send1" value="1.0"/>
+    <PARAM id="osc2_s1_shape" value="0.0"/>
+    <PARAM id="osc2_s1_type" value="1.0"/>
+    <PARAM id="osc2_s2_send1" value="1.0"/>
+    <PARAM id="osc2_s3_send1" value="1.0"/>
+    <PARAM id="osc2_s4_send1" value="1.0"/>
+    <PARAM id="osc2_s5_send1" value="1.0"/>
+    <PARAM id="voice_lane1_volume" value="0.6510000228881836"/>
+    <PARAM id="voice_lane2_volume" value="0.324999988079071"/>
+    <PARAM id="voice_lane3_volume" value="0.324999988079071"/>
+    <PARAM id="voice_lane4_volume" value="0.324999988079071"/>
+    <PARAM id="voice_mode" value="1.0"/>
+  </MODER>
+</ModerPatch>

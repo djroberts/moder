@@ -150,8 +150,10 @@ DxLibrary::DxLibrary() : juce::Thread("Moder FM library") {
         startThread(juce::Thread::Priority::low);
 }
 
+// The scan checks threadShouldExit often, so waiting for it is short; a timeout would kill the thread by
+// force mid-allocation / mid-lock and crash later.
 DxLibrary::~DxLibrary() {
-    stopThread(4000);
+    stopThread(-1);
     cancelPendingUpdate();
 }
 
@@ -161,7 +163,7 @@ juce::File DxLibrary::folder() const {
 }
 
 void DxLibrary::setFolder(const juce::File& f) {
-    stopThread(4000);
+    stopThread(-1);
     props_->setValue(kFolderKey, f.getFullPathName());
     props_->saveIfNeeded();
     {
@@ -181,7 +183,7 @@ void DxLibrary::setFolder(const juce::File& f) {
 }
 
 void DxLibrary::rescan() {
-    stopThread(4000);
+    stopThread(-1);
     {
         const juce::ScopedLock sl(lock_);
         scanFolder_ = folder();
@@ -298,46 +300,51 @@ juce::File DxLibrary::cacheFile() const {
     return props_->getFile().getSiblingFile("dx7-library.cache");
 }
 
-void DxLibrary::loadCache() {
-    cacheLoaded_ = true;
+bool DxLibrary::loadCache() {
     juce::FileInputStream in(cacheFile());
+    cacheLoaded_ = true;
     if (!in.openedOk() || in.readInt() != kCacheMagic || in.readInt() != kCacheVersion)
-        return;
+        return true;
     juce::File dir;
     {
         const juce::ScopedLock sl(lock_);
         dir = scanFolder_;
     }
     if (in.readString() != dir.getFullPathName())
-        return;
+        return true;
     const int n = in.readInt();
     std::vector<FileRecord> files;
     for (int i = 0; i < n && !in.isExhausted(); ++i) {
+        if ((i & 63) == 0 && threadShouldExit()) {
+            cacheLoaded_ = false; // the next scan loads it again
+            return false;
+        }
         FileRecord r;
         r.path = in.readString();
         r.modified = in.readInt64();
         r.size = in.readInt64();
         const int count = in.readInt();
         if (count < 0 || count > 4096)
-            return; // corrupt
+            return true; // corrupt
         r.voices.resize(static_cast<size_t>(count));
         for (auto& v : r.voices)
             if (in.read(v.data(), moder::dx7::kVoiceSize) != moder::dx7::kVoiceSize)
-                return;
+                return true;
         const int chips = in.readInt();
         if (chips != 0 && chips != count)
-            return;
+            return true;
         r.chips.resize(static_cast<size_t>(chips));
         for (auto& c : r.chips)
             if (in.read(c.data(), moder::fmimport::kPackedSize) != moder::fmimport::kPackedSize)
-                return;
+                return true;
         files.push_back(std::move(r));
     }
     const juce::ScopedLock sl(lock_);
     files_ = std::move(files);
+    return true;
 }
 
-void DxLibrary::saveCache() {
+bool DxLibrary::saveCache() {
     juce::File dir;
     std::vector<FileRecord> files;
     {
@@ -351,12 +358,15 @@ void DxLibrary::saveCache() {
     {
         juce::FileOutputStream out(temp.getFile());
         if (!out.openedOk())
-            return;
+            return true;
         out.writeInt(kCacheMagic);
         out.writeInt(kCacheVersion);
         out.writeString(dir.getFullPathName());
         out.writeInt(static_cast<int>(files.size()));
-        for (const auto& r : files) {
+        for (size_t i = 0; i < files.size(); ++i) {
+            if ((i & 63) == 0 && threadShouldExit())
+                return false; // (the temporary file is dropped; the old cache stays)
+            const auto& r = files[i];
             out.writeString(r.path);
             out.writeInt64(r.modified);
             out.writeInt64(r.size);
@@ -369,12 +379,13 @@ void DxLibrary::saveCache() {
         }
         out.flush();
         if (out.getStatus().failed())
-            return;
+            return true;
     }
     temp.overwriteTargetFileWithTemporary();
+    return true;
 }
 
-void DxLibrary::publish() {
+bool DxLibrary::publish() {
     std::vector<FileRecord> files;
     {
         const juce::ScopedLock sl(lock_);
@@ -383,7 +394,10 @@ void DxLibrary::publish() {
     auto list = std::make_shared<VoiceList>();
     std::unordered_map<std::uint64_t, size_t> seen;
     int duplicates = 0, withVoices = 0;
-    for (const auto& r : files) {
+    for (size_t f = 0; f < files.size(); ++f) {
+        if ((f & 63) == 0 && threadShouldExit())
+            return false; // (keeps the previous list)
+        const auto& r = files[f];
         if (r.voices.empty())
             continue;
         ++withVoices;
@@ -429,14 +443,16 @@ void DxLibrary::publish() {
     numDuplicates_ = duplicates;
     const juce::ScopedLock sl(lock_);
     voices_ = std::move(list);
+    return true;
 }
 
 void DxLibrary::run() {
     scanning_ = true;
     progress_ = 0.0f;
+    const auto stopped = [this] { scanning_ = false; }; // asked to exit (a new scan replaces this one)
     if (!cacheLoaded_) {
-        loadCache();
-        publish();
+        if (!loadCache() || !publish())
+            return stopped();
         triggerAsyncUpdate();
     }
     juce::File dir;
@@ -453,14 +469,18 @@ void DxLibrary::run() {
 
     std::vector<FileRecord> files;
     if (dir.isDirectory()) {
-        auto found = dir.findChildFiles(juce::File::findFiles, true, "*.syx;*.dx7;*.opm;*.tfi;*.vgi;*.sbi;*.y12;*.dmp;*.op2;*.vgm;*.vgz;"
-                                                       "*.SYX;*.DX7;*.OPM;*.TFI;*.VGI;*.SBI;*.Y12;*.DMP;*.OP2;*.VGM;*.VGZ", juce::File::FollowSymlinks::noCycles);
+        juce::Array<juce::File> found;
+        for (const auto& entry : juce::RangedDirectoryIterator(dir, true, "*.syx;*.dx7;*.opm;*.tfi;*.vgi;*.sbi;*.y12;*.dmp;*.op2;*.vgm;*.vgz;"
+                                                                     "*.SYX;*.DX7;*.OPM;*.TFI;*.VGI;*.SBI;*.Y12;*.DMP;*.OP2;*.VGM;*.VGZ",
+                                                               juce::File::findFiles, juce::File::FollowSymlinks::noCycles)) {
+            if ((found.size() & 255) == 0 && threadShouldExit())
+                return stopped();
+            found.add(entry.getFile());
+        }
         found.sort();
         for (int i = 0; i < found.size(); ++i) {
-            if (threadShouldExit()) {
-                scanning_ = false;
-                return; // (a new scan replaces this one)
-            }
+            if (threadShouldExit())
+                return stopped();
             progress_ = static_cast<float>(i) / static_cast<float>(std::max(1, found.size()));
             const auto& f = found.getReference(i);
             FileRecord r;
@@ -482,7 +502,8 @@ void DxLibrary::run() {
                             partial.push_back(*it->second);
                     files_ = std::move(partial);
                 }
-                publish();
+                if (!publish())
+                    return stopped();
                 triggerAsyncUpdate();
             }
         }
@@ -491,8 +512,8 @@ void DxLibrary::run() {
         const juce::ScopedLock sl(lock_);
         files_ = std::move(files);
     }
-    publish();
-    saveCache();
+    if (!publish() || !saveCache())
+        return stopped();
     progress_ = 1.0f;
     scanning_ = false;
     triggerAsyncUpdate();

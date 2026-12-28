@@ -2,6 +2,8 @@
 #include "VcaCompressor.h"
 #include "VintageVerb.h"
 #include "CosmosVerb.h"
+#include "ShimmerVerb.h"
+#include "Squash.h"
 
 namespace moderfx
 {
@@ -338,14 +340,77 @@ private:
 };
 
 //==============================================================================
-/** Juno-60 chorus: two BBD lines (MN3009, 256 stages) swept by one LFO, the right line's sweep inverted.
+/** Shimmer: modulated eight-line reverb with two pitch shifters (A / B) in its feedback loop. Wet only. */
+class Shimmer final : public Effect
+{
+public:
+    void prepare (double sr) override { verb.prepare (sr); reset(); }
+    void reset() override { verb.reset(); }
+
+    void process (const float* inL, const float* inR, float* wetL, float* wetR, int n,
+                  const FxSlotSettings& s, double) override
+    {
+        ShimmerCircuit::Settings ss;
+        ss.decay   = fxmap::shimmerDecaySec (s.p[0]);
+        ss.shimmer = s.p[1];
+        ss.pitchA  = fxmap::shimmerSemis (s.p[2]);
+        ss.pitchB  = fxmap::shimmerSemis (s.p[3]);
+        ss.tone    = fxmap::shimmerToneHz (s.p[4]);
+        verb.setSettings (ss);
+
+        std::copy (inL, inL + n, wetL);
+        std::copy (inR, inR + n, wetR);
+        float* ch[2] { wetL, wetR };
+        verb.process (ch, 2, n);
+    }
+
+private:
+    ShimmerCircuit verb;
+};
+
+//==============================================================================
+/** Squash: three-band upward + downward compressor (see Squash.h). */
+class Squash final : public Effect
+{
+public:
+    void prepare (double sr) override { circuit.prepare (sr); }
+    void reset() override { circuit.reset(); }
+
+    void process (const float* inL, const float* inR, float* wetL, float* wetR, int n,
+                  const FxSlotSettings& s, double) override
+    {
+        SquashCircuit::Settings ss;
+        ss.depth     = s.p[0];
+        ss.timeScale = fxmap::squashTimeScale (s.p[1]);
+        ss.upward    = s.p[2];
+        ss.downward  = s.p[3];
+        ss.outDb     = fxmap::squashOutDb (s.p[4]);
+        for (size_t b = 0; b < 3; ++b)
+        {
+            ss.bandDb[b]   = fxmap::squashOutDb (s.p[5 + b]);
+            ss.threshDb[b] = fxmap::squashThreshDb (s.p[8 + b]);
+        }
+        circuit.setSettings (ss);
+
+        std::copy (inL, inL + n, wetL);
+        std::copy (inR, inR + n, wetR);
+        float* ch[2] { wetL, wetR };
+        circuit.process (ch, 2, n);
+    }
+
+private:
+    SquashCircuit circuit;
+};
+
+//==============================================================================
+/** Dual-BBD polysynth chorus: two BBD lines (MN3009, 256 stages) swept by one LFO, the right line's sweep inverted.
     Figures measured by pendragon-andyh/Juno60 (Chorus/README.md):
       I     0.513 Hz triangle, 1.66 - 5.35 ms, stereo (right sweep inverted)
       II    0.863 Hz triangle, 1.66 - 5.35 ms, stereo (right sweep inverted)
       I+II  9.75 Hz,           3.30 - 3.70 ms, mono  (both lines swept together: fast, shallow vibrato)
     Wet sits 1.62 dB under the dry signal; ~12 dB/oct BBD anti-alias / reconstruction filtering.
     The BBDs have no compander, so the wet path soft-clips when driven hard. */
-class JunoChorus final : public Effect
+class BbdChorus final : public Effect
 {
 public:
     void prepare (double sr) override
@@ -894,7 +959,7 @@ std::unique_ptr<Effect> createEffect (int type)
     switch (type)
     {
         case FxReverb:  return std::make_unique<Reverb>();
-        case FxChorus:  return std::make_unique<JunoChorus>();
+        case FxChorus:  return std::make_unique<BbdChorus>();
         case FxDelay:   return std::make_unique<Delay>();
         case FxPhaser:  return std::make_unique<Phaser>();
         case FxFlanger: return std::make_unique<Flanger>();
@@ -904,6 +969,8 @@ std::unique_ptr<Effect> createEffect (int type)
         case FxCompressor: return std::make_unique<Compressor>();
         case FxWaveshaper: return std::make_unique<Waveshaper>();
         case FxCosmos:  return std::make_unique<Cosmos>();
+        case FxShimmer: return std::make_unique<Shimmer>();
+        case FxSquash:  return std::make_unique<Squash>();
         default:        return nullptr;
     }
 }
@@ -954,7 +1021,8 @@ void FxPool::ensureEngine (int index, int type)
     slot.owned.push_back (std::move (engine));
 }
 
-void FxPool::process (juce::AudioBuffer<float>& buffer, const int* chain, int count, const FxSlotSettings* settings, double bpm)
+void FxPool::process (juce::AudioBuffer<float>& buffer, const int* chain, int count, const FxSlotSettings* settings, double bpm,
+                      const FxModulator* mod)
 {
     const int numCh = buffer.getNumChannels();
     if (numCh == 0 || count <= 0)
@@ -985,7 +1053,17 @@ void FxPool::process (juce::AudioBuffer<float>& buffer, const int* chain, int co
             std::copy (l, l + n, tmpR.begin());
 
         for (int c = 0; c < count; ++c)
-            processSlot (slots[(size_t) chain[c]], settings[chain[c]], l, r, n, bpm);
+        {
+            const int k = chain[c];
+            if (mod != nullptr && mod->modulates (k))
+            {
+                auto moved = settings[k];
+                mod->apply (k, start, moved);
+                processSlot (slots[(size_t) k], moved, l, r, n, bpm);
+            }
+            else
+                processSlot (slots[(size_t) k], settings[k], l, r, n, bpm);
+        }
 
         if (right == nullptr)
             for (int i = 0; i < n; ++i)

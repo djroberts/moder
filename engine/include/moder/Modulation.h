@@ -31,8 +31,17 @@ enum class ModSource : int {
     ArpSeq1, ArpSeq2, ArpSeq3, // the arp sequencers' current step, -1..1 = -24..+24 semitones
     EnvSeq1, EnvSeq2, EnvSeq3, // the envelope sequencers: 0..1, or -1..1 when set bipolar (see EnvSeq.h)
     ModSeq4, ArpSeq4, EnvSeq4, // the fourth of each (appended: sources are saved by index)
+    Macro1, Macro2, Macro3, Macro4, Macro5, Macro6, Macro7, Macro8, // the macro knobs, 0..1 (global)
     Count
 };
+
+constexpr int kNumMacros = 8;
+
+// Macro index (0..kNumMacros-1) of a source, -1 if it is not a macro.
+inline int modSourceMacro(ModSource s) noexcept {
+    return s >= ModSource::Macro1 && s <= ModSource::Macro8 ? static_cast<int>(s) - static_cast<int>(ModSource::Macro1) : -1;
+}
+inline ModSource macroModSource(int macro) noexcept { return static_cast<ModSource>(static_cast<int>(ModSource::Macro1) + macro); }
 
 constexpr int kNumModSeqs = 4;
 constexpr int kModSeqMaxSteps = 32;
@@ -90,17 +99,18 @@ inline ModSource lfoModSource(int lfo) noexcept {
 // switchable: see EnvSeqSettings::bipolar, which overrides this).
 inline bool modSourceIsBipolar(ModSource s) noexcept { return modSourceLfo(s) >= 0 || modSourceArpSeq(s) >= 0; }
 
-// What a route moves. a / b address it: osc 0..7, slot 0..7, path 0..8, lane 0..3, insert 0..11 (lane * 3 + k),
+// What a route moves. a / b address it: osc 0..7, slot 0..7, path 0 (the voice path), lane 0..3, insert 0..11 (lane * 3 + k),
 // envelope 0..7, LFO 0..7. Not saved by index (the plugin saves parameter ids), so the order is free.
 enum class ModParam : std::uint8_t {
     None = 0,
     // oscillator (a = osc)
-    OscPitch, OscFine, OscLevel,
+    OscPitch, OscFine,
     // generator slot (a = osc, b = slot)
     SlotLevel, SlotPan, SlotIndex, SlotPhase, SlotWidth, SlotDetune, SlotBlend, SlotSpread,
     SlotWarp1, SlotWarp2, SlotWarp3, SlotWarp4, SlotNoiseTone,
     SlotFmAmount, SlotFmFeedback, SlotFmLevel1, SlotFmLevel2, SlotFmLevel3, SlotFmLevel4, SlotFmLevel5, SlotFmLevel6,
     SlotVcoRing, SlotVcoRingHz, // VCO64 ring pitch: semitones above the note (Track) / Hz (Fixed)
+    SlotPhysDecay, SlotPhysTone, SlotPhysPosition, SlotPhysMaterial, SlotPhysForce, // Physical macros (0..1)
     // lane (a = path, b = lane)
     LaneVolume, LanePan,
     // insert (a = path, b = insert)
@@ -112,16 +122,21 @@ enum class ModParam : std::uint8_t {
     EnvGate, // not a value: the routed sources open and retrigger the envelope instead of the key (see Voice::modulate)
     // LFO (a = LFO)
     LfoRate, LfoAmount,
+    // Global (after the voices, one value for all of them: only global sources reach these, see sourceIsGlobal).
+    // Bus volume / pan: a = bus (the plugin's buses, main last). Bus effect setting: a = effect (pool slot), b = setting.
+    BusVolume, BusPan, BusFx,
     Count
 };
 
-inline bool isSlotParam(ModParam p) noexcept { return p >= ModParam::SlotLevel && p <= ModParam::SlotVcoRingHz; }
-inline bool isOscParam(ModParam p) noexcept { return p >= ModParam::OscPitch && p <= ModParam::OscLevel; }
+inline bool isSlotParam(ModParam p) noexcept { return p >= ModParam::SlotLevel && p <= ModParam::SlotPhysForce; }
+inline bool isOscParam(ModParam p) noexcept { return p >= ModParam::OscPitch && p <= ModParam::OscFine; }
 inline bool isPathParam(ModParam p) noexcept { return p >= ModParam::LaneVolume && p <= ModParam::FmSharp; } // lanes and inserts
 inline bool isLaneParam(ModParam p) noexcept { return p >= ModParam::LaneVolume && p <= ModParam::LanePan; }
 inline bool isInsertParam(ModParam p) noexcept { return p >= ModParam::InsCutoff && p <= ModParam::FmSharp; }
 inline bool isEnvParam(ModParam p) noexcept { return p >= ModParam::EnvAttack && p <= ModParam::EnvGate; }
 inline bool isLfoParam(ModParam p) noexcept { return p >= ModParam::LfoRate && p <= ModParam::LfoAmount; }
+// Destinations after the voices (the host applies them, see Synth::globalOffsetAt).
+inline bool isGlobalParam(ModParam p) noexcept { return p >= ModParam::BusVolume && p <= ModParam::BusFx; }
 
 struct ModTarget {
     ModParam param = ModParam::None;
@@ -177,6 +192,7 @@ inline ModScale modScale(ModParam p) noexcept {
     case ModParam::OscFine: return {-100.0f, 100.0f};     // cents
     case ModParam::SlotPan:
     case ModParam::LanePan:
+    case ModParam::BusPan:
     case ModParam::SlotNoiseTone:
     case ModParam::DistShape: return {-1.0f, 1.0f};
     case ModParam::SlotWidth: return {0.01f, 0.99f};
@@ -262,6 +278,11 @@ struct LfoSettings {
     float fade = 0.0f;   // seconds to fade in after the delay
     float smooth = 0.0f; // 0..1 output slew (rounds squares and S&H steps)
     float amount = 1.0f; // 0..1 output gain
+    // Global: one LFO for the whole synth instead of one per voice. Every voice reads the same value and it
+    // can move the global destinations (bus volume / pan / effects). It runs with or without notes; Retrigger /
+    // One Shot restart it on a note-on, except a legato one (Mono / Legato with a key already down); a free
+    // one restarts its delay / fade when a note starts from silence.
+    bool global = false;
     // Pull (the wave editor's PULL, drawn on the LFO display): an offset added to the shape over one
     // cycle, linearly interpolated and wrapped; the sum is clamped to -1..1. Ignored by the random shapes.
     std::array<float, kLfoPullPoints> pull{};

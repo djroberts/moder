@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<ModerPatch name="FM Brass Lead" category="Leads" version="1">
+  <Description>Two-operator FM: the modulator's envelope blooms the brass, velocity adds bite. Wheel: vibrato.</Description>
+  <MODER mod1_dst="osc1_s1_fm_amount" mod2_dst="osc1_fine" patch_name="FM Brass Lead"
+         patch_category="Leads">
+    <PARAM id="env1_attack" value="15.0000057220459"/>
+    <PARAM id="env1_decay" value="499.9998474121094"/>
+    <PARAM id="env1_release" value="249.9999847412109"/>
+    <PARAM id="env1_sustain" value="0.8500000238418579"/>
+    <PARAM id="lfo2_delay" value="249.9999847412109"/>
+    <PARAM id="lfo2_fade" value="400.0"/>
+    <PARAM id="lfo2_rate" value="5.200001239776611"/>
+    <PARAM id="mod1_amt" value="0.2999999523162842"/>
+    <PARAM id="mod1_src" value="9.0"/>
+    <PARAM id="mod2_amt" value="0.1499999761581421"/>
+    <PARAM id="mod2_bipolar" value="1.0"/>
+    <PARAM id="mod2_src" value="5.0"/>
+    <PARAM id="osc1_s1_fm_feedback" value="0.1500000059604645"/>
+    <PARAM id="osc1_s1_send1" value="1.0"/>
+    <PARAM id="osc1_s1_type" value="6.0"/>
+    <PARAM id="osc1_s2_send1" value="1.0"/>
+    <PARAM id="osc1_s3_send1" value="1.0"/>
+    <PARAM id="osc1_s4_send1" value="1.0"/>
+    <PARAM id="osc1_s5_send1" value="1.0"/>
+    <PARAM id="osc2_s1_send1" value="1.0"/>
+    <PARAM id="osc2_s2_send1" value="1.0"/>
+    <PARAM id="osc2_s3_send1" value="1.0"/>
+    <PARAM id="osc2_s4_send1" value="1.0"/>
+    <PARAM id="osc2_s5_send1" value="1.0"/>
+    <PARAM id="voice_glide" value="50.0000114440918"/>
+    <PARAM id="voice_lane1_volume" value="0.2450000047683716"/>
+    <PARAM id="voice_lane2_volume" value="0.1230000033974648"/>
+    <PARAM id="voice_lane3_volume" value="0.1230000033974648"/>
+    <PARAM id="voice_lane4_volume" value="0.1230000033974648"/>
+    <PARAM id="voice_mode" value="2.0"/>
+    <BUSFX>
+      <SLOT pool="0" bus="3" order="0" type="1.0" on="1.0" mode="2.0" mix="0.1800000071525574"
+            p1="0.449999988079071" p2="0.6000000238418579" p3="0.2000000029802322"
+            p4="1.0" p5="0.800000011920929" p6="0.0" p7="0.0" p8="0.0" p9="0.0"
+            p10="0.0" p11="0.0"/>
+    </BUSFX>
+    <FM>
+      <SLOT r1_2="1.0" fmop1_attack="9.999999046325684" fmop1_decay="799.999755859375"
+            fmop1_sustain="0.8999999761581421" fmop1_release="300.0" fmop2_level="0.550000011920929"
+            fmop2_velocity="0.6000000238418579" fmop2_attack="39.99999618530273"
+            fmop2_decay="600.0001220703125" fmop2_sustain="0.3499999940395355"
+            fmop2_release="300.0" fmop3_level="0.0" fmop4_level="0.0" fmop5_level="0.0"
+            fmop6_level="0.0" key="0"/>
+    </FM>
+  </MODER>
+</ModerPatch>

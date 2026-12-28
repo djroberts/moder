@@ -18,7 +18,7 @@ constexpr int kHeight = 910 + kModSeqHeight + kGap;
 constexpr int kMatrixHeight = 300;
 constexpr int kModTabsHeight = 26;
 constexpr int kOscTabsX = 88;    // from the OSC card's left edge, after the title
-constexpr int kOscTabsWidth = 440; // wide enough for each tab's M / S toggles
+constexpr int kOscTabsWidth = 460; // room for the selected / hovered tab's M / S toggles
 constexpr int kAmpEnvWidth = 96;  // the amp envelope selector, right of the OSC title row
 constexpr int kVoiceTabsWidth = 190; // the voice card's Voice lanes | Buses tabs, in its title row
 constexpr int kModSeqTabsWidth = 780; // MOD 1..4, ARP 1..4, MS ENV 1..4
@@ -110,13 +110,16 @@ ModerEditor::ModerEditor(ModerProcessor& p)
         e->gate.onMenu = [this](moder::GateSocket& s) { showGateMenu(s); };
         addChildComponent(e->gate); // lives in the ENV card's title row, beside the handle
     }
-    for (auto& l : lfos_)
+    for (auto& l : lfos_) {
         addChildComponent(*l);
+        addChildComponent(l->scope); // lives in the LFO card's title row, where the ENV card has its gate
+    }
     addAndMakeVisible(*matrix_);
     addAndMakeVisible(*envTabs_);
     addAndMakeVisible(*lfoTabs_);
     envTabs_->onChange = [this](int i) { showEnv(i); setUiProp(kUiEnv, i); };
     lfoTabs_->onChange = [this](int i) { showLfo(i); setUiProp(kUiLfo, i); };
+    lfoTabs_->setTooltip("LFOs. A ring marks a global one: one LFO for the whole synth, which can also move the buses and their effects");
 
     voiceLanes_ = std::make_unique<moder::LanePanel>(p, params::kVoicePath, moder::theme::filter2);
     addAndMakeVisible(*voiceLanes_);
@@ -185,6 +188,18 @@ ModerEditor::ModerEditor(ModerProcessor& p)
     settings_ = std::make_unique<moder::IconButton>(moder::IconButton::Icon::Gear, "Settings: FM library, sample folder");
     settings_->onClick = [this] { moder::showSettings(*this); };
     addAndMakeVisible(*settings_);
+    routing_ = std::make_unique<moder::IconButton>(moder::IconButton::Icon::Routing,
+                                                   "Routing: what the patch uses, from slots to the output (click a node to open it)");
+    routing_->onClick = [this] { toggleRouting(); };
+    addAndMakeVisible(*routing_);
+    patchBar_ = std::make_unique<moder::PatchBar>(processor_);
+    patchBar_->onPatchLoaded = [this] {
+        closeOverlay();
+        showOsc(shownOsc_);
+        refreshModulation();
+        repaint();
+    };
+    addAndMakeVisible(*patchBar_);
     // Children were built before they had a parent (default look-and-feel): let them pick ours up,
     // e.g. sliders recreate their value boxes (as aptum does by re-setting its look-and-feel).
     sendLookAndFeelChange();
@@ -208,6 +223,8 @@ ModerEditor::~ModerEditor() {
     view_.reset();
     closing_.reset();
     settings_.reset();
+    routing_.reset();
+    patchBar_.reset();
     ampEnv_.reset();
     osc_.reset();
     oscTabs_.reset();
@@ -266,6 +283,52 @@ void ModerEditor::showView(std::unique_ptr<moder::OverlayContent> v) {
     view_->opened();
 }
 
+void ModerEditor::toggleRouting() {
+    if (dynamic_cast<moder::RoutingView*>(view_.get()) != nullptr) {
+        closeOverlay();
+        return;
+    }
+    showView(std::make_unique<moder::RoutingView>(processor_, [this](const moder::RoutingNode& n) { navigateTo(n); }));
+}
+
+void ModerEditor::navigateTo(const moder::RoutingNode& n) {
+    using Kind = moder::RoutingNode::Kind;
+    closeOverlay();
+    switch (n.kind) {
+    case Kind::Slot:
+    case Kind::Osc:
+        oscTabs_->setSelected(n.osc); // shows the oscillator (onChange)
+        showOsc(n.osc + 1);
+        if (osc_ != nullptr && n.kind == Kind::Slot)
+            osc_->selectTab(n.index);
+        break;
+    case Kind::VoiceLane:
+        showVoiceTab(0);
+        setUiProp(kUiVoice, 0);
+        break;
+    case Kind::Bus:
+    case Kind::Main:
+    case Kind::Output:
+        showVoiceTab(1);
+        setUiProp(kUiVoice, 1);
+        break;
+    case Kind::ModSource: { // its card's page (performance sources such as velocity have none)
+        const int num = n.title.getTrailingIntValue() - 1;
+        if (n.title.startsWith("Env "))
+            envTabs_->setSelected(num);
+        else if (n.title.startsWith("LFO "))
+            lfoTabs_->setSelected(num);
+        else if (n.title.startsWith("Mod Seq "))
+            modSeqTabs_->setSelected(num);
+        else if (n.title.startsWith("Arp Seq "))
+            modSeqTabs_->setSelected(params::kNumModSeqs + num);
+        else if (n.title.startsWith("MS Env "))
+            modSeqTabs_->setSelected(params::kNumModSeqs + params::kNumArpSeqs + num);
+        break;
+    }
+    }
+}
+
 void ModerEditor::closeOverlay() {
     if (view_ != nullptr) {
         removeChildComponent(view_.get());
@@ -304,6 +367,8 @@ void ModerEditor::showOsc(int osc) {
         return;
     shownOsc_ = osc;
     osc_ = std::make_unique<moder::OscPanel>(processor_, osc);
+    osc_->setSourceDragHandlers([this](int s, const juce::MouseEvent& e) { sourceDragged(s, e); },
+                                [this](int s, const juce::MouseEvent& e) { sourceDropped(s, e); });
     addAndMakeVisible(*osc_);
     osc_->sendLookAndFeelChange();
     addAndMakeVisible(*oscTabs_); // above the panel (it sits in the panel's title row)
@@ -333,8 +398,10 @@ void ModerEditor::showEnv(int index) {
 }
 
 void ModerEditor::showLfo(int index) {
-    for (int l = 0; l < params::kNumLfos; ++l)
+    for (int l = 0; l < params::kNumLfos; ++l) {
         lfos_[static_cast<size_t>(l)]->setVisible(l == index);
+        lfos_[static_cast<size_t>(l)]->scope.setVisible(l == index);
+    }
     lfoHandle_->setSource(pageSource(kPageLfo1 + index), kLfoNames[index], true);
     repaint(lfoArea_);
 }
@@ -385,6 +452,7 @@ void ModerEditor::refreshModulation() {
         float amount;
         bool bipolar;
         juce::String dest;
+        bool works; // false: a per-voice source on a global destination
     };
     std::vector<Route> routes;
     auto& s = processor_.state();
@@ -394,8 +462,11 @@ void ModerEditor::refreshModulation() {
         const auto dest = processor_.modDest(m);
         if (on && src != 0 && dest.isNotEmpty())
             routes.push_back({m, src, s.getRawParameterValue(params::modId(m, "amt"))->load(),
-                              s.getRawParameterValue(params::modId(m, "bipolar"))->load() > 0.5f, dest});
+                              s.getRawParameterValue(params::modId(m, "bipolar"))->load() > 0.5f, dest, processor_.modRouteWorks(m)});
     }
+    // A ring on the global LFOs' tabs
+    for (int l = 0; l < params::kNumLfos; ++l)
+        lfoTabs_->setRing(l, processor_.modSourceIsGlobal(static_cast<int>(moder::lfoModSource(l))));
 
     // Tab dots: the sources in use
     for (int page = 0; page < kPageMatrix; ++page) {
@@ -435,8 +506,10 @@ void ModerEditor::refreshModulation() {
         float live = 0.0f;
         for (const auto& r : routes)
             if (r.dest == d->id) {
-                rings.push_back({moder::modSourceColour(r.source), r.amount, r.bipolar});
-                live = ui.modOffset[static_cast<size_t>(r.slot)].load(std::memory_order_relaxed); // the destination's sum
+                // a route that can't work (per-voice source, global destination) shows as a faint ring
+                rings.push_back({moder::modSourceColour(r.source).withMultipliedAlpha(r.works ? 1.0f : 0.3f), r.amount, r.bipolar});
+                if (r.works)
+                    live = ui.modOffset[static_cast<size_t>(r.slot)].load(std::memory_order_relaxed); // the destination's sum
             }
         k->setModulation(std::move(rings), live, d->id == k->paramID);
     }
@@ -450,30 +523,6 @@ void ModerEditor::refreshModulation() {
 }
 
 void ModerEditor::showModMenu(moder::Knob& knob) {
-    // Bus effect settings are not modulation destinations, nor host parameters: offer an automation slot
-    int busPool = 0, busKey = 0;
-    if (params::parseBusFxId(knob.paramID, busPool, busKey)) {
-        const auto destId = knob.paramID;
-        juce::PopupMenu menu;
-        menu.addSectionHeader(processor_.modDestName(destId));
-        const int a = processor_.automationSlotOf(destId);
-        if (a >= 0)
-            menu.addItem(2000 + a, "Remove host automation (A" + juce::String(a + 1) + ")");
-        else
-            menu.addItem(998, "Automate in host");
-        juce::Component::SafePointer<ModerEditor> safe(this);
-        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&knob), [safe, destId](int id) {
-            if (safe == nullptr || id <= 0)
-                return;
-            if (id >= 2000)
-                safe->processor_.clearAutomation(id - 2000);
-            else if (safe->processor_.assignAutomation(destId) < 0)
-                juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::InfoIcon, "Automation",
-                                                       "All " + juce::String(params::kNumAutomationSlots) +
-                                                           " automation slots are in use.");
-        });
-        return;
-    }
     const auto* d = params::findModDest(knob.paramID);
     if (d == nullptr)
         return;
@@ -482,8 +531,18 @@ void ModerEditor::showModMenu(moder::Knob& knob) {
     juce::PopupMenu menu;
     menu.addSectionHeader("Modulate " + processor_.modDestName(destId));
     juce::PopupMenu with;
-    for (int src = 1; src < params::modSources.size(); ++src)
-        with.addItem(src, params::modSources[src]);
+    // A global destination (after the voices) takes global sources; an LFO / sequencer is switched on the way
+    const bool globalDest = processor_.modDestIsGlobal(destId);
+    if (globalDest)
+        with.addSectionHeader("Global destination: one value for all voices");
+    for (int src = 1; src < params::modSources.size(); ++src) {
+        if (!globalDest || processor_.modSourceIsGlobal(src))
+            with.addItem(src, params::modSources[src]);
+        else if (processor_.modSourceCanBeGlobal(src))
+            with.addItem(src, params::modSources[src] + "  (" + processor_.modSourceGlobalAction(src) + ")");
+    }
+    if (globalDest)
+        with.addItem(-1, "(envelopes, velocity, note and random are per voice)", false);
     menu.addSubMenu("Add source", with);
 
     // Routes already on this destination: jump to them or remove them
@@ -499,9 +558,9 @@ void ModerEditor::showModMenu(moder::Knob& knob) {
         menu.addSubMenu("Remove", remove);
         menu.addItem(999, "Show in matrix");
     }
-    // Inserts are not host parameters: offer an automation slot instead
-    int fxPath = 0, fxSlot = 0, fxField = 0;
-    if (params::parseFxId(destId, fxPath, fxSlot, fxField)) {
+    // Inserts and bus effects are not host parameters: offer an automation slot instead
+    int fxPath = 0, fxSlot = 0, fxField = 0, busPool = 0, busKey = 0;
+    if (params::parseFxId(destId, fxPath, fxSlot, fxField) || params::parseBusFxId(destId, busPool, busKey)) {
         menu.addSeparator();
         const int a = processor_.automationSlotOf(destId);
         if (a >= 0)
@@ -532,15 +591,34 @@ void ModerEditor::showModMenu(moder::Knob& knob) {
                     self.matrix_->showSlot(m);
                     break;
                 }
-        } else if (id >= 2000) {
-            self.processor_.addModRoute(id - 2000, destId);
         } else if (id >= 1000) {
             self.processor_.clearModSlot(id - 1000);
         } else {
-            self.matrix_->showSlot(self.processor_.addModRoute(id, destId));
+            self.addRoute(id, destId);
         }
         self.refreshModulation();
     });
+}
+
+// A new route from the knob menu or a drop. A global destination needs a global source: an LFO is made global,
+// a sequencer free-running; other per-voice sources aren't routed there (false).
+bool ModerEditor::addRoute(int source, const juce::String& destId) {
+    if (processor_.modDestIsGlobal(destId) && !processor_.modSourceIsGlobal(source)) {
+        if (!processor_.modSourceCanBeGlobal(source))
+            return false;
+        processor_.makeModSourceGlobal(source);
+    }
+    matrix_->showSlot(processor_.addModRoute(source, destId));
+    return true;
+}
+
+// What dropping `source` on a destination does beyond routing it (the wire's label), empty = nothing more.
+juce::String ModerEditor::dropNote(int source, const juce::String& destId) const {
+    if (!processor_.modDestIsGlobal(destId) || processor_.modSourceIsGlobal(source))
+        return {};
+    if (!processor_.modSourceCanBeGlobal(source))
+        return "needs a global source";
+    return processor_.modSourceGlobalAction(source);
 }
 
 // A GATE socket's routes: remove one, or show it in the matrix.
@@ -610,14 +688,19 @@ moder::Knob* ModerEditor::knobAt(juce::Point<float> pos) {
 
 void ModerEditor::sourceDragged(int source, const juce::MouseEvent& e) {
     auto* handle = e.eventComponent;
-    const auto start = getLocalPoint(handle, juce::Point<float>(11.0f, static_cast<float>(handle->getHeight()) * 0.5f));
+    const auto* socket = dynamic_cast<const moder::ModSourceHandle*>(handle);
+    const auto start = getLocalPoint(handle, socket != nullptr ? socket->socketCentre()
+                                                               : juce::Point<float>(11.0f, static_cast<float>(handle->getHeight()) * 0.5f));
     const auto end = e.getEventRelativeTo(this).position;
 
     juce::Rectangle<float> target;
     juce::String name, destId;
     wires_.setVisible(false); // not in the way of the hit test
-    if (dropTargetAt(end, destId, target))
+    if (dropTargetAt(end, destId, target)) {
         name = processor_.modDestName(destId);
+        if (const auto note = dropNote(source, destId); note.isNotEmpty())
+            name += juce::String::fromUTF8("  \xe2\x80\x94  ") + note;
+    }
     wires_.setVisible(true);
     wires_.toFront(false);
     wires_.show(start, end, moder::modSourceColour(source), target, name);
@@ -630,10 +713,8 @@ void ModerEditor::sourceDropped(int source, const juce::MouseEvent& e) {
     juce::Rectangle<float> area;
     const bool hit = dropTargetAt(e.getEventRelativeTo(this).position, destId, area);
     wires_.setVisible(true);
-    if (hit) {
-        matrix_->showSlot(processor_.addModRoute(source, destId));
+    if (hit && addRoute(source, destId))
         refreshModulation();
-    }
 }
 
 void ModerEditor::drawSectionTitle(juce::Graphics& g, juce::Rectangle<int> panel, const juce::String& title,
@@ -680,12 +761,12 @@ void ModerEditor::paint(juce::Graphics& g) {
     g.setFont(theme::font(30.0f, true).withExtraKerningFactor(0.12f));
     g.drawText("MODER", header.removeFromLeft(150.0f), juce::Justification::centredLeft);
 
-    auto brand = header.removeFromLeft(260.0f);
+    auto brand = header.removeFromLeft(130.0f);
     g.setColour(theme::textMuted);
     g.setFont(theme::font(11.0f, true).withExtraKerningFactor(0.25f));
     g.drawText("GARGOYLE", brand.removeFromTop(brand.getHeight() * 0.5f), juce::Justification::bottomLeft);
     g.setFont(theme::font(11.0f));
-    g.drawText("wavetable synthesizer", brand, juce::Justification::topLeft);
+    g.drawText("hybrid synthesizer", brand, juce::Justification::topLeft);
 
     for (auto r : {oscArea_, matrixArea_, voiceArea_, envArea_, lfoArea_, modSeqArea_})
         ModerLookAndFeel::drawCard(g, r.toFloat());
@@ -694,7 +775,7 @@ void ModerEditor::paint(juce::Graphics& g) {
     drawSectionTitle(g, matrixArea_, "MATRIX", "32 routes  -  drag an ENV / LFO title onto a knob, or right-click it",
                      theme::textStrong);
     drawSectionTitle(g, voiceArea_, {}, voiceTabs_->getSelected() == 0 ? "all oscillators summed"
-                                                                       : "global: after all voices, into main",
+                                                                       : "global: after all voices",
                      voiceTabs_->getSelected() == 0 ? theme::filter2 : busColour(0), static_cast<float>(kVoiceTabsWidth - 4));
 
     g.setColour(theme::textMuted);
@@ -719,9 +800,8 @@ void ModerEditor::paint(juce::Graphics& g) {
     const juce::String envHint = "drag onto a knob";
     g.drawText(envHint, envHandle_->getBounds().withX(envHandle_->getRight() + 4).withRight(envArea_.getRight() - 18),
                juce::Justification::centredLeft);
-    g.drawText("per voice  -  drag onto a knob",
-               lfoHandle_->getBounds().withX(lfoHandle_->getRight() + 4).withRight(lfoArea_.getRight() - 18),
-               juce::Justification::centredLeft);
+    g.drawText(envHint, lfoHandle_->getBounds().withX(lfoHandle_->getRight() + 4).withRight(lfoArea_.getRight() - 18 - 124 - 6),
+               juce::Justification::centredLeft); // (the VOICE / GLOBAL switch sits at the right)
 }
 
 float ModerEditor::designScale() const {
@@ -745,12 +825,16 @@ void ModerEditor::resized() {
     bounds.removeFromTop(10);
     {
         settings_->setBounds(headerArea_.removeFromRight(36).withSizeKeepingCentre(34, 34));
+        headerArea_.removeFromRight(4);
+        routing_->setBounds(headerArea_.removeFromRight(36).withSizeKeepingCentre(34, 34));
         headerArea_.removeFromRight(10);
         auto knobs = headerArea_.removeFromRight(2 * 70).withTrimmedTop(-4).withTrimmedBottom(-6);
         mainPan_->setBounds(knobs.removeFromRight(70));
         mainVolume_->setBounds(knobs);
         // Voicing strip: centred in the header, between the brand and the main knobs
-        auto strip = headerArea_.withTrimmedLeft(150 + 260);
+        auto brandless = headerArea_.withTrimmedLeft(150 + 130);
+        patchBar_->setBounds(brandless.removeFromLeft(360).withSizeKeepingCentre(360, 36));
+        auto strip = brandless.withTrimmedLeft(10);
         voicing_->setBounds(strip.withSizeKeepingCentre(std::min(strip.getWidth(), moder::VoicingPanel::preferredWidth), 40));
     }
 
@@ -788,8 +872,11 @@ void ModerEditor::resized() {
         e->gate.setBounds(gateArea);
     }
     const auto lfoPage = layoutSource(lfoArea_, *lfoHandle_, *lfoTabs_);
-    for (auto& l : lfos_)
+    const auto scopeArea = lfoArea_.reduced(18, 0).removeFromTop(kTitleHeight).removeFromRight(124).withSizeKeepingCentre(124, 22);
+    for (auto& l : lfos_) {
         l->setBounds(lfoPage);
+        l->scope.setBounds(scopeArea);
+    }
     matrix_->setBounds(matrixArea_.reduced(18, 0).withTrimmedTop(kTitleHeight).withTrimmedBottom(14));
 
     voiceLanes_->setBounds(voiceArea_.reduced(18, 0).withTrimmedTop(kTitleHeight).withTrimmedBottom(14));

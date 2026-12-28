@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<ModerPatch name="Ritual Drums" category="FX" version="1">
+  <Description>Osc 1: a WaveChain looping taiko, cabasa and timbale with a pitch walk; Osc 2: a spectral smear of the space drone. A ceremony far away.</Description>
+  <MODER osc2_s1_spectral_path="@presets/Multisamples/Fx/SpaceDrone.sfz"
+         patch_name="Ritual Drums" patch_category="FX">
+    <PARAM id="env1_attack" value="0.9999998807907104"/>
+    <PARAM id="env1_decay" value="999.9999389648438"/>
+    <PARAM id="env1_release" value="1499.999877929688"/>
+    <PARAM id="env1_sustain" value="1.0"/>
+    <PARAM id="osc1_s1_send1" value="1.0"/>
+    <PARAM id="osc1_s1_type" value="9.0"/>
+    <PARAM id="osc1_s2_send1" value="1.0"/>
+    <PARAM id="osc1_s3_send1" value="1.0"/>
+    <PARAM id="osc1_s4_send1" value="1.0"/>
+    <PARAM id="osc1_s5_send1" value="1.0"/>
+    <PARAM id="osc2_s1_level" value="0.4000000059604645"/>
+    <PARAM id="osc2_s1_send1" value="1.0"/>
+    <PARAM id="osc2_s1_type" value="8.0"/>
+    <PARAM id="osc2_s2_send1" value="1.0"/>
+    <PARAM id="osc2_s3_send1" value="1.0"/>
+    <PARAM id="osc2_s4_send1" value="1.0"/>
+    <PARAM id="osc2_s5_send1" value="1.0"/>
+    <PARAM id="voice_lane1_volume" value="0.3449999988079071"/>
+    <PARAM id="voice_lane2_volume" value="0.1729999929666519"/>
+    <PARAM id="voice_lane3_volume" value="0.1729999929666519"/>
+    <PARAM id="voice_lane4_volume" value="0.1729999929666519"/>
+    <BUSFX>
+      <SLOT pool="0" bus="3" order="0" type="1.0" on="1.0" mode="3.0" mix="0.449999988079071"
+            p1="0.699999988079071" p2="0.6000000238418579" p3="0.2000000029802322"
+            p4="1.0" p5="0.800000011920929" p6="0.0" p7="0.0" p8="0.0" p9="0.0"
+            p10="0.0" p11="0.0"/>
+    </BUSFX>
+    <SPECTRAL>
+      <SLOT speed="0.300000011920929" stereo="1.0" key="8"/>
+    </SPECTRAL>
+    <WAVECHAIN>
+      <SLOT steps="5.0" loop_end="4.0" s1_seconds="0.449999988079071" s2_source="1.0"
+            s2_seconds="0.1500000059604645" s2_level="0.6000000238418579"
+            s3_source="2.0" s3_seconds="0.300000011920929" s3_level="0.699999988079071"
+            s4_source="1.0" s4_seconds="0.1500000059604645" s4_level="0.5"
+            s5_seconds="0.449999988079071" s5_level="0.8999999761581421"
+            s5_semis="-3.0" key="0">
+        <SOURCE path="@presets/OneShots/Fixed/Taiko.sfz"/>
+        <SOURCE path="@presets/OneShots/Fixed/Cabasa.sfz"/>
+        <SOURCE path="@presets/OneShots/Fixed/Timbale.sfz"/>
+      </SLOT>
+    </WAVECHAIN>
+  </MODER>
+</ModerPatch>

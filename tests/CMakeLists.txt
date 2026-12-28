@@ -20,3 +20,11 @@ if(TARGET Moder)
     endif()
     add_test(NAME moder_plugin_tests COMMAND moder_plugin_tests)
 endif()
+
+# Factory patch generator (tools/patchgen): moder_patchgen presets/Patches. See docs/PATCHES.md.
+if(TARGET Moder)
+    add_executable(moder_patchgen ${CMAKE_SOURCE_DIR}/tools/patchgen/PatchGen.cpp)
+    target_link_libraries(moder_patchgen PRIVATE Moder)
+    target_include_directories(moder_patchgen PRIVATE $<TARGET_PROPERTY:Moder,INCLUDE_DIRECTORIES>)
+    target_compile_definitions(moder_patchgen PRIVATE $<TARGET_PROPERTY:Moder,COMPILE_DEFINITIONS>)
+endif()

@@ -17,6 +17,7 @@ target_sources(Moder PRIVATE
     src/PluginProcessor.cpp
     src/PluginEditor.cpp
     src/SourceManager.cpp
+    src/LibraryIndex.cpp
     src/ModDestinations.cpp
     src/DxLibrary.cpp
     src/ui/DxBrowser.cpp
@@ -40,6 +41,7 @@ target_sources(Moder PRIVATE
     src/ui/ModUI.cpp
     src/ui/LfoPanel.cpp
     src/ui/BusPanel.cpp
+    src/ui/RoutingView.cpp
     src/ui/ModSeqPanel.cpp
     src/ui/ArpSeqPanel.cpp
     src/ui/EnvSeqPanel.cpp

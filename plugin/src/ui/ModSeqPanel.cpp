@@ -182,22 +182,6 @@ void ModSeqSteps::showShapeMenu(int step) {
     });
 }
 
-void ModSeqSteps::paintShapeAt(std::optional<juce::Point<int>> screenPos, ModSeqShape shape) {
-    std::optional<int> over;
-    if (screenPos) {
-        const auto m = getLocalPoint(nullptr, *screenPos).toFloat();
-        if (getLocalBounds().toFloat().contains(m))
-            over = stepAt(m.x);
-    }
-    if (over && over != paintedStep) {
-        const auto k = static_cast<size_t>(*over);
-        update([k, shape](ModSeqPattern& p) { p.shapes[k] = shape; });
-    }
-    if (over != paintedStep) {
-        paintedStep = over;
-        repaint();
-    }
-}
 
 void ModSeqSteps::paint(juce::Graphics& g) {
     const auto area = stepArea();
@@ -213,7 +197,7 @@ void ModSeqSteps::paint(juce::Graphics& g) {
         const auto column = juce::Rectangle<float>(area.getX() + stepW * static_cast<float>(i), area.getY(), stepW, area.getHeight());
         const auto cell = cellOf(i);
 
-        if (i == playStep || paintedStep == i) {
+        if (i == playStep) {
             g.setColour(accent.withAlpha(0.16f));
             g.fillRoundedRectangle(column.reduced(1.0f, 2.0f), 5.0f);
         } else if (i % 4 == 0 && inPattern) {
@@ -399,68 +383,58 @@ void ModSeqSteps::mouseDoubleClick(const juce::MouseEvent& e) {
 }
 
 //==============================================================================
-ModSeqShapePalette::ModSeqShapePalette(ModSeqSteps& s, juce::Colour a) : steps(s), accent(a) {
-    setTooltip("Drag a shape onto the steps; sweep across to paint several");
-    setMouseCursor(juce::MouseCursor::DraggingHandCursor);
+PatternActionButton::PatternActionButton(const juce::String& text, Icon i, juce::Colour a) : juce::Button(text), icon(i), accent(a) {
+    setMouseCursor(juce::MouseCursor::PointingHandCursor);
 }
 
-juce::Rectangle<float> ModSeqShapePalette::tile(int k) const {
-    const auto b = getLocalBounds().toFloat();
-    const float w = b.getWidth() / static_cast<float>(ModSeqShape::Count);
-    return {b.getX() + w * static_cast<float>(k), b.getY(), w, b.getHeight()};
-}
+void PatternActionButton::paintButton(juce::Graphics& g, bool highlighted, bool down) {
+    // Same body as ModerLookAndFeel::drawComboBox, so it sits level with the pattern / CC dropdowns
+    const bool enabled = isEnabled();
+    const bool hot = enabled && (highlighted || down);
+    auto r = getLocalBounds().toFloat().reduced(1.0f);
+    const float radius = r.getHeight() * 0.5f;
+    g.setColour(hot ? accent.withAlpha(down ? 0.16f : 0.08f) : theme::panel);
+    g.fillRoundedRectangle(r, radius);
+    g.setColour(hot ? accent.withAlpha(0.7f) : theme::panelBorder.darker(0.05f));
+    g.drawRoundedRectangle(r, radius, 1.2f);
 
-int ModSeqShapePalette::tileAt(juce::Point<float> p) const {
-    for (int k = 0; k < static_cast<int>(ModSeqShape::Count); ++k)
-        if (tile(k).contains(p))
-            return k;
-    return -1;
-}
+    const auto ink = (hot ? accent : theme::textStrong).withMultipliedAlpha(enabled ? 1.0f : 0.35f);
+    const auto iconInk = (enabled ? accent : theme::textMuted).withMultipliedAlpha(enabled ? 1.0f : 0.5f);
 
-void ModSeqShapePalette::paint(juce::Graphics& g) {
-    for (int k = 0; k < static_cast<int>(ModSeqShape::Count); ++k) {
-        const auto t = tile(k).reduced(3.0f, 0.0f);
-        const bool on = k == hot || k == dragging;
-        g.setColour(on ? accent.withAlpha(0.15f) : theme::well);
-        g.fillRoundedRectangle(t, 6.0f);
-        g.setColour(on ? accent : theme::grid);
-        g.drawRoundedRectangle(t.reduced(0.5f), 6.0f, 1.0f);
-        drawModSeqShapeIcon(g, t.reduced(t.getWidth() * 0.22f, t.getHeight() * 0.25f), static_cast<ModSeqShape>(k), 0.0f,
-                            on ? accent : theme::textMuted, true);
+    // Icon + label, centred together
+    const auto font = theme::font(11.5f, true);
+    const float iconW = 10.0f, gap = 6.0f;
+    const float textW = juce::GlyphArrangement::getStringWidth(font, getButtonText());
+    const float x0 = r.getCentreX() - (iconW + gap + textW) * 0.5f;
+    const auto ib = juce::Rectangle<float>(x0, r.getCentreY() - 5.5f, iconW, 11.0f);
+    const juce::PathStrokeType stroke{1.3f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded};
+    g.setColour(iconInk);
+    if (icon == Icon::Copy) {
+        // Two overlapping sheets
+        juce::Path back, front;
+        back.addRoundedRectangle(ib.getX(), ib.getY(), 6.5f, 7.5f, 1.5f);
+        front.addRoundedRectangle(ib.getX() + 3.5f, ib.getY() + 3.5f, 6.5f, 7.5f, 1.5f);
+        g.strokePath(back, stroke);
+        g.setColour(theme::panel); // knock out the back sheet behind the front one
+        g.fillPath(front);
+        if (hot) {
+            g.setColour(accent.withAlpha(down ? 0.16f : 0.08f));
+            g.fillPath(front);
+        }
+        g.setColour(iconInk);
+        g.strokePath(front, stroke);
+    } else {
+        // A clipboard: board with a clip on top
+        juce::Path board;
+        board.addRoundedRectangle(ib.getX() + 0.5f, ib.getY() + 1.5f, 9.0f, 9.5f, 1.5f);
+        g.strokePath(board, stroke);
+        g.fillRoundedRectangle(ib.getX() + 3.0f, ib.getY(), 4.0f, 3.0f, 1.0f);
     }
-}
 
-void ModSeqShapePalette::mouseMove(const juce::MouseEvent& e) {
-    const int k = tileAt(e.position);
-    if (k != hot) {
-        hot = k;
-        repaint();
-    }
-}
-
-void ModSeqShapePalette::mouseExit(const juce::MouseEvent&) {
-    if (dragging < 0 && hot >= 0) {
-        hot = -1;
-        repaint();
-    }
-}
-
-void ModSeqShapePalette::mouseDown(const juce::MouseEvent& e) {
-    dragging = tileAt(e.position);
-    repaint();
-}
-
-void ModSeqShapePalette::mouseDrag(const juce::MouseEvent& e) {
-    if (dragging >= 0)
-        steps.paintShapeAt(e.getScreenPosition(), static_cast<ModSeqShape>(dragging));
-}
-
-void ModSeqShapePalette::mouseUp(const juce::MouseEvent& e) {
-    if (dragging >= 0)
-        steps.paintShapeAt(std::nullopt, static_cast<ModSeqShape>(dragging));
-    dragging = -1;
-    hot = tileAt(e.position);
-    repaint();
+    g.setColour(ink);
+    g.setFont(font);
+    g.drawText(getButtonText(), juce::Rectangle<float>(ib.getRight() + gap, r.getY(), textW + 2.0f, r.getHeight()),
+               juce::Justification::centredLeft, false);
 }
 
 //==============================================================================
@@ -505,6 +479,8 @@ std::unique_ptr<PatternBar> makeArpSeqPatternBar(ModerProcessor& p, int i, juce:
 
 PatternBar::PatternBar(ModerProcessor& p, const juce::String& ccParamId, juce::Colour a, Patterns ps)
     : patterns(std::move(ps)),
+      copyButton("Copy", PatternActionButton::Icon::Copy, a),
+      pasteButton("Paste", PatternActionButton::Icon::Paste, a),
       cc(p.state(), ccParamId, a,
          "MIDI CC that selects the pattern: values 0-7 pick pattern 1, 8-15 pattern 2, ... 120-127 pattern 16") {
     edited.assign(static_cast<size_t>(patterns.count), false);
@@ -522,10 +498,8 @@ PatternBar::PatternBar(ModerProcessor& p, const juce::String& ccParamId, juce::C
     pasteButton.setTooltip("Paste the copied pattern over the shown one");
     copyButton.onClick = [this] { patterns.copy(selected); refresh(); };
     pasteButton.onClick = [this] { patterns.paste(selected); refresh(); };
-    for (auto* b : {&copyButton, &pasteButton}) {
-        b->setColour(juce::TextButton::textColourOffId, a);
-        addAndMakeVisible(*b);
-    }
+    addAndMakeVisible(copyButton);
+    addAndMakeVisible(pasteButton);
     addAndMakeVisible(cc);
     refresh();
     startTimerHz(20);
@@ -570,15 +544,15 @@ void PatternBar::resized() {
     auto b = getLocalBounds();
     cc.setBounds(b.removeFromRight(88).withSizeKeepingCentre(88, 24));
     b.removeFromRight(8);
-    ccLabel = b.removeFromRight(22);
-    b.removeFromRight(24); // gap between the pattern and CC groups
-    pattern.setBounds(b.removeFromRight(124).withSizeKeepingCentre(124, 24));
+    ccLabel = b.removeFromRight(20);
+    b.removeFromRight(16); // gap between the pattern and CC groups
+    pattern.setBounds(b.removeFromRight(122).withSizeKeepingCentre(122, 24));
     b.removeFromRight(8);
-    label = b.removeFromRight(60);
-    b.removeFromRight(12);
-    pasteButton.setBounds(b.removeFromRight(54).withSizeKeepingCentre(54, 22));
+    label = b.removeFromRight(52);
+    b.removeFromRight(8);
+    pasteButton.setBounds(b.removeFromRight(68).withSizeKeepingCentre(68, 24));
     b.removeFromRight(6);
-    copyButton.setBounds(b.removeFromRight(54).withSizeKeepingCentre(54, 22));
+    copyButton.setBounds(b.removeFromRight(64).withSizeKeepingCentre(64, 24));
 }
 
 void PatternBar::paint(juce::Graphics& g) {
@@ -591,7 +565,6 @@ void PatternBar::paint(juce::Graphics& g) {
 //==============================================================================
 ModSeqPanel::ModSeqPanel(ModerProcessor& p, int i, juce::Colour accent)
     : steps(p, i, accent),
-      palette(steps, accent),
       trigger(p.state(), params::modSeqId(i + 1, "trigger"), accent,
               "Free: one clock for every voice (locks to the host beat when synced)\nRetrigger: restarts on every note"),
       rate(p.state(), params::modSeqId(i + 1, "rate"), "Rate", accent),
@@ -607,7 +580,7 @@ ModSeqPanel::ModSeqPanel(ModerProcessor& p, int i, juce::Colour accent)
     sync.setColour(juce::ToggleButton::tickColourId, accent);
     sync.onStateChange = [this] { updateLook(); };
 
-    for (auto* c : std::initializer_list<juce::Component*>{&steps, &palette, &sync, &trigger, &rate, &division, &length, &swing, &glide, &amount, &gate})
+    for (auto* c : std::initializer_list<juce::Component*>{&steps, &sync, &trigger, &rate, &division, &length, &swing, &glide, &amount, &gate})
         addAndMakeVisible(c);
 
     syncAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(p.state(), params::modSeqId(i + 1, "sync"), sync);
@@ -624,8 +597,6 @@ void ModSeqPanel::paint(juce::Graphics& g) {
     g.setColour(theme::textMuted);
     g.setFont(theme::font(10.5f, true));
     g.drawText("TRIGGER", triggerLabel, juce::Justification::centredRight);
-    const auto pb = palette.getBounds();
-    g.drawText("SHAPES", pb.withX(pb.getX() - 70).withWidth(64), juce::Justification::centredRight);
 }
 
 void ModSeqPanel::resized() {
@@ -648,9 +619,6 @@ void ModSeqPanel::resized() {
     division.setBounds(first);
     for (auto* k : {&length, &swing, &glide, &amount, &gate})
         k->setBounds(knobs.removeFromLeft(w));
-
-    controls.removeFromTop(2);
-    palette.setBounds(controls.removeFromTop(juce::jmin(30, controls.getHeight())).withTrimmedLeft(controls.getWidth() / 6 - 6));
 }
 
 } // namespace moder

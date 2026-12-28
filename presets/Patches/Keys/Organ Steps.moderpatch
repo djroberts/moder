@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<ModerPatch name="Organ Steps" category="Keys" version="1">
+  <Description>Osc 1: a WaveChain toggling full and percussive organ one-shots; Osc 2: the drawbar wavetable. An organ whose registration rocks back and forth.</Description>
+  <MODER osc2_s1_wavetable_path="@presets/Wavetables/Moder/Basic/Drawbars.wav"
+         patch_name="Organ Steps" patch_category="Keys">
+    <PARAM id="env1_attack" value="4.999999523162842"/>
+    <PARAM id="env1_decay" value="100.0"/>
+    <PARAM id="env1_release" value="119.9999923706055"/>
+    <PARAM id="env1_sustain" value="1.0"/>
+    <PARAM id="osc1_s1_send1" value="1.0"/>
+    <PARAM id="osc1_s1_type" value="9.0"/>
+    <PARAM id="osc1_s2_send1" value="1.0"/>
+    <PARAM id="osc1_s3_send1" value="1.0"/>
+    <PARAM id="osc1_s4_send1" value="1.0"/>
+    <PARAM id="osc1_s5_send1" value="1.0"/>
+    <PARAM id="osc2_s1_index" value="0.4000000059604645"/>
+    <PARAM id="osc2_s1_level" value="0.5"/>
+    <PARAM id="osc2_s1_send1" value="1.0"/>
+    <PARAM id="osc2_s1_type" value="3.0"/>
+    <PARAM id="osc2_s2_send1" value="1.0"/>
+    <PARAM id="osc2_s3_send1" value="1.0"/>
+    <PARAM id="osc2_s4_send1" value="1.0"/>
+    <PARAM id="osc2_s5_send1" value="1.0"/>
+    <PARAM id="voice_lane1_volume" value="0.2630000114440918"/>
+    <PARAM id="voice_lane2_volume" value="0.1319999992847443"/>
+    <PARAM id="voice_lane3_volume" value="0.1319999992847443"/>
+    <PARAM id="voice_lane4_volume" value="0.1319999992847443"/>
+    <BUSFX>
+      <SLOT pool="0" bus="3" order="0" type="2.0" on="1.0" mode="1.0" mix="0.4000000059604645"
+            p1="1.0" p2="0.0" p3="0.0" p4="0.0" p5="0.0" p6="0.0" p7="0.0"
+            p8="0.0" p9="0.0" p10="0.0" p11="0.0"/>
+      <SLOT pool="1" bus="3" order="1" type="1.0" on="1.0" mode="2.0" mix="0.2000000029802322"
+            p1="0.449999988079071" p2="0.6000000238418579" p3="0.2000000029802322"
+            p4="1.0" p5="0.800000011920929" p6="0.0" p7="0.0" p8="0.0" p9="0.0"
+            p10="0.0" p11="0.0"/>
+    </BUSFX>
+    <WAVECHAIN>
+      <SLOT steps="2.0" loop_end="1.0" s1_seconds="0.6000000238418579" s1_fade="0.5"
+            s2_source="1.0" s2_seconds="0.6000000238418579" s2_fade="0.5"
+            key="0">
+        <SOURCE path="@presets/OneShots/Pitched/OrganFull.sfz"/>
+        <SOURCE path="@presets/OneShots/Pitched/OrganPerc.sfz"/>
+      </SLOT>
+    </WAVECHAIN>
+  </MODER>
+</ModerPatch>

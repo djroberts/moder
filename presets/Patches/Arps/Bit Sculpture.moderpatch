@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<ModerPatch name="Bit Sculpture" category="Arps" version="1">
+  <Description>Osc 1: a sculpted custom wave; Osc 2: a SID pulse with ring mod. A one-finger chip sequence; the wheel opens it.</Description>
+  <MODER osc1_s1_custom_frames="4100.A.......BIPgDXrAGj.RKbXCE+f.R3CE2YwqXPtFWzAReTWHfNBxkz9INnxJrTjKZACaxjGMBZig3TnN+wCc9PFPNIjLDEgQpeTuIo3RP0DDOoLT8IEJT0bUqck.YIoVZvklcQwWEB16gE0XqRV+kczYIhlvoQuZcvlOsckam81av4VbkI2TygCcVTm50Yqc4cGM3YNdPlWL5ordZsW36AFeWyWQ8sZeI32W9wpew6mK+Q1eQ9ms+Q8ep+G9+8+e9+m8+c9eQ+Gs+83ej8mL+oue65mc9oheX2Wf8MRe.y2U7g9d0sG+54md6m2b4cNdVgWv2cxcJZG50MTcZRm6y4ybLJm0w0QbhAGouQtag3VWsYIaNuFAqgiZqkVmn47Y8aFKlsUYIRlsiQtXQHlOgwFXZ9ExdceWmz0Ubk3V6p06YQRVag0jWwrUHXUQUQHUFOUBS8jTWFk3P8BT98TzNYhS90T1LcCSXtD+JMlRMmzNIwJRffDlGMwQRZDEFoYQjTTrDEDQUOTaCkvPnJzRBIePbFjRAwOPxBzZ.gBPn+Cq+P2O+7iC+.tO15yi9vlOL4yK9XgO+2S68zcOP2iw8.bO71yt8zaOB2Sx8LcOe2i68.fOS3SJ9DjOa4yc9XoO05y09ruOf7iQ+71OX9yv+79Ob.jR.kGPoBj1.sPP9DDbAMZPWGzBB8iPyIzoBwsPPLDQCg2PqNj2CEAQCQDcDUJQUSDAEISQeUDiEcaQgWjBFEiQXYTeFApQBaz3FIvQebzNGU0QscDgGk4QrdTuGw7QZeT4G89Q1eD+G8+QAfD.H4+Q4ej7Gk9QeejzGM7QxdzmGk3QxcTVG4yQgbT.GAtQ8ZDlFEmQIYjGFIeQDWDkEIVQuTj9DQLQLRzTDgAQaOjmC40PdLT2BooPVITDBsbPDFDOAQOPpBDX.UAPI+Se+.yOi6Sk9fjO42yp8vUONzyu7.GOgvyz6P3N1rC55roNNoS.5TaNokyG4PMNKhiP3n+MydSa2fxMjaSn1.lMeXC30HZMkUSJ07NM1RyezjDMUPi3yD6LANyTybxL8KC0xvpLGJyXxDjLgHy.xXdLKGirwrYLFFybwDVLQEyPwbSLsDCIw3QLYDSEwPQLUDyEwrQLfDyIw.SL6DyQwTULjEScwbXLaFCrwXbLdGy8wHgLtHyRxjlLHJCpxnrLrKyCyLyLXMieyT5LLOC8yzAMFQCbznIMESC7zrQMGUyb07YMKWy80LhMOYCe1bpMSay+1nxMUcCf2n5MTeS+2XBNNgSc3vINBiy43vPNujiT4PWNUlCs4LcNwmiC5jhNDoSW5TmNLpSn5TqNHqi15ntN4qiA6LwNcryI67xN0riN63yN.sSP6.zN9riN6TyNuryI6zwNSriA6juNpqi15frN0pSn5vnN0oSW5PjNoniC5DeNSmCs4TYNzkiT47RNLjy43HLNbhSc33DNlfS+2P8MpdCf2T0Mpby+1LsMmZCe17jMiXy80rbMeVyb0bTMaTC7zTLMZRCbzXDMcPC8yv7LkNieyf0LyLyCyvtLJKCpxfnLoIyRx3hLRHy8w3cLFGCrwrYLGFScwPVLUEyQwrSLvDyIw.RLaDyEwTQLTDSEwjQLdDCIwzRL2DyPwDULgEybwXXLaFirwrbLlGy.xDhLAIyXxbnLrJC0xzuLmLyTyD3LwNi3yTAMIQyezXKMuSSJ0TVMhVC307gMfYSn1PtMnbSa2L6M5eiP3rHNTiyG4jVN0lS.53jNapC55XyNDtyz6DBOvwyu73POb0yp8jeOH4Sk9LtOv7Se+j7OU.DX.oJPzCDOAQXPKGTDBYkPZJT2B4wPdMjmCs8PXPzTDwHQDSj9D8RQhUDkEQbQxWjGFkjQwYDlF0qQfaT.GExQ9bTVGI2QIdzmGI6QCejzG88Qoej7Gk+Q9eD.HE.R+eD+GY+QueT4Go8QLeTuGw5QYdDgG01QUczNG8wQBbz3FIrQfZTeFgkQwXjBFEdQ2VDiE8UQxTDAEUMQkRDcDMDQQPj2Cs5P3MDQCAwPbKzoBMmP+HzBBccPiFDbA4SPKDj1.kJP4AjR.wAPu+yv+f4Ou8iQ+.xO66y09TqOU5yc9rkOA4SJ9LgO.3i687cOS2Sx8HbO81yt8vaO.2iw8.cOc2S687eOV3yK9vjOr4yi9XqOf6iC+7yOz8Cq+f9On.zZ.IKP7CjRAwYPxGzRBgpPILTaCU8PAQTrDQRQZVDEFIoQSbDlGABRrhzNI0bRioD+Jg4R2vT1L4WSl3TzN42Su.k3PcYTOIUBSY7TDRUQUgfULa0jWsEVjj06YsqVIt0UbcRW22Exdo4WrAlOgEgXjKlsikHYaUFKl0uYNeVmnsVZ3nFAq47ZVxVWsEhaj6FouIFbcDm0wwnb9Lm6yoIcCUG50oncmbWv2YEdmi2b4sed9oG+5U2dnu2U7ALeizWf8gcep3mc9sqe56mL+Q1eO9Gs+E8em+m8+4+e++G9+o9eT+ms+E4ej8mK+Euer52W9kfeq1WQ8cMefwW36o0dJqWL5AYdliGM3k2c1Zm50YQc3P2TyUlbtE2avc1aW4lOs0AazqlvokHZGcV+ksJYQM16gUHXT7klcoAWRpk.Ys1UMWEJT0mTJCEDOAUSJtTuIo9QQXjLD4jPjADc97GOEpig3HnM4QCaxnELE4xJr3fJseBxk.5H0EBRebQGjqwqXbmE9Pg.RT7CG1.RKbPBFaPgDHj...fu8u295je91iK84I+Nv6e6BudhoG04bTd5hiK3K5MXbii1Sfs7UW8z6FsoOSYyGtreIq2w6UbfCyXvb9qr857tumqE3Njs1QKrxBOr175fsh8pynZkn5uotUp4iZlnrC5deFgmuxYUaNfl4h4cW1ikLT43SJrjoFYlPF4iR53lM1JiHun5JZghJk3gHx7gZbHbF9bg1TnoD9AgfNXJCtqfUI38AFZfTE3CAJMfbB3a.pDfr.nE.h.fA.n..p.fY.3K.xDfwAHm.5LfFDXQApXfVGHJB9mfcKHPCl5fXP3hDRPgBVXAF1ngYbnpG9ChYincIhgh8pnYKJAiByHcMphii6nmOxEjbD42QNpjpMoLTxOkHWYkVN1kxf4.YRclkp4capDmbz46cJrmT9oYfhSnIHZ1hl5n2QZQkFgobaZom1FpzjJ9otqp7spNrdOqw1ZZt5wqQ+pfv9RrZGqfxdxrIOKZzRPscV6L1VrsTcK32hFtsiqa4xdtloK259zt+t6J7NIu2yKV8VauN3KY9ZquD7qS+V4uX+KF.SEvLBbv.KOvfDrRAGWvTFLsAGcvpGb.BOgviHLLBqiv.ILQBWjvCIrOBeivsHbHBKgv.Hb6Aecv+FboAmXvpE7RAmRvEDL3.qKvQBLZ.2CvQ.L4+Z6uG96U+Zxu06qv9Bouc4aJ9VeuA2ai8lUujzK77xKuHxaU7JBuuuau6x3tas6J6xutNqan5RmtIo6G5ZetOmKp4NXtfkqO41Qt9ia33VLtqh6j3xGtmgKU3NDtzfqI3tAtQfqB3R.tAf6+2B.tBf6A35.tWfaH35Bt8fqS3FFt2gqi3dJtBi6239Otfj6P4hVtOl6s4JdtNnKO5xltdpaz5Zvt7rKc615tnuaI7JFuhxq37NRul0qp89du03Ke9RruL7qU+B5uq+6M.OHvPCbGAuVv3F7ABWkvjJr7BGzvPN72C2Bw7QrxDiQwkUrrE+ewKY7kFGtwrbbcG66wFfbSHOIxXiLGI+Uxflb3IChxdo7lJesxQrrRKG3x2t75K6AyOw7eL2JyYy7.MyRyT0bdM2Yy+172M2eyZ3bMN6jyk4rdN2nye57qN2qyI67zNysyh674Nutyr675Nmtyk6L3NmsyP6bwNmqyq5LmNuny44bYNCky53rHNmfyt2rzMWayW1LdMiUy1zLEMGOyMy7oLKHyawLMLy.yiurtKC4xls7NKCwxkqbtJ2nxgobMJmfxcmbrISXxXkbKIGPxVi7pHCHxVgLKHO.xZerrGu3wjcrOGmwwzabzF6pwLZ7ZFyjwsX7CFKewWWLuEOZwKVLcE+UwKULNEaRwVT7AEqOwsS73DmMwQS7xDaLwBSLvD+Kw.SrvDaLwKSbzDmMwiSb6DqOwGTrEEaRw3T7RE+Uw0U7hEOZw7V70EKewOXbKFyjwqYLiF6pwQaL8Fmww9bLYGu3wxdr1GO.xrfrUHCHxqhr0HGPxsjbVISXxwlb2Imfx0nbXJ2nx4pb4JCwx6rrYKC4x5t73Ky.yzv7VLKHymxbyLGOyTzrMMiUy307kMWayR2r6Mmfyh3rNNCkyk4bdNunyb57pNmqyE6LzNmsyf6b4Nmtyq6L6Nutym673NysyS6bxN2qyu57mN2ny54bYN6jy03rFN2eye27uM2Yy40LUMyRyCzb1LyJy+w7SL6Ayqu7sKG3xJsbDKesxaprWJChxgmLnI+UxbjL1HOIxMgrAH66w0cLKGGtwWZ7RF+ewxVbYEiQwJSLeD2BweOLjCGzvxKLoBWkvGHLtAuVvcDLz.OHv2.75+B5uV8KC+Rru74aM99dup1qY8NRuhyqn7JFukvK5615tzsKO6ZvtQqqm5xlt7nqC5Jdt2lqi4hVtCkKH49Oteiqv3dJtNh6c3FFtNgaO35Btgf6E35.tGfq.3B.t+ea.3R.tJfaD3tAtlfKM3NDtTg6Y3xGtSh6p3VLtgiq+31Qt9jKX4NXtnl6y4ZetenaR5Vmtgpqy5xutqr6V6x3t8t666JBuUwKh7xKuvyKI8lUuM1av8Veuo3aW9BouB6a89ZxuW86g+Z6uj+aD.2CvnAbj.qKvfCbAAmRvKErZAmXvkF7uAecvsGL.BKgvgHbKBeiv9H7PBWjvDILPBqivvH7HBOgvAHr5AGcvzFLkAGWvJELHAKOvACLi.SEvX.L1+V4uN8KA+Zquj4qC9VauX0687NIuqv6u69ztbqqY5xdttka63hFtfeKU2VrsyXam0RPsnQaxydxrBJq1w9RrBBazu5wqo4ZrsdOq5vJeqtqp3mJMo1FpkdJ2lFgoEU5cjl5nYKZBhhSnlAJkeJrmu2IGcpDm2sYoZRclCjoLXN1kUZIxUxOkxPoZSNpjeGIGQxEjd933Nphiz0nvLJAilsXuJhgh1kX1H9ChpdXFG1ngEXnfERPgKRHFDl5f.MX2B9mfnHn0AtXfEEnAA5LfbBXb.xDfu.XF.p.fB.X..h.fV.HK.pDfuAHm.JMfODHUAFZf2GXUBtqfoLHnC9AglRnME9bgvYnFGx7gGhnRIZghpqHxK1Jia1njNF4iYBYpQJrjiOICU5ik2cYtXNflUs4qbFgm68I6fZlnlOpak5uoUh5Lph8pC1pMuBOrvJqczNjsVf66457tx1Km+xXvAN7dEq2w9k7gKSYyl97tQW8zxW8DXii1fw8hdiK3oKNGkG04Iltvq6e66.edxiK84auN4y2991O"
+         mod1_dst="voice_fx1_cutoff" mod2_dst="voice_fx1_cutoff" mod3_dst="voice_fx1_cutoff"
+         arpseq1_pat1="0 12 3 7 0 15 7 10 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0"
+         mod4_dst="env1_gate" mod5_dst="env2_gate" patch_name="Bit Sculpture"
+         patch_category="Arps">
+    <PARAM id="arpseq1_length" value="8.0"/>
+    <PARAM id="env1_attack" value="0.4999997019767761"/>
+    <PARAM id="env1_decay" value="179.9999847412109"/>
+    <PARAM id="env1_release" value="100.0"/>
+    <PARAM id="env1_sustain" value="0.0"/>
+    <PARAM id="env2_attack" value="0.4999997019767761"/>
+    <PARAM id="env2_decay" value="139.9999694824219"/>
+    <PARAM id="env2_release" value="89.99999237060547"/>
+    <PARAM id="mod1_amt" value="0.3500000238418579"/>
+    <PARAM id="mod1_src" value="2.0"/>
+    <PARAM id="mod2_amt" value="0.1200000047683716"/>
+    <PARAM id="mod2_src" value="7.0"/>
+    <PARAM id="mod3_amt" value="0.2999999523162842"/>
+    <PARAM id="mod3_src" value="9.0"/>
+    <PARAM id="mod4_amt" value="1.0"/>
+    <PARAM id="mod4_src" value="25.0"/>
+    <PARAM id="mod5_amt" value="1.0"/>
+    <PARAM id="mod5_src" value="25.0"/>
+    <PARAM id="osc1_s1_send1" value="1.0"/>
+    <PARAM id="osc1_s1_type" value="4.0"/>
+    <PARAM id="osc1_s2_send1" value="1.0"/>
+    <PARAM id="osc1_s3_send1" value="1.0"/>
+    <PARAM id="osc1_s4_send1" value="1.0"/>
+    <PARAM id="osc1_s5_send1" value="1.0"/>
+    <PARAM id="osc2_s1_level" value="0.4000000059604645"/>
+    <PARAM id="osc2_s1_send1" value="1.0"/>
+    <PARAM id="osc2_s1_type" value="11.0"/>
+    <PARAM id="osc2_s1_vco64_ring" value="1.0"/>
+    <PARAM id="osc2_s1_vco64_wave" value="3.0"/>
+    <PARAM id="osc2_s2_send1" value="1.0"/>
+    <PARAM id="osc2_s3_send1" value="1.0"/>
+    <PARAM id="osc2_s4_send1" value="1.0"/>
+    <PARAM id="osc2_s5_send1" value="1.0"/>
+    <PARAM id="voice_lane1_volume" value="0.2489999979734421"/>
+    <PARAM id="voice_lane2_volume" value="0.125"/>
+    <PARAM id="voice_lane3_volume" value="0.125"/>
+    <PARAM id="voice_lane4_volume" value="0.125"/>
+    <FX>
+      <INSERT path="0" slot="0" lane="0" order="0" kind="1.0" mix="1.0" filter="42.0"
+              cutoff="800.0" res="0.449999988079071" drive="0.0" keytrack="0.5"
+              shaper_mode="0.0" smooth="0.0" floor="-54.0" pre="3.576278686523438e-7"
+              post="3.576278686523438e-7" dist_mode="0.0" dist_drive="12.0"
+              dist_shape="0.0" dist_out="3.576278686523438e-7" ring_mode="0.0"
+              ring_track="0.0" ring_ratio="1.0" ring_hz="100.0000076293945"
+              rs_mode="0.0" rs_tune="0.0" rs_decay="400.0" rs_bright="0.5"
+              fl_rate="0.300000011920929" fl_depth="0.6000000238418579" fl_delay="2.0"
+              fl_feedback="0.5" fm_vowel="0.0" fm_shift="0.0" fm_sharp="0.3499999940395355"/>
+    </FX>
+    <BUSFX>
+      <SLOT pool="0" bus="3" order="0" type="3.0" on="1.0" mode="0.0" mix="0.1800000071525574"
+            p1="0.5" p2="0.300000011920929" p3="0.5" p4="0.4000000059604645"
+            p5="0.2000000029802322" p6="0.0" p7="0.0" p8="0.0" p9="0.0" p10="0.0"
+            p11="0.0"/>
+    </BUSFX>
+  </MODER>
+</ModerPatch>

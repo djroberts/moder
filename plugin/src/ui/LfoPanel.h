@@ -67,12 +67,24 @@ private:
     bool fastLfo = false;
     struct TracePoint { double pos; float value; };
     std::vector<TracePoint> trace;
-    std::array<float, 6> last {};
+    std::array<float, 7> last {};   // shape, phase, smooth, delay, fade, trigger, global
     ModerProcessor::LfoPull pull {}, pullBase {};
     bool pulling = false;
     double pullAt = 0.0;
     float grabValue = 0.0f, pullWidth = 0.06f;
     float hoverX = -1.0f, dragY = 0.0f;
+};
+
+/** Voice / Global switch of an LFO: a two-segment pill, the active side filled with the accent. */
+class LfoScopeToggle final : public juce::Button
+{
+public:
+    explicit LfoScopeToggle (juce::Colour accent);
+    void paintButton (juce::Graphics&, bool highlighted, bool down) override;
+    void mouseMove (const juce::MouseEvent&) override { repaint(); }
+
+private:
+    juce::Colour accent;
 };
 
 /** Everything on one LFO page (below the card's title and tab rows). */
@@ -84,6 +96,8 @@ public:
     void resized() override;
     void paint (juce::Graphics&) override;
 
+    LfoScopeToggle scope;   // Voice / Global: lives in the LFO card's title row (the editor adds and places it)
+
 private:
     void updateLook();
 
@@ -91,6 +105,7 @@ private:
     LfoDisplay display;
     juce::ToggleButton sync;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> syncAttachment;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> scopeAttachment;
     Selector trigger;
     Knob rate, division, phase, delay, fade, smooth, amount;
     juce::Rectangle<int> triggerLabel;

@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<ModerPatch name="Brass Ensemble" category="Brass" version="1">
+  <Description>The brass multisample, a breathy attack from velocity and a hall.</Description>
+  <MODER osc1_s1_multisample_path="@presets/Multisamples/Wind/SomeBrass.sfz"
+         mod1_dst="voice_fx1_cutoff" mod2_dst="voice_fx1_cutoff" patch_name="Brass Ensemble"
+         patch_category="Brass">
+    <PARAM id="env1_attack" value="25.0"/>
+    <PARAM id="env1_decay" value="799.999755859375"/>
+    <PARAM id="env1_release" value="400.0"/>
+    <PARAM id="env1_sustain" value="1.0"/>
+    <PARAM id="mod1_amt" value="0.1200000047683716"/>
+    <PARAM id="mod1_src" value="7.0"/>
+    <PARAM id="mod2_amt" value="0.2999999523162842"/>
+    <PARAM id="mod2_src" value="9.0"/>
+    <PARAM id="osc1_s1_send1" value="1.0"/>
+    <PARAM id="osc1_s1_type" value="7.0"/>
+    <PARAM id="osc1_s2_send1" value="1.0"/>
+    <PARAM id="osc1_s3_send1" value="1.0"/>
+    <PARAM id="osc1_s4_send1" value="1.0"/>
+    <PARAM id="osc1_s5_send1" value="1.0"/>
+    <PARAM id="osc2_s1_send1" value="1.0"/>
+    <PARAM id="osc2_s2_send1" value="1.0"/>
+    <PARAM id="osc2_s3_send1" value="1.0"/>
+    <PARAM id="osc2_s4_send1" value="1.0"/>
+    <PARAM id="osc2_s5_send1" value="1.0"/>
+    <PARAM id="voice_lane1_volume" value="0.3519999980926514"/>
+    <PARAM id="voice_lane2_volume" value="0.1759999990463257"/>
+    <PARAM id="voice_lane3_volume" value="0.1759999990463257"/>
+    <PARAM id="voice_lane4_volume" value="0.1759999990463257"/>
+    <ZONEMAP slot="0" name="SomeBrass" warnings="">
+      <SAMPLE path="@presets/Multisamples/Wind/SomeBrass_S1.flac" start="0"
+              end="16383" loop="2" loopStart="8517" loopEnd="13322" crossfade="0.04956699907779694"/>
+      <ZONE sample="0" keyLo="0" keyHi="127" velLo="1" velHi="127" root="60"
+            keyTrack="1.0" tune="0.0" gain="0.0" pan="0.0" velTrack="0.0"/>
+    </ZONEMAP>
+    <FX>
+      <INSERT path="0" slot="0" lane="0" order="0" kind="1.0" mix="1.0" filter="2.0"
+              cutoff="4000.000244140625" res="0.0" drive="0.0" keytrack="0.5"
+              shaper_mode="0.0" smooth="0.0" floor="-54.0" pre="3.576278686523438e-7"
+              post="3.576278686523438e-7" dist_mode="0.0" dist_drive="12.0"
+              dist_shape="0.0" dist_out="3.576278686523438e-7" ring_mode="0.0"
+              ring_track="0.0" ring_ratio="1.0" ring_hz="100.0000076293945"
+              rs_mode="0.0" rs_tune="0.0" rs_decay="400.0" rs_bright="0.5"
+              fl_rate="0.300000011920929" fl_depth="0.6000000238418579" fl_delay="2.0"
+              fl_feedback="0.5" fm_vowel="0.0" fm_shift="0.0" fm_sharp="0.3499999940395355"/>
+    </FX>
+    <BUSFX>
+      <SLOT pool="0" bus="3" order="0" type="1.0" on="1.0" mode="3.0" mix="0.25"
+            p1="0.449999988079071" p2="0.6000000238418579" p3="0.2000000029802322"
+            p4="1.0" p5="0.800000011920929" p6="0.0" p7="0.0" p8="0.0" p9="0.0"
+            p10="0.0" p11="0.0"/>
+    </BUSFX>
+  </MODER>
+</ModerPatch>

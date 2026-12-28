@@ -20,6 +20,10 @@ public:
 
     void setSource (int source, const juce::String& text, bool draggable = true);
     int getSource() const noexcept { return source; }
+    /** Compact (narrow spots, e.g. the macros): the socket dot and the text only, no grip dots. */
+    void setCompact (bool c) { compact = c; repaint(); }
+    /** Where the cable starts: the socket dot's centre. */
+    juce::Point<float> socketCentre() const;
 
     std::function<void (int source, const juce::MouseEvent&)> onDrag, onDrop;
 
@@ -32,7 +36,7 @@ public:
 private:
     int source = 0;
     juce::String text;
-    bool draggable = true, dragging = false;
+    bool draggable = true, dragging = false, compact = false;
 };
 
 //==============================================================================
@@ -119,6 +123,14 @@ private:
     juce::ParameterAttachment attachment;
 };
 
+/** Small amber pill with a word (a matrix route that can't work, and the click that fixes it). */
+class WarnChip final : public juce::Button
+{
+public:
+    WarnChip() : juce::Button ("warn") {}
+    void paintButton (juce::Graphics&, bool highlighted, bool down) override;
+};
+
 /** Small painted "x" icon button (matrix clear). */
 class CrossButton final : public juce::Button
 {
@@ -158,6 +170,8 @@ private:
     int source = 0;
     juce::String dest;
     bool isOn = true, isBipolar = false;
+    bool works = true;   // false: a per-voice source on a global destination (see ModerProcessor::modRouteWorks)
+    WarnChip fix;        // shown while it doesn't: switches the source (LFO to Global, sequencer to Free)
 
     SlotCheckBox enabled;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> enabledAttachment;

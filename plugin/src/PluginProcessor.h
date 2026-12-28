@@ -46,6 +46,21 @@ public:
     void getStateInformation(juce::MemoryBlock& destData) override;
     void setStateInformation(const void* data, int sizeInBytes) override;
 
+    // Patches: presetRoot()/Patches/<Category>/<Name>.moderpatch, the sound as it differs from Init (no editor
+    // view). See docs/PATCHES.md. Message thread.
+    static constexpr const char* kPatchExtension = ".moderpatch";
+    static juce::File patchRoot();
+    struct PatchEntry { juce::String category, name; juce::File file; };
+    static std::vector<PatchEntry> scanPatches(const juce::File& root = patchRoot()); // by category, then name
+    bool loadPatch(const juce::File&);
+    bool loadPatchXml(const juce::XmlElement&);
+    std::unique_ptr<juce::XmlElement> createPatchXml(const juce::String& name, const juce::String& category,
+                                                     const juce::String& description = {});
+    bool savePatch(const juce::File&, const juce::String& name, const juce::String& category, const juce::String& description = {});
+    void loadInitPatch();
+    juce::String patchName() const;     // of the last loaded / saved patch ("Init" if none); kept in the session
+    juce::String patchCategory() const;
+
     juce::AudioProcessorValueTreeState& state() { return apvts_; }
     // Editor view state (size, selected tabs): kept while the plugin lives, not saved in the state or presets.
     // Keys are the editor's; absent = its default.
@@ -223,7 +238,7 @@ public:
     FmSnapshot captureFm(int slot) const;
     void restoreFm(int slot, const FmSnapshot&);
 
-    // Inserts (message thread). Path 0..7 = oscillators, params::kVoicePath = voice. A path's inserts sit in
+    // Inserts (message thread). Path params::kVoicePath (the only one) = voice. A path's inserts sit in
     // a pool of params::kInsertsPerPath slots; a slot keeps its identity (ids, mod routes, automation) while
     // the insert is moved. Values are plain (Hz, dB, choice index), as the field templates' ranges.
     std::vector<int> laneInserts(int path, int lane) const;     // pool slots, in order
@@ -263,6 +278,8 @@ public:
     void busFxGesture(int pool, int key, bool starting); // wraps host gestures when automated
     // Lanes of the voice path that end in a bus (0..2) or main (params::kMainBus): bit per lane.
     int lanesIntoBus(int bus) const;
+    // Plugin output pair 0..3 (out 1/2 .. 7/8): whether the host has it enabled (pair 0 always).
+    bool outputPairActive(int pair) const;
     void setInsertCurve(int path, int slot, const std::vector<moder::CurvePoint>& points);
 
     // Host automation slots (auto1..auto16): each drives one insert setting and takes its name in the host.
@@ -274,6 +291,17 @@ public:
     // (a knob's parameter id, see params::modDestinations()), empty = none.
     juce::String modDest(int slot) const;
     void setModDest(int slot, const juce::String& id);
+
+    // Global modulation (message thread; see moder::sourceIsGlobal): whether a source (params::modSources index)
+    // has one value for the whole synth now, whether it can be switched to that (an LFO to Global, a mod / envelope
+    // sequencer to Free), and the switch (a host gesture). A destination id is global when it sits after the voices
+    // (bus volume / pan / effects) or is a global LFO's rate / amount; such a route needs a global source.
+    bool modSourceIsGlobal(int source) const;
+    bool modSourceCanBeGlobal(int source) const;
+    void makeModSourceGlobal(int source);
+    bool modDestIsGlobal(const juce::String& destId) const;
+    bool modRouteWorks(int slot) const;                    // false: a per-voice source on a global destination
+    juce::String modSourceGlobalAction(int source) const;  // what makeModSourceGlobal does, for menus / hints
 
     // An LFO's pull curve (moder::LfoSettings::pull), saved in the state; lfo 0..
     using LfoPull = std::array<float, moder::kLfoPullPoints>;
@@ -328,6 +356,11 @@ public:
         std::array<std::atomic<float>, moder::kNumEnvSeqs> envSeqPos{};        // position in the drawing (units), -1 none
         std::array<std::atomic<float>, moder::kMaxModRoutes> modOffset{}; // per matrix slot: its destination's
                                                                           // offset in the newest voice
+        std::array<std::array<std::atomic<float>, moder::kNumLanes>, moder::kNumPaths> lanePeak{}; // held peak over all voices
+        // Output meters (held peaks, decaying): each voice lane's left / right (loudest voice, after its volume
+        // and pan) and each bus's (bus 1..3 after their volume and pan; main = the plugin's main output)
+        std::array<std::array<std::array<std::atomic<float>, 2>, moder::kNumLanes>, moder::kNumPaths> laneLevel{};
+        std::array<std::array<std::atomic<float>, 2>, params::kNumFxBuses> busLevel{};
 
         // Positions of the `count` most recently started sounding voices, -1 for the rest.
         void newest(std::array<float, kVoices>& pos, int count, int env = 0) const;
@@ -338,7 +371,7 @@ public:
 private:
     struct SlotParams {
         std::atomic<float>* type = nullptr;
-        std::atomic<float>* lanes = nullptr; // oscillator lanes fed (bit mask)
+        std::atomic<float>* lanes = nullptr; // voice lanes fed (bit mask)
         std::array<std::atomic<float>*, moder::kNumLanes> sends{}; // send level per lane
         std::atomic<float>* shape = nullptr;
         std::atomic<float>* index = nullptr;
@@ -376,6 +409,13 @@ private:
         std::atomic<float>* vcoDetune = nullptr;    // VCO64: unison detune 0..1 semitone
         std::atomic<float>* vcoArp = nullptr;       // VCO64: params::vco64ArpModes index
         std::atomic<float>* vcoArpSpeed = nullptr;  // VCO64: arp speed 0..1
+        std::atomic<float>* physExciter = nullptr;  // Physical: params::physExciters index
+        std::atomic<float>* physResonator = nullptr; // Physical: params::physResonators index
+        std::atomic<float>* physDecay = nullptr;    // Physical macros, 0..1
+        std::atomic<float>* physTone = nullptr;
+        std::atomic<float>* physPosition = nullptr;
+        std::atomic<float>* physMaterial = nullptr;
+        std::atomic<float>* physForce = nullptr;
     };
 
     // The FM slots' own store (see fmValue), by slot key.
@@ -514,6 +554,10 @@ private:
     }
     std::array<std::atomic<bool>, moder::kNumOscillators * (moder::kNumGeneratorSlots + 1)> mute_{}, solo_{};
 
+    std::unique_ptr<juce::XmlElement> createStateXml(); // the whole state (without the view)
+    void applyStateXml(const juce::XmlElement&);
+    std::unique_ptr<juce::XmlElement> initState_;
+
     static juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
     static std::vector<std::unique_ptr<juce::RangedAudioParameter>> makeInsertFieldTemplates();
     void pullParameters();
@@ -537,10 +581,7 @@ private:
         std::atomic<float>* octave = nullptr;
         std::atomic<float>* semitones = nullptr;
         std::atomic<float>* fine = nullptr;
-        std::atomic<float>* level = nullptr;
-        std::atomic<float>* lanes = nullptr; // voice lanes fed (bit mask)
         std::atomic<float>* ampEnv = nullptr; // params::ampEnvChoices index
-        std::array<std::atomic<float>*, moder::kNumLanes> sends{}; // send level per voice lane
     };
     std::array<OscParams, moder::kNumOscillators> osc_{};
     std::array<SlotParams, SourceManager::kNumSlots> slots_{}; // by slot key
@@ -612,6 +653,7 @@ private:
     struct BusParams {
         std::atomic<float>* volume = nullptr;
         std::atomic<float>* pan = nullptr;
+        std::atomic<float>* output = nullptr; // buses 1..3: params::busOutputs index
     };
     std::array<BusParams, params::kNumFxBuses> buses_{};
     // The bus effects' own store (not host parameters): per pool slot its values, bus and place in the chain.
@@ -628,7 +670,22 @@ private:
     bool busGainPrimed_ = false;
     std::array<float, 2> mainGain_{};
     bool mainGainPrimed_ = false;
+    std::array<std::array<float, 2>, params::kNumFxBuses> busPeak_{}; // this block's bus output peaks (meters)
     void processBusFx(int bus, juce::AudioBuffer<float>& audio); // audio thread
+    // Global mod routes on the buses this block (audio thread, from the synth's plan): per effect pool slot and
+    // setting the synth's global target (-1 none), per bus its volume / pan target.
+    struct BusFxModulator final : moderfx::FxModulator {
+        const moder::Synth* synth = nullptr;
+        std::array<std::array<std::int8_t, params::kNumBusFxKeys>, params::kBusFxPool> target{};
+        std::array<bool, params::kBusFxPool> any{};
+        bool modulates(int slot) const noexcept override { return any[static_cast<size_t>(slot)]; }
+        void apply(int slot, int sample, moderfx::FxSlotSettings& settings) const noexcept override;
+    };
+    BusFxModulator busFxMod_;
+    std::array<std::array<int, 2>, params::kNumFxBuses> busModTarget_{}; // volume, pan
+    void collectGlobalTargets() noexcept;
+    std::array<float, 2> busGains(int bus, int sample) const noexcept; // left / right gain (volume, pan, modulation)
+    void applyModulatedGain(juce::AudioBuffer<float>& audio, int bus, float& left, float& right) const noexcept;
     void resetBusFxSlot(int pool, int type);   // defaults of `type`, switched on (type None: off)
     void renumberBus(int bus, int skipPool, int insertPool, int insertAt);
     void clearBusFxAutomation(int pool);
@@ -668,6 +725,7 @@ private:
         std::atomic<float>* fade = nullptr;
         std::atomic<float>* smooth = nullptr;
         std::atomic<float>* amount = nullptr;
+        std::atomic<float>* global = nullptr;
     };
     std::array<LfoParams, moder::kNumLfos> lfos_{};
     struct ModSeqParams {
@@ -763,7 +821,7 @@ private:
         moder::AhdsrEnvelope::Parameters read() const;
     };
     std::array<EnvParams, moder::kNumEnvelopes> envs_{};
-    std::atomic<float>* masterDb_ = nullptr;
+    std::array<std::atomic<float>*, moder::kNumMacros> macros_{};
     std::atomic<float>* voiceMode_ = nullptr;
     std::atomic<float>* glideTime_ = nullptr;
     std::atomic<float>* glideAlways_ = nullptr;

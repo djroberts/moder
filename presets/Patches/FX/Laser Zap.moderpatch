@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<ModerPatch name="Laser Zap" category="FX" version="1">
+  <Description>A square whose pitch dives four octaves in a tenth of a second. Pew.</Description>
+  <MODER mod1_dst="osc1_pitch" mod2_dst="env3_decay" patch_name="Laser Zap"
+         patch_category="FX">
+    <PARAM id="env1_attack" value="0.4999997019767761"/>
+    <PARAM id="env1_decay" value="249.9999847412109"/>
+    <PARAM id="env1_release" value="150.0"/>
+    <PARAM id="env1_sustain" value="0.0"/>
+    <PARAM id="env3_attack" value="0.0"/>
+    <PARAM id="env3_decay" value="110.0"/>
+    <PARAM id="env3_release" value="110.0"/>
+    <PARAM id="mod1_amt" value="0.8999999761581421"/>
+    <PARAM id="mod1_src" value="3.0"/>
+    <PARAM id="mod2_amt" value="0.2000000476837158"/>
+    <PARAM id="mod2_src" value="7.0"/>
+    <PARAM id="osc1_octave" value="2.0"/>
+    <PARAM id="osc1_s1_send1" value="1.0"/>
+    <PARAM id="osc1_s1_shape" value="2.0"/>
+    <PARAM id="osc1_s2_level" value="0.4000000059604645"/>
+    <PARAM id="osc1_s2_semitones" value="7.0"/>
+    <PARAM id="osc1_s2_send1" value="1.0"/>
+    <PARAM id="osc1_s2_type" value="1.0"/>
+    <PARAM id="osc1_s3_send1" value="1.0"/>
+    <PARAM id="osc1_s4_send1" value="1.0"/>
+    <PARAM id="osc1_s5_send1" value="1.0"/>
+    <PARAM id="osc2_s1_send1" value="1.0"/>
+    <PARAM id="osc2_s2_send1" value="1.0"/>
+    <PARAM id="osc2_s3_send1" value="1.0"/>
+    <PARAM id="osc2_s4_send1" value="1.0"/>
+    <PARAM id="osc2_s5_send1" value="1.0"/>
+    <PARAM id="voice_lane1_volume" value="0.6899999976158142"/>
+    <PARAM id="voice_lane2_volume" value="0.3449999988079071"/>
+    <PARAM id="voice_lane3_volume" value="0.3449999988079071"/>
+    <PARAM id="voice_lane4_volume" value="0.3449999988079071"/>
+    <BUSFX>
+      <SLOT pool="0" bus="3" order="0" type="3.0" on="1.0" mode="1.0" mix="0.300000011920929"
+            p1="0.5" p2="0.449999988079071" p3="0.5" p4="0.2000000029802322"
+            p5="0.2000000029802322" p6="0.0" p7="0.0" p8="0.0" p9="0.0" p10="0.0"
+            p11="0.0"/>
+    </BUSFX>
+  </MODER>
+</ModerPatch>

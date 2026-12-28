@@ -11,8 +11,12 @@
 // Parameter IDs. Choice orders are saved in state: append only.
 namespace params {
 
-inline const juce::StringArray generatorTypes{"Off", "Basic", "Waveform", "Wavetable", "Custom", "Noise", "FM", "Multisample", "Spectral", "WaveChain", "Granular", "SID"};
-enum GeneratorType { TypeOff = 0, TypeBasic, TypeWaveform, TypeWavetable, TypeCustom, TypeNoise, TypeFm, TypeMultisample, TypeSpectral, TypeWaveChain, TypeGranular, TypeVco64 };
+inline const juce::StringArray generatorTypes{"Off", "Basic", "Waveform", "Wavetable", "Custom", "Noise", "FM", "Multisample", "Spectral", "WaveChain", "Granular", "SID", "Physical"};
+enum GeneratorType { TypeOff = 0, TypeBasic, TypeWaveform, TypeWavetable, TypeCustom, TypeNoise, TypeFm, TypeMultisample, TypeSpectral, TypeWaveChain, TypeGranular, TypeVco64, TypePhysical };
+
+// Physical slots: what excites the resonator, and the resonator (moder::PhysExciter / PhysResonator order).
+inline const juce::StringArray physExciters{"Pluck", "Strike", "Bow", "Blow", "Noise"};
+inline const juce::StringArray physResonators{"String", "Tube", "Modal"};
 
 // VCO64 slots: the waveform (choice index + 1 = the chip's waveform bits, see moder::Vco64Settings) and ring modulation.
 inline const juce::StringArray vco64Waves{"Triangle", "Saw", "Tri + Saw", "Pulse", "Tri + Pulse", "Saw + Pulse", "Tri + Saw + Pulse"};
@@ -92,8 +96,9 @@ inline juce::String moodId(int osc, int slot, int mood) {
 inline juce::Identifier slotCycleProperty(int osc, int slot) { return slotId(osc, slot, "custom_cycle"); }   // v1: one float cycle (still read)
 inline juce::Identifier slotFramesProperty(int osc, int slot) { return slotId(osc, slot, "custom_frames"); }  // count + int16 frames
 
-inline const juce::String masterLevel{"master_level"};
-
+// Macro knobs macro1 .. macro8 (0..1): mod sources "Macro 1" .. "Macro 8".
+inline constexpr int kNumMacros = 8;
+inline juce::String macroId(int macro) { return "macro" + juce::String(macro + 1); } // macro 0..
 // Voicing (global): Poly / Mono / Legato, glide time (ms), glide on every note
 inline const juce::String voiceMode{"voice_mode"};
 inline const juce::String glideTime{"voice_glide"};
@@ -205,16 +210,15 @@ inline bool parseFmOpId(const juce::String& id, int& key, int& op, int& field) {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Paths: one per oscillator (path 0..7 = osc 1..8), then the voice path (kVoicePath). A path is four
-// lanes; every slot picks the lanes of its oscillator it feeds (osc1_s1_lanes, a bit mask), every
-// oscillator the voice lanes it feeds (osc1_lanes). A lane: volume, pan and output (the path's output or
-// a later lane) as parameters, and any number of inserts.
+// The voice path (kVoicePath, the only path): four lanes; every slot picks the voice lanes it feeds
+// (osc1_s1_lanes, a bit mask; its oscillator only groups slots under one pitch and amp envelope). A lane:
+// volume, pan and output (main, a bus or a later lane) as parameters, and any number of inserts.
 // Inserts are not host parameters (there can be any number): they live in a pool of kInsertsPerPath per
 // path, kept by the processor and saved in the state; the host automates them through the automation
 // slots (auto1 .. auto16), each assigned to one insert setting. Insert ids name a pool slot:
-// osc1_fx7_cutoff, voice_fx1_kind. Lane ids: osc1_lane1_volume, osc1_lane1_out.
-inline constexpr int kNumPaths = kNumOscs + 1;
-inline constexpr int kVoicePath = kNumOscs;
+// voice_fx7_cutoff, voice_fx1_kind. Lane ids: voice_lane1_volume, voice_lane1_out.
+inline constexpr int kNumPaths = 1;
+inline constexpr int kVoicePath = 0;
 inline constexpr int kNumLanes = 4;
 inline constexpr int kInsertsPerPath = 32;
 inline constexpr int kNumAutomationSlots = 16;
@@ -223,8 +227,7 @@ inline constexpr int kAllLanes = (1 << kNumLanes) - 1;
 // moder::InsertKind order (append only)
 inline const juce::StringArray insertKinds{"Off", "Filter", "Shaper", "Distortion", "Ring", "Resonator", "Flanger", "Formant"};
 enum InsertKindChoice { KindOff = 0, KindFilter, KindShaper, KindDistortion, KindRing, KindResonator, KindFlanger, KindFormant };
-// A lane's output: 0 = the path's output (the voice path's: main), n = lane n (only a later lane counts;
-// others mean the output), kLaneOutBus1 + b = bus b + 1 (voice lanes only; elsewhere it is the output).
+// A lane's output: 0 = main, n = lane n (only a later lane counts; others mean main), kLaneOutBus1 + b = bus b + 1.
 inline const juce::StringArray laneOutputs{"Main", "Lane 1", "Lane 2", "Lane 3", "Lane 4", "Bus 1", "Bus 2", "Bus 3"};
 inline constexpr int kLaneOutBus1 = 5;
 // The engine's LaneParameters::output for a choice index.
@@ -240,8 +243,8 @@ inline constexpr int kNumBuses = 3;
 inline constexpr int kMainBus = kNumBuses;
 inline constexpr int kNumFxBuses = kNumBuses + 1;
 inline constexpr int kBusFxPool = 64;
-enum BusFxKey { BusFxType = 0, BusFxOn, BusFxMode, BusFxMix, BusFxP1, kNumBusFxKeys = BusFxP1 + 5 };
-inline const juce::StringArray busFxKeys{"type", "on", "mode", "mix", "p1", "p2", "p3", "p4", "p5"};
+enum BusFxKey { BusFxType = 0, BusFxOn, BusFxMode, BusFxMix, BusFxP1, kNumBusFxKeys = BusFxP1 + 11 };
+inline const juce::StringArray busFxKeys{"type", "on", "mode", "mix", "p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8", "p9", "p10", "p11"};
 inline constexpr int kBusFxMaxMode = 4;
 // A pool slot's setting as an automation destination: "busfx12_p3".
 inline juce::String busFxDestId(int pool, int key) { return "busfx" + juce::String(pool + 1) + "_" + busFxKeys[key]; }
@@ -267,6 +270,10 @@ inline float busFxFromNorm(int key, float n) {
 inline juce::String busPrefix(int bus) { return bus == kMainBus ? juce::String("main_") : "bus" + juce::String(bus + 1) + "_"; }
 inline juce::String busName(int bus) { return bus == kMainBus ? juce::String("Main") : "Bus " + juce::String(bus + 1); }
 inline juce::String busId(int bus, const char* name) { return busPrefix(bus) + name; }
+// Where bus 1..3 goes (bus1_out): into main (default), or straight to a plugin output pair, skipping main.
+// Out 1/2 is the main output (added after main); 3/4..7/8 are the optional aux outputs (silent until enabled).
+inline const juce::StringArray busOutputs{"Main", "Out 1/2", "Out 3/4", "Out 5/6", "Out 7/8"};
+inline constexpr int kNumOutputPairs = 4;
 // Bus effects were host parameters before (four per bus): their ids, read when loading an older state.
 inline juce::String legacyBusFxId(int bus, int slot, const juce::String& key) { return busPrefix(bus) + "fx" + juce::String(slot + 1) + "_" + key; }
 inline juce::String laneMaskText(int mask) {
@@ -315,8 +322,8 @@ inline std::vector<std::pair<juce::String, std::vector<int>>> filterGroups()
 }
 inline constexpr int kDefaultFilterType = 4; // LP 24
 
-inline juce::String pathPrefix(int path) { return path == kVoicePath ? juce::String("voice_") : "osc" + juce::String(path + 1) + "_"; }
-inline juce::String pathName(int path) { return path == kVoicePath ? juce::String("Voice") : "Osc " + juce::String(path + 1); }
+inline juce::String pathPrefix(int) { return "voice_"; } // (the voice path is the only one)
+inline juce::String pathName(int) { return "Voice"; }
 inline juce::String laneId(int path, int lane, const char* name) { return pathPrefix(path) + "lane" + juce::String(lane + 1) + "_" + name; }
 inline juce::String fxPrefix(int path, int slot) { return pathPrefix(path) + "fx" + juce::String(slot + 1) + "_"; }
 inline juce::String fxId(int path, int slot, const char* name) { return fxPrefix(path, slot) + name; }
@@ -374,16 +381,14 @@ inline bool parseFxId(const juce::String& id, int& path, int& slot, int& field) 
 }
 inline juce::String autoId(int slot) { return "auto" + juce::String(slot + 1); }
 inline juce::Identifier autoDestProperty(int slot) { return autoId(slot) + "_dst"; }
-// The lanes a path's sources feed: a slot's mask (osc path) or an oscillator's (voice path).
+// The voice lanes a slot feeds (a bit mask).
 inline juce::String slotLanesId(int osc, int slot) { return slotId(osc, slot, "lanes"); }
-inline juce::String oscLanesId(int osc) { return oscId(osc, "lanes"); }
 // The envelope shaping an oscillator's volume (osc1_amp_env): Env 1..8 (always one; no "None").
 inline juce::String oscAmpEnvId(int osc) { return oscId(osc, "amp_env"); }
 inline const juce::StringArray ampEnvChoices{"Env 1", "Env 2", "Env 3", "Env 4", "Env 5", "Env 6", "Env 7", "Env 8"};
 inline constexpr int kAmpEnvNone = 8; // = choice count; never a valid choice (old presets saved 8 → clamped to Env 8)
-// A source's send level into one lane (lane 0-based): osc1_s1_send1, osc1_send1.
+// A slot's send level into one voice lane (lane 0-based): osc1_s1_send1.
 inline juce::String slotSendId(int osc, int slot, int lane) { return slotId(osc, slot, ("send" + juce::String(lane + 1)).toRawUTF8()); }
-inline juce::String oscSendId(int osc, int lane) { return oscId(osc, ("send" + juce::String(lane + 1)).toRawUTF8()); }
 // The shaper's drawn curve (ValueTree property): "x,y;x,y;..." in normalised level space.
 inline juce::Identifier insertCurveProperty(int path, int slot) { return fxId(path, slot, "curve"); }
 
@@ -407,7 +412,9 @@ inline const juce::StringArray modSources{"None", "Env 1", "Env 2", "Env 3", "LF
                                            "Mod Seq 1", "Mod Seq 2", "Mod Seq 3",
                                            "Arp Seq 1", "Arp Seq 2", "Arp Seq 3",
                                            "MS Env 1", "MS Env 2", "MS Env 3",
-                                           "Mod Seq 4", "Arp Seq 4", "MS Env 4"};
+                                           "Mod Seq 4", "Arp Seq 4", "MS Env 4",
+                                           "Macro 1", "Macro 2", "Macro 3", "Macro 4",
+                                           "Macro 5", "Macro 6", "Macro 7", "Macro 8"};
 // Mod sequencers seq1_* .. seq4_*: pattern (1..16), cc (0 = off, else the MIDI CC that picks the pattern),
 // length, rate, sync, division, trigger, swing, glide, amount. The step values of the 16 patterns are not
 // host parameters: they are state properties seq1_pat1 .. seq4_pat16 (32 values each; absent = default).

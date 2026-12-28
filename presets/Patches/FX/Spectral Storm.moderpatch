@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<ModerPatch name="Spectral Storm" category="FX" version="1">
+  <Description>Osc 1: thunder resynthesised and scattered spectrally; Osc 2: a granular rain cloud. Weather from the inside.</Description>
+  <MODER osc1_s1_spectral_path="@presets/Multisamples/Fx/Thunder.sfz"
+         osc2_s1_granular_path="@presets/Multisamples/Fx/RainLoop.sfz"
+         patch_name="Spectral Storm" patch_category="FX">
+    <PARAM id="env1_attack" value="799.999755859375"/>
+    <PARAM id="env1_decay" value="1499.999877929688"/>
+    <PARAM id="env1_release" value="2500.0"/>
+    <PARAM id="env1_sustain" value="1.0"/>
+    <PARAM id="osc1_s1_send1" value="1.0"/>
+    <PARAM id="osc1_s1_type" value="8.0"/>
+    <PARAM id="osc1_s2_send1" value="1.0"/>
+    <PARAM id="osc1_s3_send1" value="1.0"/>
+    <PARAM id="osc1_s4_send1" value="1.0"/>
+    <PARAM id="osc1_s5_send1" value="1.0"/>
+    <PARAM id="osc2_s1_level" value="0.6000000238418579"/>
+    <PARAM id="osc2_s1_send1" value="1.0"/>
+    <PARAM id="osc2_s1_type" value="10.0"/>
+    <PARAM id="osc2_s2_send1" value="1.0"/>
+    <PARAM id="osc2_s3_send1" value="1.0"/>
+    <PARAM id="osc2_s4_send1" value="1.0"/>
+    <PARAM id="osc2_s5_send1" value="1.0"/>
+    <PARAM id="voice_lane1_volume" value="0.5699999928474426"/>
+    <PARAM id="voice_lane2_volume" value="0.2860000133514404"/>
+    <PARAM id="voice_lane3_volume" value="0.2860000133514404"/>
+    <PARAM id="voice_lane4_volume" value="0.2860000133514404"/>
+    <BUSFX>
+      <SLOT pool="0" bus="3" order="0" type="11.0" on="1.0" mode="0.0" mix="0.449999988079071"
+            p1="0.6000000238418579" p2="0.5" p3="0.1500000059604645" p4="0.5"
+            p5="0.699999988079071" p6="0.0" p7="0.0" p8="0.0" p9="0.0" p10="0.0"
+            p11="0.0"/>
+    </BUSFX>
+    <SPECTRAL>
+      <SLOT speed="0.4000000059604645" jitter="0.300000011920929" stereo="1.0"
+            lens1_type="9.0" lens1_t0="0.0" lens1_t1="1.0" lens1_f0="0.0"
+            lens1_f1="1.0" lens1_amount="0.6000000238418579" lens1_param="0.300000011920929"
+            key="0"/>
+    </SPECTRAL>
+    <GRANULAR>
+      <SLOT size="120.0" density="14.0" spray="0.6000000238418579" pan_rand="1.0"
+            key="8"/>
+    </GRANULAR>
+  </MODER>
+</ModerPatch>

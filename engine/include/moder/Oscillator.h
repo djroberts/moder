@@ -8,6 +8,7 @@
 #include "moder/Multisample.h"
 #include "moder/Noise.h"
 #include "moder/Oversample.h"
+#include "moder/Physical.h"
 #include "moder/Spectral.h"
 #include "moder/Unison.h"
 #include "moder/Vco64.h"
@@ -27,7 +28,7 @@ constexpr int kNumGeneratorSlots = 8;
 constexpr int kMinSlotOctave = -4;
 constexpr int kMaxSlotOctave = 4;
 constexpr int kNumSlotSemitones = 12; // 0..11 above the octave, tuned in 5-limit just intonation
-// Lanes of a signal path (see Lanes.h). A slot feeds any of its oscillator's lanes (bit l = lane l).
+// Lanes of the voice path (see Lanes.h). A slot feeds any of the voice lanes (bit l = lane l).
 constexpr int kNumLanes = 4;
 constexpr unsigned kAllLanes = (1u << kNumLanes) - 1u;
 
@@ -106,7 +107,12 @@ struct GeneratorSlot {
     // 2x..16x, picked from the pitch at the note start (or at `oversample`).
     bool vco64 = false;
     Vco64Settings vco64Settings;
-    std::uint8_t lanes = 1;     // the oscillator lanes this slot feeds (bit l = lane l; 0 = none)
+    // Physical: an exciter driving a resonator (see Physical.h) instead of `table` (which must still be non-null so
+    // the slot counts as active). Octave / semitones apply; unison, stack, phase and warps do not. Needs the
+    // oscillator's PhysicalPool (setPhysicalPool).
+    bool physical = false;
+    PhysicalSettings physicalSettings;
+    std::uint8_t lanes = 1;     // the voice lanes this slot feeds (bit l = lane l; 0 = none)
     std::array<float, kNumLanes> laneGain{1.0f, 1.0f, 1.0f, 1.0f}; // send level into each lane it feeds
 };
 using GeneratorSlots = std::array<GeneratorSlot, kNumGeneratorSlots>;
@@ -152,6 +158,8 @@ struct SlotRamp {
     const GranularSettings* granularSettings = nullptr;   // set with `granular`
     const Vco64Settings* vco64 = nullptr;                 // set: a VCO64 slot (GeneratorSlot::vco64). The two below override its
     float vcoRingSemis = 7.0f, vcoRingHz = 261.6256f;     // ring pitches (the modulation matrix moves them)
+    const PhysicalSettings* physical = nullptr;           // set: a physical slot (GeneratorSlot::physical)
+    PhysicalMacros phys;                                  // its macros (the modulation matrix moves them)
     std::uint8_t lanes = 1; // as GeneratorSlot::lanes
     std::array<float, kNumLanes> laneGain{1.0f, 1.0f, 1.0f, 1.0f}; // as GeneratorSlot::laneGain
 
@@ -315,6 +323,12 @@ public:
         releaseGranular();
         grainPool_ = pool;
     }
+    // Where physical slots take their per-note state (the voice's; shared by its oscillators). Before rendering;
+    // without one, physical slots are silent.
+    void setPhysicalPool(PhysicalPool* pool) noexcept {
+        releasePhysical();
+        physPool_ = pool;
+    }
     // The granular state of slot `si` (null: not playing a granular slot), for tests and displays.
     const GranularVoice* granularVoice(size_t si) const noexcept { return grain_[si]; }
 
@@ -341,6 +355,8 @@ public:
             f.voices = 0;
             f.primed = false;
         }
+        for (auto& r : physRestart_)
+            r = 2; // full restart: silence and excite
         for (auto& v : vco_) {
             v.voices = 0;
             v.arpPhase = 0.0;
@@ -355,6 +371,8 @@ public:
     }
     // A new note on a sounding voice (mono retrigger): the VCO64 tables back to their first row, nothing else.
     void restartTables() noexcept {
+        for (auto& r : physRestart_)
+            r = std::max(r, 1); // excite again, the resonator keeps ringing
         for (auto& v : vco_) {
             v.tablePhase = 0.0;
             v.tableIndex = 0;
@@ -422,6 +440,11 @@ public:
                     chainPool_->release(chain_[si]);
                 chain_[si] = nullptr;
             }
+            if (s.physical == nullptr && phys_[si] != nullptr) { // no longer physical: give the state back
+                if (physPool_ != nullptr)
+                    physPool_->release(phys_[si]);
+                phys_[si] = nullptr;
+            }
             if (s.granular == nullptr && grain_[si] != nullptr) { // no longer granular: give the state back
                 if (grainPool_ != nullptr)
                     grainPool_->release(grain_[si]);
@@ -466,6 +489,13 @@ public:
 
             if (s.fm != nullptr) {
                 renderFm(si, s, left, right, n, isSource[si]);
+                spread();
+                continue;
+            }
+
+            if (s.physical != nullptr) {
+                wasOversampled_[si] = false;
+                renderPhysical(si, s, left, right, n, isSource[si]);
                 spread();
                 continue;
             }
@@ -1071,6 +1101,32 @@ private:
             const int count = v->grains(gv.data(), static_cast<int>(gv.size()));
             for (int k = 0; k < count; ++k)
                 s.playheads->report(kGrainHeadTag + v->region(), gv[static_cast<size_t>(k)].position, gv[static_cast<size_t>(k)].phase);
+        }
+    }
+
+    void renderPhysical(size_t si, const SlotRamp& s, float* left, float* right, int n, bool source) noexcept {
+        const int octave = std::clamp(s.octave, kMinSlotOctave, kMaxSlotOctave);
+        const int semitone = std::clamp(s.semitones, 0, kNumSlotSemitones - 1);
+        const double hz = increment_ * sampleRate_ * std::exp2(static_cast<double>(octave)) * kJustRatios[static_cast<size_t>(semitone)];
+        auto*& v = phys_[si];
+        if (v == nullptr) {
+            if (physPool_ == nullptr || (v = physPool_->claim()) == nullptr)
+                return; // no state free: this voice can't play another physical slot
+            physRestart_[si] = 0; // (claimed fresh: already restarted)
+        }
+        if (physRestart_[si] != 0) {
+            v->restart(physRestart_[si] == 1);
+            physRestart_[si] = 0;
+        }
+        v->render(*s.physical, s.phys, hz, sampleRate_, velocity_, s.levelStart, s.levelEnd, s.panStart, s.panEnd, left, right,
+                  source ? mono_[si].data() : nullptr, n);
+    }
+
+    void releasePhysical() noexcept {
+        for (auto*& v : phys_) {
+            if (v != nullptr && physPool_ != nullptr)
+                physPool_->release(v);
+            v = nullptr;
         }
     }
 
@@ -1703,6 +1759,9 @@ private:
     WaveChainPool* chainPool_ = nullptr;
     std::array<WaveChainVoice*, kNumGeneratorSlots> chain_{};
     GranularPool* grainPool_ = nullptr;
+    PhysicalPool* physPool_ = nullptr;
+    std::array<PhysicalVoice*, kNumGeneratorSlots> phys_{};
+    std::array<int, kNumGeneratorSlots> physRestart_{}; // 0 none, 1 excite again (retrigger), 2 silence and excite (note start)
     std::array<GranularVoice*, kNumGeneratorSlots> grain_{};
     float velocity_ = 1.0f;
     double sampleRate_ = 48000.0;

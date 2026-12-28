@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<ModerPatch name="Chain Thump" category="Bass" version="1">
+  <Description>Osc 1: a WaveChain that hits a taiko, then an FM bass; Osc 2: a sine sub. A bass with a drum built in.</Description>
+  <MODER mod1_dst="voice_fx1_cutoff" mod2_dst="voice_fx1_cutoff" mod3_dst="voice_fx1_cutoff"
+         patch_name="Chain Thump" patch_category="Bass">
+    <PARAM id="env1_attack" value="0.4999997019767761"/>
+    <PARAM id="env1_decay" value="600.0001220703125"/>
+    <PARAM id="env1_release" value="200.0"/>
+    <PARAM id="env1_sustain" value="0.6000000238418579"/>
+    <PARAM id="env2_attack" value="0.4999997019767761"/>
+    <PARAM id="env2_decay" value="249.9999847412109"/>
+    <PARAM id="env2_release" value="200.0"/>
+    <PARAM id="mod1_amt" value="0.2999999523162842"/>
+    <PARAM id="mod1_src" value="2.0"/>
+    <PARAM id="mod2_amt" value="0.1200000047683716"/>
+    <PARAM id="mod2_src" value="7.0"/>
+    <PARAM id="mod3_amt" value="0.2999999523162842"/>
+    <PARAM id="mod3_src" value="9.0"/>
+    <PARAM id="osc1_s1_send1" value="1.0"/>
+    <PARAM id="osc1_s1_type" value="9.0"/>
+    <PARAM id="osc1_s2_send1" value="1.0"/>
+    <PARAM id="osc1_s3_send1" value="1.0"/>
+    <PARAM id="osc1_s4_send1" value="1.0"/>
+    <PARAM id="osc1_s5_send1" value="1.0"/>
+    <PARAM id="osc2_s1_level" value="0.5"/>
+    <PARAM id="osc2_s1_octave" value="-1.0"/>
+    <PARAM id="osc2_s1_send1" value="1.0"/>
+    <PARAM id="osc2_s1_shape" value="0.0"/>
+    <PARAM id="osc2_s1_type" value="1.0"/>
+    <PARAM id="osc2_s2_send1" value="1.0"/>
+    <PARAM id="osc2_s3_send1" value="1.0"/>
+    <PARAM id="osc2_s4_send1" value="1.0"/>
+    <PARAM id="osc2_s5_send1" value="1.0"/>
+    <PARAM id="voice_lane1_volume" value="0.4129999876022339"/>
+    <PARAM id="voice_lane2_volume" value="0.2070000022649765"/>
+    <PARAM id="voice_lane3_volume" value="0.2070000022649765"/>
+    <PARAM id="voice_lane4_volume" value="0.2070000022649765"/>
+    <FX>
+      <INSERT path="0" slot="0" lane="0" order="0" kind="1.0" mix="1.0" filter="23.0"
+              cutoff="900.0003051757812" res="0.1500000059604645" drive="0.0"
+              keytrack="0.5" shaper_mode="0.0" smooth="0.0" floor="-54.0" pre="3.576278686523438e-7"
+              post="3.576278686523438e-7" dist_mode="0.0" dist_drive="12.0"
+              dist_shape="0.0" dist_out="3.576278686523438e-7" ring_mode="0.0"
+              ring_track="0.0" ring_ratio="1.0" ring_hz="100.0000076293945"
+              rs_mode="0.0" rs_tune="0.0" rs_decay="400.0" rs_bright="0.5"
+              fl_rate="0.300000011920929" fl_depth="0.6000000238418579" fl_delay="2.0"
+              fl_feedback="0.5" fm_vowel="0.0" fm_shift="0.0" fm_sharp="0.3499999940395355"/>
+    </FX>
+    <WAVECHAIN>
+      <SLOT steps="2.0" play="0.0" loop_end="1.0" s1_seconds="0.05999999865889549"
+            s1_level="0.699999988079071" s2_source="1.0" s2_seconds="0.800000011920929"
+            s2_fade="0.300000011920929" s2_semis="-12.0" key="0">
+        <SOURCE path="@presets/OneShots/Fixed/Taiko.sfz"/>
+        <SOURCE path="@presets/OneShots/Pitched/FmBass.sfz"/>
+      </SLOT>
+    </WAVECHAIN>
+  </MODER>
+</ModerPatch>

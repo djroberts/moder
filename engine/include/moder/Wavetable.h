@@ -101,7 +101,7 @@ const Wavetable& builtinWavetable(Waveform shape);
 // Frames from consecutive cycles. All frames share one normalisation gain (relative levels preserved).
 std::shared_ptr<Wavetable> makeWavetable(std::string name, const std::vector<std::vector<float>>& cycles);
 
-// The whole file is one cycle (e.g. AKWF single-cycle waveforms).
+// The whole file is one cycle (e.g. the single cycles in Wavetables/Moder/Cycles).
 std::shared_ptr<Wavetable> loadSingleCycle(const std::filesystem::path& file, std::string* error = nullptr);
 
 // How many frames loadWavetable() would split a .wav file into (1 = it is a single cycle).
@@ -110,7 +110,7 @@ int wavetableFrameCount(const std::filesystem::path& file);
 // A multi-frame wavetable: either
 //   - a .wav file, split into frames by its 'clm ' chunk, else into 2048-sample frames when the
 //     length is a multiple of 2048, else treated as a single cycle; or
-//   - a directory, one frame per .wav file (sorted by name), e.g. an AKWF folder.
+//   - a directory, one frame per .wav file (sorted by name), e.g. a folder of single cycles.
 std::shared_ptr<Wavetable> loadWavetable(const std::filesystem::path& fileOrDirectory, std::string* error = nullptr);
 
 } // namespace moder

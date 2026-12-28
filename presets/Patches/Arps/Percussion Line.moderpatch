@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<ModerPatch name="Percussion Line" category="Arps" version="1">
+  <Description>Hold a chord: an up arpeggio in sixteenths, each step a WaveChain of tabla, woodblock and timbale; Osc 2: a sine body. Pitched percussion.</Description>
+  <MODER mod1_dst="env1_gate" patch_name="Percussion Line" patch_category="Arps">
+    <PARAM id="arpseq1_arp" value="1.0"/>
+    <PARAM id="arpseq1_length" value="1.0"/>
+    <PARAM id="arpseq1_octaves" value="2.0"/>
+    <PARAM id="env1_attack" value="0.4999997019767761"/>
+    <PARAM id="env1_decay" value="200.0"/>
+    <PARAM id="env1_release" value="119.9999923706055"/>
+    <PARAM id="env1_sustain" value="0.0"/>
+    <PARAM id="mod1_amt" value="1.0"/>
+    <PARAM id="mod1_src" value="25.0"/>
+    <PARAM id="osc1_s1_send1" value="1.0"/>
+    <PARAM id="osc1_s1_type" value="9.0"/>
+    <PARAM id="osc1_s2_send1" value="1.0"/>
+    <PARAM id="osc1_s3_send1" value="1.0"/>
+    <PARAM id="osc1_s4_send1" value="1.0"/>
+    <PARAM id="osc1_s5_send1" value="1.0"/>
+    <PARAM id="osc2_s1_level" value="0.4000000059604645"/>
+    <PARAM id="osc2_s1_send1" value="1.0"/>
+    <PARAM id="osc2_s1_shape" value="0.0"/>
+    <PARAM id="osc2_s1_type" value="1.0"/>
+    <PARAM id="osc2_s2_send1" value="1.0"/>
+    <PARAM id="osc2_s3_send1" value="1.0"/>
+    <PARAM id="osc2_s4_send1" value="1.0"/>
+    <PARAM id="osc2_s5_send1" value="1.0"/>
+    <PARAM id="voice_lane1_volume" value="0.9350000023841858"/>
+    <PARAM id="voice_lane2_volume" value="0.4670000076293945"/>
+    <PARAM id="voice_lane3_volume" value="0.4670000076293945"/>
+    <PARAM id="voice_lane4_volume" value="0.4670000076293945"/>
+    <BUSFX>
+      <SLOT pool="0" bus="3" order="0" type="3.0" on="1.0" mode="1.0" mix="0.25"
+            p1="0.5" p2="0.3499999940395355" p3="0.5" p4="0.4000000059604645"
+            p5="0.2000000029802322" p6="0.0" p7="0.0" p8="0.0" p9="0.0" p10="0.0"
+            p11="0.0"/>
+    </BUSFX>
+    <WAVECHAIN>
+      <SLOT steps="3.0" play="0.0" loop_end="2.0" s1_seconds="0.03999999910593033"
+            s1_level="0.6000000238418579" s2_source="1.0" s2_seconds="0.02999999932944775"
+            s2_level="0.4000000059604645" s3_source="2.0" s3_seconds="0.5"
+            key="0">
+        <SOURCE path="@presets/OneShots/Fixed/Tabla.sfz"/>
+        <SOURCE path="@presets/OneShots/Fixed/Woodblock.sfz"/>
+        <SOURCE path="@presets/OneShots/Pitched/Marimba.sfz"/>
+      </SLOT>
+    </WAVECHAIN>
+  </MODER>
+</ModerPatch>

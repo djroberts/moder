@@ -1,6 +1,7 @@
 #include "BusPanel.h"
 
 #include "Theme.h"
+#include "LevelMeter.h"
 
 namespace moder
 {
@@ -20,6 +21,8 @@ juce::Colour fxColour (int type)
         case moderfx::FxCompressor: return theme::drift;
         case moderfx::FxWaveshaper: return theme::pulse;
         case moderfx::FxCosmos:     return theme::pitch;
+        case moderfx::FxShimmer:    return theme::pitch;
+        case moderfx::FxSquash:     return theme::drift;
         default:                    return theme::noise;
     }
 }
@@ -33,8 +36,8 @@ namespace
     const std::vector<int>& offeredTypes()
     {
         using namespace moderfx;
-        static const std::vector<int> types { FxReverb, FxCosmos, FxDelay, FxChorus, FxPhaser, FxFlanger,
-                                              FxTremolo, FxRingMod, FxDisperser, FxCompressor };
+        static const std::vector<int> types { FxReverb, FxCosmos, FxShimmer, FxDelay, FxChorus, FxPhaser, FxFlanger,
+                                              FxTremolo, FxRingMod, FxDisperser, FxCompressor, FxSquash };
         return types;
     }
 
@@ -238,12 +241,22 @@ void BusFxEditor::resized()
     }
 
     b.removeFromTop (8);
-    auto row = b.removeFromTop (juce::jmin (76, b.getHeight()));
+    // One row of knobs, or two when there are many (multiband effects)
     const int n = (int) knobs.size();
-    const int kw = n > 0 ? juce::jmin (72, row.getWidth() / n) : 0;
-    row = row.withSizeKeepingCentre (kw * n, row.getHeight()).withX (row.getX());
+    const int numRows = n > 8 ? 2 : 1;
+    const int perRow = (n + numRows - 1) / juce::jmax (1, numRows);
+    const int kw = n > 0 ? juce::jmin (72, b.getWidth() / juce::jmax (1, perRow)) : 0;
+    std::vector<Knob*> order;
     for (auto& k : knobs)
-        k->setBounds (row.removeFromLeft (kw));
+        order.push_back (k.get());
+    if (numRows > 1 && n > 5)   // Mix (last) joins the first row's main controls
+        std::rotate (order.begin() + 5, order.end() - 1, order.end());
+    for (int r = 0; r < numRows; ++r)
+    {
+        auto row = b.removeFromTop (juce::jmin (76, b.getHeight()));
+        for (int i = r * perRow; i < juce::jmin (n, (r + 1) * perRow); ++i)
+            order[(size_t) i]->setBounds (row.removeFromLeft (kw));
+    }
 
     meterArea = {};
     if (type == moderfx::FxCompressor)
@@ -343,10 +356,13 @@ public:
         volume = std::make_unique<Knob> (state, params::busId (b, "volume"), "Vol", c);
         pan = std::make_unique<Knob> (state, params::busId (b, "pan"), "Pan", c);
         volume->slider.setTooltip (b == params::kMainBus ? juce::String ("Main output level (after its effects)")
-                                                         : params::busName (b) + " level into main (after its effects)");
+                                                         : params::busName (b) + " level into main or its output (after its effects)");
         pan->slider.setTooltip (params::busName (b) + " stereo balance");
         addAndMakeVisible (*volume);
         addAndMakeVisible (*pan);
+        const auto& level = o.processor.uiVoices().busLevel[(size_t) b];
+        meter = std::make_unique<LevelMeter> (level[0], level[1], c);
+        addAndMakeVisible (*meter);
         addButton.setButtonText ("+");
         addButton.setTooltip ("Add an effect to " + params::busName (b));
         addButton.setColour (juce::TextButton::buttonColourId, theme::panel);
@@ -383,8 +399,16 @@ public:
         }
     }
 
-    // Top: name pill (left) beside the volume / pan knobs (right), then what feeds it, then the chain
-    static constexpr int kTopH = 52, kHeaderH = 22, kFedH = 16, kChipH = 24, kGap = 4, kPillW = 52;
+    // Channel-strip top (like a lane's): name then output on one row, volume / pan under it, the meter full
+    // height on the right; then what feeds it, then the chain
+    static constexpr int kHeaderH = 22, kKnobsH = 56, kTopH = kHeaderH + 4 + kKnobsH, kFedH = 16, kChipH = 24, kGap = 4,
+                         kPillW = 52, kMeterW = 10;
+    // The name pill is only as wide as its text, leaving the rest of the row for the output tag
+    int pillWidth() const
+    {
+        const auto w = juce::GlyphArrangement::getStringWidth (theme::font (10.5f, true), params::busName (bus).toUpperCase());
+        return juce::jmin (kPillW, (int) std::ceil (w) + 12);
+    }
     // Rows (effects + the add button) at a pitch (chip height + gap): the chips shrink when a chain is long
     static int heightFor (int rows, int rowPitch) { return kTopH + kFedH + 2 * kGap + rows * rowPitch + 8; }
     int pitch = kChipH + kGap;
@@ -392,14 +416,17 @@ public:
     void resized() override
     {
         auto b = getLocalBounds().reduced (4, 4);
-        auto top = b.removeFromTop (kTopH);
-        header = top.withWidth (juce::jmin (kPillW, top.getWidth())).withHeight (kHeaderH);
-        knobArea = top.withTrimmedLeft (kPillW + 2);
-        {
-            auto k = knobArea;
-            volume->setBounds (k.removeFromLeft (k.getWidth() / 2));
-            pan->setBounds (k);
-        }
+        auto strip = b.removeFromTop (kTopH);
+        meter->setBounds (strip.removeFromRight (kMeterW).reduced (0, 1));
+        strip.removeFromRight (4);
+        auto head = strip.removeFromTop (kHeaderH);
+        header = head.removeFromLeft (juce::jmin (pillWidth(), head.getWidth()));
+        head.removeFromLeft (4);
+        outArea = head;   // the panel puts the bus's output tag here (main: a fixed OUT label)
+        strip.removeFromTop (4);
+        volume->setBounds (strip.removeFromLeft (strip.getWidth() / 2));
+        pan->setBounds (strip);
+        b.removeFromTop (kGap);
         fed = b.removeFromTop (kFedH);
         b.removeFromTop (kGap);
         chipTop = b.getY();
@@ -425,12 +452,25 @@ public:
         }
 
         // Name pill
-        auto pill = header.toFloat().withWidth (juce::jmin ((float) header.getWidth(), main ? 52.0f : 50.0f));
+        auto pill = header.toFloat();
         g.setColour (c.withAlpha (live ? 1.0f : 0.35f));
         g.fillRoundedRectangle (pill, pill.getHeight() * 0.5f);
         g.setColour (juce::Colours::white);
         g.setFont (theme::font (10.5f, true));
         g.drawText (params::busName (bus).toUpperCase(), pill, juce::Justification::centred);
+
+        // Main's output is fixed (the plugin's main pair): a static tag where the buses have their output picker
+        if (main && ! outArea.isEmpty())
+        {
+            auto r = outArea.toFloat().reduced (0.5f, 2.5f);
+            g.setColour (c.withAlpha (0.08f));
+            g.fillRoundedRectangle (r, 6.0f);
+            g.setColour (c.withAlpha (0.35f));
+            g.drawRoundedRectangle (r, 6.0f, 1.0f);
+            g.setColour (theme::textMuted);
+            g.setFont (theme::font (9.5f, true));
+            g.drawFittedText ("OUT", r.toNearestInt().reduced (4, 0), juce::Justification::centred, 1, 0.8f);
+        }
 
         // What feeds it: lane dots
         auto f = fed.toFloat();
@@ -535,19 +575,112 @@ public:
     BusPanel& owner;
     const int bus;
     std::unique_ptr<Knob> volume, pan;
+    std::unique_ptr<LevelMeter> meter;   // the bus's output (after its volume and pan; main: the plugin output)
     juce::TextButton addButton;
     std::vector<std::unique_ptr<Chip>> chips;
-    juce::Rectangle<int> header, fed, knobArea;
+    juce::Rectangle<int> header, fed, outArea;
     int chipTop = 0, dropIndex = -1, lanes = 0;
 };
 
 //==============================================================================
+//==============================================================================
+/** Where a bus goes (busN_out): a tag on the flow line, click for the choices (main, or an output pair). */
+class BusPanel::OutTag final : public juce::Component, public juce::SettableTooltipClient
+{
+public:
+    OutTag (ModerProcessor& p, int b) : processor (p), bus (b)
+    {
+        setMouseCursor (juce::MouseCursor::PointingHandCursor);
+    }
+
+    int choice() const
+    {
+        if (auto* v = processor.state().getRawParameterValue (params::busId (bus, "out")))
+            return juce::jlimit (0, params::busOutputs.size() - 1, juce::roundToInt (v->load()));
+        return 0;
+    }
+
+    /** True when it goes to an output pair the host has switched off (it is then silent). */
+    bool inactive() const { return choice() > 0 && ! processor.outputPairActive (choice() - 1); }
+
+    /** Repaints when what it shows changed. */
+    void update()
+    {
+        const int shown = choice() * 2 + (inactive() ? 1 : 0);
+        if (shown == shownState)
+            return;
+        shownState = shown;
+        const auto name = params::busName (bus);
+        setTooltip (choice() == 0 ? name + " goes into main (after its effects, volume and pan). Click to send it to a plugin output instead."
+                    : inactive() ? name + " is set to plugin output " + params::busOutputs[choice()].fromFirstOccurrenceOf ("Out ", false, false)
+                                     + ", which the host has not enabled, so it is silent. Enable the plugin's extra outputs in the host."
+                                 : name + " goes straight to plugin output " + params::busOutputs[choice()].fromFirstOccurrenceOf ("Out ", false, false)
+                                     + ", skipping main's effects and volume.");
+        repaint();
+    }
+
+    void paint (juce::Graphics& g) override
+    {
+        // An output the host hasn't enabled is a warning (the bus is silent): the whole tag turns red, the tooltip says why
+        const bool off = inactive();
+        const auto c = off ? juce::Colour (0xffe0525f) : busColour (bus);
+        const bool direct = choice() > 0;
+        auto r = getLocalBounds().toFloat().reduced (0.5f);
+        g.setColour (theme::panel);
+        g.fillRoundedRectangle (r, 6.0f);
+        g.setColour (c.withAlpha (off ? 0.2f : direct ? 0.16f : 0.08f));
+        g.fillRoundedRectangle (r, 6.0f);
+        g.setColour (c.withAlpha (off ? 1.0f : 0.6f));
+        g.drawRoundedRectangle (r, 6.0f, off ? 1.5f : 1.0f);
+        g.setColour (direct ? c : theme::textStrong);
+        g.setFont (theme::font (9.5f, true));
+        g.drawFittedText (direct ? params::busOutputs[choice()].toUpperCase() : juce::String ("MAIN"),
+                          getLocalBounds().reduced (2, 0), juce::Justification::centred, 1, 0.8f);
+    }
+
+    void mouseDown (const juce::MouseEvent&) override
+    {
+        juce::PopupMenu menu;   // item id = choice + 1
+        menu.addSectionHeader (params::busName (bus) + " output");
+        menu.addItem (1, "Into main", true, choice() == 0);
+        menu.addSeparator();
+        for (int o = 1; o < params::busOutputs.size(); ++o)
+            menu.addItem (o + 1, "Plugin output " + params::busOutputs[o].fromFirstOccurrenceOf ("Out ", false, false)
+                                     + (processor.outputPairActive (o - 1) ? juce::String() : juce::String ("  (not enabled in host)")),
+                          true, choice() == o);
+        juce::Component::SafePointer<OutTag> safe (this);
+        menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this), [safe] (int id)
+        {
+            if (safe == nullptr || id <= 0)
+                return;
+            if (auto* param = safe->processor.state().getParameter (params::busId (safe->bus, "out")))
+            {
+                param->beginChangeGesture();
+                param->setValueNotifyingHost (param->convertTo0to1 ((float) (id - 1)));
+                param->endChangeGesture();
+            }
+            safe->update();
+            if (auto* panel = safe->findParentComponentOfClass<BusPanel>())
+                panel->repaint();
+        });
+    }
+
+    ModerProcessor& processor;
+    const int bus;
+    int shownState = -1;
+};
+
 BusPanel::BusPanel (ModerProcessor& p) : processor (p)
 {
     for (int b = 0; b < params::kNumFxBuses; ++b)
     {
         columns[(size_t) b] = std::make_unique<Column> (*this, b);
         addAndMakeVisible (*columns[(size_t) b]);
+    }
+    for (int b = 0; b < params::kNumBuses; ++b)
+    {
+        outTags[(size_t) b] = std::make_unique<OutTag> (p, b);
+        addAndMakeVisible (*outTags[(size_t) b]);
     }
     closeButton.setButtonText (juce::String::fromUTF8 ("\xc3\x97  CLOSE"));
     closeButton.setTooltip ("Close the editor");
@@ -575,6 +708,22 @@ bool BusPanel::anyActive (ModerProcessor& p)
             if (p.busFxOn (b, s))
                 return true;
     return false;
+}
+
+void BusPanel::timerCallback()
+{
+    refresh();
+    int routing = 0;   // the tags' state: repaint the flow line when it changed (automation, presets, host layout)
+    for (auto& t : outTags)
+    {
+        t->update();
+        routing = routing * 16 + t->shownState;
+    }
+    if (routing != shownRouting)
+    {
+        shownRouting = routing;
+        repaint();
+    }
 }
 
 void BusPanel::refresh()
@@ -711,34 +860,6 @@ void BusPanel::paint (juce::Graphics& g)
     g.drawText ("Global effects after all voices. Route a lane to a bus with its OUT tag. + adds an effect, drag to reorder or move between buses.",
                 hintArea, juce::Justification::centredLeft);
 
-    // Signal flow: buses 1..3 run into main
-    if (! flowArea.isEmpty() && columns[0] != nullptr)
-    {
-        const float y = (float) flowArea.getCentreY();
-        const auto& mainCol = columns[(size_t) params::kMainBus]->getBounds();
-        const float mainX = (float) mainCol.getCentreX();
-        const float x0 = (float) columns[0]->getBounds().getCentreX();
-        g.setColour (theme::textMuted.withAlpha (0.35f));
-        g.drawLine (x0, y, mainX, y, 1.2f);
-        for (int b = 0; b < params::kNumBuses; ++b)
-        {
-            const auto cb = columns[(size_t) b]->getBounds();
-            const float x = (float) cb.getCentreX();
-            g.setColour (busColour (b).withAlpha (0.7f));
-            g.drawLine (x, (float) flowArea.getY(), x, y, 1.6f);
-            g.fillEllipse (juce::Rectangle<float> (7.0f, 7.0f).withCentre ({ x, y }));
-        }
-        juce::Path arrow;
-        arrow.addTriangle (mainX - 5.0f, (float) flowArea.getY() + 5.0f, mainX + 5.0f, (float) flowArea.getY() + 5.0f,
-                           mainX, (float) flowArea.getY() - 1.0f);
-        g.setColour (busColour (params::kMainBus).withAlpha (0.7f));
-        g.drawLine (mainX, y, mainX, (float) flowArea.getY() + 4.0f, 1.6f);
-        g.fillPath (arrow);
-        g.setColour (theme::textMuted);
-        g.setFont (theme::font (9.5f, true));
-        const float midX = ((float) columns[(size_t) params::kNumBuses - 1]->getBounds().getCentreX() + mainX) * 0.5f;
-        g.drawText ("INTO MAIN", juce::Rectangle<float> (midX - 40.0f, y - 13.0f, 80.0f, 11.0f), juce::Justification::centred);
-    }
 
     if (selected >= 0 && editor != nullptr)
     {
@@ -763,12 +884,13 @@ void BusPanel::resized()
     hintArea = b.removeFromTop (16).withTrimmedLeft (4);
     b.removeFromTop (6);
 
-    // Room for the longest chain (at least four effects), leaving the editor some space
-    int rows = 5;
+    // Room for the longest chain (at least three effects + add slot), leaving the editor
+    // enough height for its knob row plus the wrapped description text
+    int rows = 4;
     for (auto& c : columns)
         rows = juce::jmax (rows, (int) c->chips.size() + 1);
     const int fixed = Column::heightFor (0, 0);
-    const int room = juce::jmax (b.getHeight() - 44 - 150, Column::heightFor (5, Column::kChipH + Column::kGap)) - fixed;
+    const int room = juce::jmax (b.getHeight() - 44 - 190, Column::heightFor (4, Column::kChipH + Column::kGap)) - fixed;
     const int rowPitch = juce::jlimit (16 + Column::kGap, Column::kChipH + Column::kGap, room / rows);
     for (auto& c : columns)
         c->pitch = rowPitch;
@@ -778,8 +900,12 @@ void BusPanel::resized()
     const int colW = (gridArea.getWidth() - gap * (params::kNumFxBuses - 1)) / params::kNumFxBuses;
     for (int c = 0; c < params::kNumFxBuses; ++c)
         columns[(size_t) c]->setBounds (gridArea.getX() + c * (colW + gap), gridArea.getY(), colW, gridH);
-    b.removeFromTop (4);
-    flowArea = b.removeFromTop (28);
+    // Each bus's output tag sits in its column's header row, right of the name
+    for (int t = 0; t < params::kNumBuses; ++t)
+    {
+        auto& col = *columns[(size_t) t];
+        outTags[(size_t) t]->setBounds (col.outArea.translated (col.getX(), col.getY()).reduced (0, 2));
+    }
     b.removeFromTop (12);
 
     editorWell = b;

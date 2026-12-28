@@ -1,0 +1,75 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<ModerPatch name="Tape Piano" category="Keys" version="1">
+  <Description>The reel-to-reel tape piano, a little room. Honest piano for sketches.</Description>
+  <MODER osc1_s1_multisample_path="@presets/Multisamples/Reel to Reel Tape Piano/Reel to Reel Tape Piano Stable.sfz"
+         patch_name="Tape Piano" patch_category="Keys">
+    <PARAM id="env1_attack" value="0.9999998807907104"/>
+    <PARAM id="env1_decay" value="3000.00048828125"/>
+    <PARAM id="env1_release" value="400.0"/>
+    <PARAM id="env1_sustain" value="1.0"/>
+    <PARAM id="osc1_s1_send1" value="1.0"/>
+    <PARAM id="osc1_s1_type" value="7.0"/>
+    <PARAM id="osc1_s2_send1" value="1.0"/>
+    <PARAM id="osc1_s3_send1" value="1.0"/>
+    <PARAM id="osc1_s4_send1" value="1.0"/>
+    <PARAM id="osc1_s5_send1" value="1.0"/>
+    <PARAM id="osc2_s1_send1" value="1.0"/>
+    <PARAM id="osc2_s2_send1" value="1.0"/>
+    <PARAM id="osc2_s3_send1" value="1.0"/>
+    <PARAM id="osc2_s4_send1" value="1.0"/>
+    <PARAM id="osc2_s5_send1" value="1.0"/>
+    <PARAM id="voice_lane1_volume" value="1.0"/>
+    <PARAM id="voice_lane2_volume" value="0.5569999814033508"/>
+    <PARAM id="voice_lane3_volume" value="0.5569999814033508"/>
+    <PARAM id="voice_lane4_volume" value="0.5569999814033508"/>
+    <ZONEMAP slot="0" name="Reel to Reel Tape Piano Stable" warnings="ignored: ampeg_attack&#10;ignored: ampeg_release">
+      <SAMPLE path="@presets/Multisamples/Reel to Reel Tape Piano/PianoTk2Stable-21.flac"
+              start="0" end="-1" loop="0" loopStart="0" loopEnd="-1" crossfade="0.0"/>
+      <SAMPLE path="@presets/Multisamples/Reel to Reel Tape Piano/PianoTk2Stable-33.flac"
+              start="0" end="-1" loop="0" loopStart="0" loopEnd="-1" crossfade="0.0"/>
+      <SAMPLE path="@presets/Multisamples/Reel to Reel Tape Piano/PianoTk2Stable-45.flac"
+              start="0" end="-1" loop="0" loopStart="0" loopEnd="-1" crossfade="0.0"/>
+      <SAMPLE path="@presets/Multisamples/Reel to Reel Tape Piano/PianoTk2Stable-57.flac"
+              start="0" end="-1" loop="0" loopStart="0" loopEnd="-1" crossfade="0.0"/>
+      <SAMPLE path="@presets/Multisamples/Reel to Reel Tape Piano/PianoTk2Stable-69.flac"
+              start="0" end="-1" loop="0" loopStart="0" loopEnd="-1" crossfade="0.0"/>
+      <SAMPLE path="@presets/Multisamples/Reel to Reel Tape Piano/PianoTk2Stable-77.flac"
+              start="0" end="-1" loop="0" loopStart="0" loopEnd="-1" crossfade="0.0"/>
+      <SAMPLE path="@presets/Multisamples/Reel to Reel Tape Piano/PianoTk2Stable-89.flac"
+              start="0" end="-1" loop="0" loopStart="0" loopEnd="-1" crossfade="0.0"/>
+      <SAMPLE path="@presets/Multisamples/Reel to Reel Tape Piano/PianoTk2Stable-96.flac"
+              start="0" end="-1" loop="0" loopStart="0" loopEnd="-1" crossfade="0.0"/>
+      <ZONE sample="0" keyLo="21" keyHi="21" velLo="1" velHi="127" root="21"
+            keyTrack="1.0" tune="0.0" gain="12.04100036621094" pan="0.4000000059604645"
+            velTrack="0.0"/>
+      <ZONE sample="1" keyLo="21" keyHi="33" velLo="1" velHi="127" root="33"
+            keyTrack="1.0" tune="0.0" gain="12.04100036621094" pan="0.4000000059604645"
+            velTrack="0.0"/>
+      <ZONE sample="2" keyLo="21" keyHi="45" velLo="1" velHi="127" root="45"
+            keyTrack="1.0" tune="0.0" gain="12.04100036621094" pan="0.4000000059604645"
+            velTrack="0.0"/>
+      <ZONE sample="3" keyLo="46" keyHi="57" velLo="1" velHi="127" root="57"
+            keyTrack="1.0" tune="0.0" gain="12.04100036621094" pan="0.4000000059604645"
+            velTrack="0.0"/>
+      <ZONE sample="4" keyLo="58" keyHi="69" velLo="1" velHi="127" root="69"
+            keyTrack="1.0" tune="0.0" gain="12.04100036621094" pan="0.4000000059604645"
+            velTrack="0.0"/>
+      <ZONE sample="5" keyLo="70" keyHi="77" velLo="1" velHi="127" root="77"
+            keyTrack="1.0" tune="0.0" gain="12.04100036621094" pan="0.4000000059604645"
+            velTrack="0.0"/>
+      <ZONE sample="6" keyLo="78" keyHi="89" velLo="1" velHi="127" root="89"
+            keyTrack="1.0" tune="0.0" gain="12.04100036621094" pan="0.4000000059604645"
+            velTrack="0.0"/>
+      <ZONE sample="7" keyLo="90" keyHi="108" velLo="1" velHi="127" root="96"
+            keyTrack="1.0" tune="0.0" gain="12.04100036621094" pan="0.4000000059604645"
+            velTrack="0.0"/>
+    </ZONEMAP>
+    <BUSFX>
+      <SLOT pool="0" bus="3" order="0" type="1.0" on="1.0" mode="2.0" mix="0.1800000071525574"
+            p1="0.449999988079071" p2="0.6000000238418579" p3="0.2000000029802322"
+            p4="1.0" p5="0.800000011920929" p6="0.0" p7="0.0" p8="0.0" p9="0.0"
+            p10="0.0" p11="0.0"/>
+    </BUSFX>
+  </MODER>
+</ModerPatch>

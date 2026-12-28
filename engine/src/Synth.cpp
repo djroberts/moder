@@ -28,13 +28,13 @@ void Voice::prepare(double sampleRate, int maxBlockSize) {
         osc_[o].setSpectralPool(&spectral_);
         osc_[o].setWaveChainPool(&chains_);
         osc_[o].setGranularPool(&grains_);
-        oscPath_[o].prepare(sampleRate, block, combs_);
+        osc_[o].setPhysicalPool(&phys_);
     }
     voicePath_.prepare(sampleRate, block, combs_);
     env_.prepare(sampleRate);
     for (auto& e : modEnv_)
         e.prepare(sampleRate);
-    for (auto* b : {&bufferL_, &bufferR_, &oscL_, &oscR_})
+    for (auto* b : {&bufferL_, &bufferR_})
         b->assign(static_cast<size_t>(block), 0.0f);
     for (auto& b : envBuf_)
         b.assign(static_cast<size_t>(block), 0.0f);
@@ -82,8 +82,6 @@ void Voice::start(int note, float velocity, std::uint64_t age, bool resetPhase, 
         for (auto& o : osc_)
             o.resetPhase();
         if (fresh) { // a fresh voice: no ringing left over from the previous note
-            for (auto& path : oscPath_)
-                path.reset();
             voicePath_.reset();
         }
     } else {
@@ -159,8 +157,7 @@ InsertParameters& Voice::insertCopy(int path, int insert, const SynthParameters&
     auto& copy = insertCopy_[static_cast<size_t>(path)][static_cast<size_t>(insert)];
     auto& copied = insertCopied_[static_cast<size_t>(path)];
     if ((copied >> insert & 1u) == 0) {
-        const auto& pp = path < kNumOscillators ? p.osc[static_cast<size_t>(path)].path : p.voicePath;
-        copy = pp.inserts[static_cast<size_t>(insert)];
+        copy = p.voicePath.inserts[static_cast<size_t>(insert)];
         copied |= 1u << insert;
         pathOv_[static_cast<size_t>(path)].inserts[static_cast<size_t>(insert)] = &copy;
     }
@@ -185,7 +182,6 @@ void Voice::applyTarget(int t, const ModTarget& target, float offset, const Voic
         pitchMod_[a] += std::clamp(offset * (scale.max - scale.min), -96.0f, 96.0f);
         return;
     case ModParam::OscFine: pitchMod_[a] += (mod(params.osc[a].fineCents) - params.osc[a].fineCents) / 100.0f; return;
-    case ModParam::OscLevel: ramp(chunk.levelEnd[a], levelStart_[a], levelEnd_[a]); return;
     default: break;
     }
 
@@ -218,6 +214,11 @@ void Voice::applyTarget(int t, const ModTarget& target, float offset, const Voic
         // (the ring accumulator's rate: a step per chunk, no click (it only moves a phase increment))
         case ModParam::SlotVcoRing: r.vcoRingSemis = mod(r.vcoRingSemis); break;
         case ModParam::SlotVcoRingHz: r.vcoRingHz = mod(r.vcoRingHz); break;
+        case ModParam::SlotPhysDecay: r.phys.decay = mod(r.phys.decay); break;
+        case ModParam::SlotPhysTone: r.phys.tone = mod(r.phys.tone); break;
+        case ModParam::SlotPhysPosition: r.phys.position = mod(r.phys.position); break;
+        case ModParam::SlotPhysMaterial: r.phys.material = mod(r.phys.material); break;
+        case ModParam::SlotPhysForce: r.phys.force = mod(r.phys.force); break;
         case ModParam::SlotFmLevel1:
         case ModParam::SlotFmLevel2:
         case ModParam::SlotFmLevel3:
@@ -234,7 +235,7 @@ void Voice::applyTarget(int t, const ModTarget& target, float offset, const Voic
     }
 
     if (isPathParam(target.param)) {
-        const auto& pp = a < kNumOscillators ? params.osc[a].path : params.voicePath;
+        const auto& pp = params.voicePath;
         auto& ov = pathOv_[a];
         if (target.param == ModParam::LaneVolume) { // (the path ramps lane gains per block)
             ov.volume[b] = mod(pp.lanes[b].volume);
@@ -335,6 +336,10 @@ void Voice::modulate(int n, const VoiceChunk& chunk) noexcept {
         src[static_cast<size_t>(envelopeModSource(static_cast<int>(e) + 1))] =
             modEnv_[e].level() * std::clamp(envAmount_[e + 1], 0.0f, 1.0f);
     for (size_t l = 0; l < lfo_.size(); ++l) {
+        if (params.lfo[l].global) { // one for the whole synth: the synth ran it for this block
+            src[static_cast<size_t>(lfoModSource(static_cast<int>(l)))] = chunk.globalLfo[l];
+            continue;
+        }
         const auto& ls = lfoParams_[l];
         if (ls.trigger == LfoTrigger::Free)
             lfo_[l].setPhase(chunk.freePhase[l]);
@@ -384,6 +389,8 @@ void Voice::modulate(int n, const VoiceChunk& chunk) noexcept {
     src[static_cast<size_t>(ModSource::ModWheel)] = chunk.modWheel;
     src[static_cast<size_t>(ModSource::Aftertouch)] = chunk.aftertouch;
     src[static_cast<size_t>(ModSource::Random)] = random_;
+    for (int m = 0; m < kNumMacros; ++m)
+        src[static_cast<size_t>(macroModSource(m))] = std::clamp(params.macros[static_cast<size_t>(m)], 0.0f, 1.0f);
     // Arp sequencers: a step opens this voice unless the arp picked another key; while it does, the voice takes
     // the step's transposition (plus its arp octave)
     for (int q = 0; q < kNumArpSeqs; ++q) {
@@ -410,8 +417,6 @@ void Voice::modulate(int n, const VoiceChunk& chunk) noexcept {
 
     // Start from the unmodulated values
     pitchMod_.fill(0.0f);
-    levelStart_ = chunk.levelStart;
-    levelEnd_ = chunk.levelEnd;
     insertCopied_.fill(0);
     for (auto& ov : pathOv_)
         ov = {};
@@ -435,12 +440,7 @@ void Voice::modulate(int n, const VoiceChunk& chunk) noexcept {
             envTrig[target.a] = envTrig[target.a] || gateTrig[static_cast<size_t>(route.source)];
             continue;
         }
-        float v = src[static_cast<size_t>(route.source)];
-        const bool natural = sourceIsBipolar(route.source, params);
-        if (route.bipolar && !natural)
-            v = 2.0f * v - 1.0f;
-        else if (!route.bipolar && natural)
-            v = 0.5f * v + 0.5f;
+        const float v = routeSourceValue(src[static_cast<size_t>(route.source)], route.source, route.bipolar, params);
         targetSum_[static_cast<size_t>(route.target)] += v * route.amount;
     }
     for (int t = 0; t < plan.numTargets; ++t)
@@ -489,8 +489,6 @@ void Voice::render(float* left, float* right, int n, const VoiceChunk& chunk, fl
         modulate(n, chunk);
     } else {
         plan_ = chunk.mod;
-        levelStart_ = chunk.levelStart;
-        levelEnd_ = chunk.levelEnd;
         pitchMod_.fill(0.0f);
         env_.setParameters(params.env1);
         envAmount_ = params.envAmount;
@@ -516,8 +514,7 @@ void Voice::render(float* left, float* right, int n, const VoiceChunk& chunk, fl
     }
     ampPrimed_ = true;
 
-    // Slots -> oscillator lanes -> oscillator path -> voice lanes -> voice path
-    const float invN = 1.0f / static_cast<float>(n);
+    // Slots -> (their oscillator's amp envelope) -> voice lanes -> voice path
     for (int l = 0; l < kNumLanes; ++l) {
         std::fill_n(voiceLaneLp_[static_cast<size_t>(l)], n, 0.0f);
         std::fill_n(voiceLaneRp_[static_cast<size_t>(l)], n, 0.0f);
@@ -537,30 +534,28 @@ void Voice::render(float* left, float* right, int n, const VoiceChunk& chunk, fl
         const bool slotsModulated = modulated && chunk.mod->oscSlots[o];
         const double pitch = pitch_ + op.pitchOffsetSemitones() + static_cast<double>(pitchMod_[o]);
         osc_[o].setFrequency(noteToHz(pitch));
+        const float* amp = op.ampEnv >= 0 && op.ampEnv < kNumEnvelopes ? envBuf_[static_cast<size_t>(op.ampEnv)].data() : nullptr;
+        if (amp == nullptr) { // no envelope: the slots go straight into the voice lanes
+            voiceFed |= osc_[o].renderLanes(voiceLaneLp_.data(), voiceLaneRp_.data(), n, slotsModulated ? slotRamps_[o] : *chunk.slots[o]);
+            continue;
+        }
         for (int l = 0; l < kNumLanes; ++l) {
             std::fill_n(oscLaneLp_[static_cast<size_t>(l)], n, 0.0f);
             std::fill_n(oscLaneRp_[static_cast<size_t>(l)], n, 0.0f);
         }
-        std::fill_n(oscL_.begin(), n, 0.0f);
-        std::fill_n(oscR_.begin(), n, 0.0f);
         const unsigned fed = osc_[o].renderLanes(oscLaneLp_.data(), oscLaneRp_.data(), n, slotsModulated ? slotRamps_[o] : *chunk.slots[o]);
-        oscPath_[o].process(op.path, (*chunk.curves)[o], oscLaneLp_.data(), oscLaneRp_.data(), fed, oscL_.data(), oscR_.data(), n,
-                            static_cast<float>(pitch), modulated && chunk.mod->paths[o] ? &pathOv_[o] : nullptr);
-
-        const unsigned to = op.lanes & kAllLanes;
-        voiceFed |= fed != 0 ? to : 0u;
-        const float l0 = levelStart_[o], dl = (levelEnd_[o] - l0) * invN;
-        const float* amp = op.ampEnv >= 0 && op.ampEnv < kNumEnvelopes ? envBuf_[static_cast<size_t>(op.ampEnv)].data() : nullptr;
+        voiceFed |= fed;
         for (int l = 0; l < kNumLanes; ++l) {
-            if ((to >> l & 1u) == 0)
+            if ((fed >> l & 1u) == 0)
                 continue;
-            float* laneL = voiceLaneLp_[static_cast<size_t>(l)];
-            float* laneR = voiceLaneRp_[static_cast<size_t>(l)];
-            const float send = op.laneGain[static_cast<size_t>(l)];
+            const auto ls = static_cast<size_t>(l);
+            float* laneL = voiceLaneLp_[ls];
+            float* laneR = voiceLaneRp_[ls];
+            const float* srcL = oscLaneLp_[ls];
+            const float* srcR = oscLaneRp_[ls];
             for (int i = 0; i < n; ++i) {
-                const float g = (l0 + dl * static_cast<float>(i)) * send * (amp != nullptr ? amp[i] : 1.0f);
-                laneL[i] += oscL_[static_cast<size_t>(i)] * g;
-                laneR[i] += oscR_[static_cast<size_t>(i)] * g;
+                laneL[i] += srcL[i] * amp[i];
+                laneR[i] += srcR[i] * amp[i];
             }
         }
     }
@@ -617,7 +612,6 @@ Synth::Synth() : voices_(kMaxVoices) {
 
 void Synth::snapSmoothing() noexcept {
     for (size_t o = 0; o < slotSmooth_.size(); ++o) {
-        oscLevel_[o] = params_.osc[o].level;
         for (size_t s = 0; s < slotSmooth_[o].size(); ++s) {
             const auto& slot = params_.osc[o].slots[s];
             auto& sm = slotSmooth_[o][s];
@@ -657,7 +651,116 @@ void Synth::prepare(double sampleRate, int maxBlockSize) {
     freePhase_.fill(0.0);
     modSeqFreePhase_.fill(0.0);
     envSeqFreePos_.fill(0.0);
+    for (size_t l = 0; l < globalLfo_.size(); ++l)
+        globalLfo_[l].prepare(sampleRate, 0x9e3779b9u + static_cast<std::uint32_t>(l) * 7919u);
+    globalLfoParams_ = params_.lfo;
+    globalLfoRateMul_.fill(1.0f);
+    globalSum_.fill(0.0f);
+    // A frame per control block: a block's own chunks, plus one more per MIDI event splitting it (up to 128)
+    maxFrames_ = std::max(1, maxBlockSize) / kControlBlock + 2 + 128;
+    frameSums_.assign(static_cast<size_t>(maxFrames_) * kMaxModRoutes, 0.0f);
+    frameStart_.assign(static_cast<size_t>(maxFrames_), 0);
+    frames_ = 0;
     reset();
+}
+
+float Synth::globalOffsetAt(int target, int sample) const noexcept {
+    if (target < 0 || target >= kMaxModRoutes)
+        return 0.0f;
+    if (frames_ == 0)
+        return globalSum_[static_cast<size_t>(target)];
+    // The last frame starting at or before the sample
+    const auto end = frameStart_.begin() + frames_;
+    auto it = std::upper_bound(frameStart_.begin(), end, sample);
+    const auto f = static_cast<size_t>(std::max<std::ptrdiff_t>(0, (it - frameStart_.begin()) - 1));
+    return frameSums_[f * kMaxModRoutes + static_cast<size_t>(target)];
+}
+
+float Synth::globalModOffset(int route) const noexcept {
+    if (!routeIsGlobal(route))
+        return 0.0f;
+    const auto& r = plan_.globalRoutes[static_cast<size_t>(plan_.globalRouteOfInput[static_cast<size_t>(route)])];
+    return globalSum_[static_cast<size_t>(r.target)];
+}
+
+void Synth::triggerGlobalLfos(bool keyWasDown) noexcept {
+    // Legato (Mono / Legato with a key already down) carries on, as those voices do
+    const bool legato = keyWasDown && params_.voiceMode != VoiceMode::Poly;
+    for (size_t l = 0; l < globalLfo_.size(); ++l) {
+        const auto& ls = params_.lfo[l];
+        if (!ls.global)
+            continue;
+        if (ls.trigger == LfoTrigger::Free) {
+            if (!keyWasDown)
+                globalLfo_[l].restartDelay();
+        } else if (!legato) {
+            globalLfo_[l].trigger(0.0);
+        }
+    }
+}
+
+void Synth::modulateGlobal(int n, int startSample, VoiceChunk& chunk) noexcept {
+    const auto& p = params_;
+    std::array<float, static_cast<size_t>(ModSource::Count)> src{};
+    for (size_t l = 0; l < globalLfo_.size(); ++l) {
+        if (!p.lfo[l].global) {
+            chunk.globalLfo[l] = 0.0f;
+            continue;
+        }
+        auto ls = globalLfoParams_[l];
+        if (ls.trigger == LfoTrigger::Free)
+            globalLfo_[l].setPhase(chunk.freePhase[l]);
+        const double rate = lfoRateHz(ls, p.bpm) * static_cast<double>(globalLfoRateMul_[l]);
+        chunk.globalLfo[l] = globalLfo_[l].process(ls, rate, n);
+        src[static_cast<size_t>(lfoModSource(static_cast<int>(l)))] = chunk.globalLfo[l];
+    }
+    globalLfoParams_ = p.lfo;
+    globalLfoRateMul_.fill(1.0f);
+
+    const auto& plan = plan_;
+    if (plan.numGlobalRoutes == 0) {
+        globalSum_.fill(0.0f);
+    } else {
+        for (size_t q = 0; q < p.modSeq.size(); ++q)
+            if (p.modSeq[q].trigger == ModSeqTrigger::Free)
+                src[static_cast<size_t>(modSeqSource(static_cast<int>(q)))] = modSeqValueAt(p.modSeq[q], chunk.modSeqFreePhase[q]);
+        for (size_t q = 0; q < p.envSeq.size(); ++q)
+            if (p.envSeq[q].trigger == ModSeqTrigger::Free)
+                src[static_cast<size_t>(envSeqModSource(static_cast<int>(q)))] =
+                    envSeqValueAt(p.envSeq[q], envSeqWrap(p.envSeq[q], chunk.envSeqFreePos[q]));
+        for (int q = 0; q < kNumArpSeqs; ++q)
+            src[static_cast<size_t>(arpSeqModSource(q))] =
+                static_cast<float>(chunk.arpSeq[static_cast<size_t>(q)].semitones) / static_cast<float>(kArpSeqRange);
+        src[static_cast<size_t>(ModSource::ModWheel)] = chunk.modWheel;
+        src[static_cast<size_t>(ModSource::Aftertouch)] = chunk.aftertouch;
+        for (int m = 0; m < kNumMacros; ++m)
+            src[static_cast<size_t>(macroModSource(m))] = std::clamp(p.macros[static_cast<size_t>(m)], 0.0f, 1.0f);
+
+        std::fill_n(globalSum_.begin(), plan.numGlobalTargets, 0.0f);
+        for (int r = 0; r < plan.numGlobalRoutes; ++r) {
+            const auto& route = plan.globalRoutes[static_cast<size_t>(r)];
+            globalSum_[static_cast<size_t>(route.target)] +=
+                routeSourceValue(src[static_cast<size_t>(route.source)], route.source, route.bipolar, p) * route.amount;
+        }
+        // A global LFO's rate / amount: read by the next block (as the voices' own LFOs)
+        for (int t = 0; t < plan.numGlobalTargets; ++t) {
+            const auto& target = plan.globalTargets[static_cast<size_t>(t)];
+            const float offset = globalSum_[static_cast<size_t>(t)];
+            const ModScale scale = modScale(target.param);
+            if (target.param == ModParam::LfoRate)
+                globalLfoRateMul_[target.a] = std::exp(offset * std::log(scale.max / scale.min));
+            else if (target.param == ModParam::LfoAmount)
+                globalLfoParams_[target.a].amount = scale.fromNorm(scale.toNorm(globalLfoParams_[target.a].amount) + offset);
+        }
+    }
+
+    // This block's frame (when full, the last frame takes the newest values)
+    if (maxFrames_ > 0) {
+        const int f = std::min(frames_, maxFrames_ - 1);
+        frameStart_[static_cast<size_t>(f)] = f == frames_ ? startSample : frameStart_[static_cast<size_t>(f)];
+        std::copy_n(globalSum_.begin(), kMaxModRoutes, frameSums_.begin() + static_cast<std::ptrdiff_t>(f) * kMaxModRoutes);
+        frames_ = f + 1;
+    }
 }
 
 void Synth::reset() noexcept {
@@ -673,7 +776,7 @@ void Synth::reset() noexcept {
 
 void Synth::updateCurveTables() noexcept {
     for (int path = 0; path < kNumPaths; ++path) {
-        const auto& pp = path < kNumOscillators ? params_.osc[static_cast<size_t>(path)].path : params_.voicePath;
+        const auto& pp = params_.voicePath;
         for (int k = 0; k < kInsertsPerPath; ++k) {
                 const auto idx = static_cast<size_t>(k);
                 const auto& curve = pp.inserts[idx].curve;
@@ -697,22 +800,33 @@ void Synth::buildModPlan() noexcept {
     auto& plan = plan_;
     plan = ModPlan{};
     plan.routeOfInput.fill(-1);
+    plan.globalRouteOfInput.fill(-1);
     const int count = std::clamp(params_.mod.count, 0, kMaxModRoutes);
     for (int i = 0; i < count; ++i) {
         const auto& in = params_.mod.routes[static_cast<size_t>(i)];
         const auto& t = in.target;
         if (in.source <= ModSource::None || in.source >= ModSource::Count || !t.valid())
             continue;
-        // the address must exist
+        // the address must exist (the host checks its own global ones)
         const bool ok = isOscParam(t.param) ? t.a < kNumOscillators
                         : isSlotParam(t.param) ? t.a < kNumOscillators && t.b < kNumGeneratorSlots
                         : isInsertParam(t.param) ? t.a < kNumPaths && t.b < kInsertsPerPath
                         : isLaneParam(t.param) ? t.a < kNumPaths && t.b < kNumLanes
                         : isEnvParam(t.param) ? t.a < kNumEnvelopes
                         : isLfoParam(t.param) ? t.a < kNumLfos
-                                              : false;
-        if (!ok)
+                                              : isGlobalParam(t.param);
+        if (!ok || !modRouteWorks(in.source, t, params_))
             continue;
+        if (isGlobalParam(t.param) || (isLfoParam(t.param) && params_.lfo[t.a].global)) {
+            int target = 0;
+            while (target < plan.numGlobalTargets && !(plan.globalTargets[static_cast<size_t>(target)] == t))
+                ++target;
+            if (target == plan.numGlobalTargets)
+                plan.globalTargets[static_cast<size_t>(plan.numGlobalTargets++)] = t;
+            plan.globalRouteOfInput[static_cast<size_t>(i)] = plan.numGlobalRoutes;
+            plan.globalRoutes[static_cast<size_t>(plan.numGlobalRoutes++)] = {in.source, std::clamp(in.amount, -1.0f, 1.0f), in.bipolar, target};
+            continue;
+        }
         int target = 0;
         while (target < plan.numTargets && !(plan.targets[static_cast<size_t>(target)] == t))
             ++target;
@@ -725,8 +839,6 @@ void Synth::buildModPlan() noexcept {
             plan.oscSlots[t.a] = true;
             if (t.param == ModParam::SlotLevel)
                 plan.slotLevels[t.a] = static_cast<std::uint8_t>(plan.slotLevels[t.a] | (1 << t.b));
-        } else if (t.param == ModParam::OscLevel) {
-            plan.oscLevel[t.a] = true;
         } else if (isPathParam(t.param)) {
             plan.paths[t.a] = true;
         } else if (t.param == ModParam::EnvGate) {
@@ -812,6 +924,7 @@ void Synth::updateArpVoice(VoiceChunk& chunk) noexcept {
 
 void Synth::noteOn(int note, float velocity) noexcept {
     note = std::clamp(note, 0, 127);
+    triggerGlobalLfos(pressedCount_ > 0);
     latchNote(note);
     if (!pressed_[static_cast<size_t>(note)]) {
         pressed_[static_cast<size_t>(note)] = true;
@@ -907,7 +1020,7 @@ void Synth::render(float* const* channels, int numChannels, int startSample, int
                 std::fill_n(busScratchR_[b].begin(), n, 0.0f);
             }
 
-        // Slot level / pan / index / phase / width / warp and oscillator level: exponential smoothing
+        // Slot level / pan / index / phase / width / warp exponential smoothing
         // evaluated per chunk, applied as a linear ramp.
         VoiceChunk chunk;
         chunk.params = &params_;
@@ -948,6 +1061,7 @@ void Synth::render(float* const* channels, int numChannels, int startSample, int
             chunk.envSeqFreePos[q] = envSeqFreePos_[q];
             envSeqFreePos_[q] += envSeqUnitsPerSecond(es, params_.bpm) * static_cast<double>(n) / sampleRate_;
         }
+        modulateGlobal(n, startSample, chunk); // global LFOs and routes (the voices read the LFOs)
         if (playing_)
             ppq_ += static_cast<double>(n) / sampleRate_ * params_.bpm / 60.0;
         const float k = std::pow(slotSmoothCoef_, static_cast<float>(n));
@@ -1009,6 +1123,9 @@ void Synth::render(float* const* channels, int numChannels, int startSample, int
                 r.vco64 = slot.vco64 ? &slot.vco64Settings : nullptr;
                 r.vcoRingSemis = slot.vco64Settings.ringSemis;
                 r.vcoRingHz = slot.vco64Settings.ringHz;
+                r.physical = slot.physical ? &slot.physicalSettings : nullptr;
+                r.phys = {slot.physicalSettings.decay, slot.physicalSettings.tone, slot.physicalSettings.position,
+                          slot.physicalSettings.material, slot.physicalSettings.force};
                 r.multisample = slot.multisample;
                 r.playheads = slot.playheads;
                 r.spectral = slot.spectral;
@@ -1028,11 +1145,7 @@ void Synth::render(float* const* channels, int numChannels, int startSample, int
                 sounding = sounding || slotSounds(r) || levelModulated;
             }
             chunk.slots[o] = &ramps;
-            chunk.levelStart[o] = oscLevel_[o];
-            chunk.levelEnd[o] = oscLevel_[o] = op.level + (oscLevel_[o] - op.level) * k;
-            if (std::abs(oscLevel_[o] - op.level) < 1.0e-6f)
-                chunk.levelEnd[o] = oscLevel_[o] = op.level; // settle (a muted oscillator stops costing anything)
-            chunk.oscActive[o] = !op.muted && sounding && (chunk.levelStart[o] > 0.0f || chunk.levelEnd[o] > 0.0f || plan_.oscLevel[o]);
+            chunk.oscActive[o] = !op.muted && sounding;
         }
 
         for (auto& v : voices_)

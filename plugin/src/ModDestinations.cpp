@@ -34,7 +34,6 @@ Registry build() {
         r.byKnob[oscId(o, "octave")] = r.byId[oscPitchId(o)]; // the coarse knobs drop onto Pitch
         r.byKnob[oscId(o, "semi")] = r.byId[oscPitchId(o)];
         add(oscId(o, "fine"), osc, osc, "Fine", P::OscFine, o - 1);
-        add(oscId(o, "level"), osc, osc, "Level", P::OscLevel, o - 1);
         for (int s = 0; s < kSlotsPerOsc; ++s) {
             const juce::String slot = "Slot " + juce::String(s + 1);
             const juce::String menu = osc + "/" + slot, group = osc + " " + slot;
@@ -55,6 +54,11 @@ Registry build() {
             add(slotId(o, s, "fm_feedback"), menu, group, "FM Feedback", P::SlotFmFeedback, a, s);
             add(slotId(o, s, "vco64_ring_semis"), menu, group, "SID Ring Pitch", P::SlotVcoRing, a, s);
             add(slotId(o, s, "vco64_ring_hz"), menu, group, "SID Ring Freq", P::SlotVcoRingHz, a, s);
+            add(slotId(o, s, "phys_decay"), menu, group, "Phys Decay", P::SlotPhysDecay, a, s);
+            add(slotId(o, s, "phys_tone"), menu, group, "Phys Tone", P::SlotPhysTone, a, s);
+            add(slotId(o, s, "phys_position"), menu, group, "Phys Position", P::SlotPhysPosition, a, s);
+            add(slotId(o, s, "phys_material"), menu, group, "Phys Material", P::SlotPhysMaterial, a, s);
+            add(slotId(o, s, "phys_force"), menu, group, "Phys Force", P::SlotPhysForce, a, s);
             for (int k = 0; k < kNumFmOps; ++k)
                 add(fmOpId(slotKey(o, s), k, "level"), menu, group, "FM Op " + juce::String(k + 1) + " Level",
                     static_cast<P>(static_cast<int>(P::SlotFmLevel1) + k), a, s);
@@ -62,8 +66,8 @@ Registry build() {
     }
 
     for (int path = 0; path < kNumPaths; ++path) {
-        const juce::String owner = path == kVoicePath ? juce::String("Voice Lanes") : "Osc " + juce::String(path + 1) + "/Lanes";
-        const juce::String groupBase = path == kVoicePath ? juce::String("Voice") : "Osc " + juce::String(path + 1);
+        const juce::String owner = "Voice Lanes";
+        const juce::String groupBase = "Voice";
         for (int lane = 0; lane < kNumLanes; ++lane) {
             const juce::String laneMenu = owner + "/Lane " + juce::String(lane + 1);
             const juce::String laneGroup = groupBase + " Lane " + juce::String(lane + 1);
@@ -119,6 +123,16 @@ Registry build() {
         r.byKnob[lfoId(l, "division")] = r.byId[lfoId(l, "rate")]; // the synced rate knob moves the rate too
         add(lfoId(l, "amount"), lfo, lfo, "Amount", P::LfoAmount, l - 1);
     }
+    // Global (only global sources reach them): bus volume / pan, and every setting of every bus effect pool
+    // slot (menus list the effects that exist, by name)
+    for (int bus = 0; bus < kNumFxBuses; ++bus) {
+        const auto name = busName(bus);
+        add(busId(bus, "volume"), "Buses/" + name, name, "Volume", P::BusVolume, bus);
+        add(busId(bus, "pan"), "Buses/" + name, name, "Pan", P::BusPan, bus);
+    }
+    for (int pool = 0; pool < kBusFxPool; ++pool)
+        for (int key = BusFxMix; key < kNumBusFxKeys; ++key)
+            add(busFxDestId(pool, key), "Buses", "FX " + juce::String(pool + 1), busFxKeys[key], P::BusFx, pool, key);
     return r;
 }
 

@@ -69,7 +69,7 @@ private:
 class IconButton final : public juce::Button
 {
 public:
-    enum class Icon { Gear, Close };
+    enum class Icon { Gear, Close, Routing };
     IconButton (Icon, const juce::String& tooltip);
     void paintButton (juce::Graphics&, bool highlighted, bool down) override;
 

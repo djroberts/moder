@@ -21,6 +21,7 @@ struct SlotView
     const AnalogTable* analog = nullptr;      // Basic slot with a non-ideal model
     int type = 0;
     float index = 0.0f, level = 0.0f, pan = 0.0f;
+    float liveIndex = -1.0f;                  // index after modulation in the newest voice; -1 = unmodulated
     int octave = 0;
     float phase = 0.0f;
     float pulseWidth = 0.0f;                  // > 0 only for a Basic pulse
@@ -37,6 +38,8 @@ struct SlotView
     bool vco = false;                         // a VCO64 slot: drawn from vcoSet (one voice) at vcoWidth
     Vco64Settings vcoSet;
     float vcoWidth = 0.5f;
+    bool physical = false;                    // a Physical slot: the preview renders its response (no single cycle)
+    PhysicalSettings physSet;
 
     UnisonSettings unisonSettings() const noexcept
     {
@@ -65,12 +68,14 @@ struct SlotView
     double displayHz() const noexcept { return kModelRefHz * std::exp2 ((double) octave); }
 
     /** The slot's value at base-oscillator phase t (in base cycles, any range). */
-    float valueAt (double t, double extraPhase = 0.0) const;
+    float valueAt (double t, double extraPhase = 0.0) const { return valueAtIndex (index, t, extraPhase); }
+    float valueAtIndex (float idx, double t, double extraPhase = 0.0) const;
+    bool indexModulated() const noexcept { return liveIndex >= 0.0f && std::abs (liveIndex - index) > 1.0e-3f; }
 
     bool operator== (const SlotView& o) const noexcept
     {
         return table == o.table && analog == o.analog && type == o.type && octave == o.octave && unison == o.unison
-            && juce::exactlyEqual (index, o.index) && juce::exactlyEqual (level, o.level) && juce::exactlyEqual (pan, o.pan)
+            && juce::exactlyEqual (index, o.index) && juce::exactlyEqual (liveIndex, o.liveIndex) && juce::exactlyEqual (level, o.level) && juce::exactlyEqual (pan, o.pan)
             && juce::exactlyEqual (phase, o.phase) && juce::exactlyEqual (pulseWidth, o.pulseWidth)
             && warp.mode == o.warp.mode && warp.amount == o.warp.amount
             && warp.second == o.warp.second && warp.src == o.warp.src
@@ -78,7 +83,12 @@ struct SlotView
             && juce::exactlyEqual (spread, o.spread) && stack == o.stack && interval == o.interval
             && direction == o.direction && assign == o.assign && curve == o.curve && fm == o.fm && (! fm || sameFm (o))
             && multisample == o.multisample && spectral == o.spectral && waveChain == o.waveChain
-            && granular == o.granular && vco == o.vco
+            && granular == o.granular && vco == o.vco && physical == o.physical
+            && (! physical || (physSet.exciter == o.physSet.exciter && physSet.resonator == o.physSet.resonator
+                               && juce::exactlyEqual (physSet.decay, o.physSet.decay) && juce::exactlyEqual (physSet.tone, o.physSet.tone)
+                               && juce::exactlyEqual (physSet.position, o.physSet.position)
+                               && juce::exactlyEqual (physSet.material, o.physSet.material)
+                               && juce::exactlyEqual (physSet.force, o.physSet.force)))
             && (! vco || (vcoSet.wave == o.vcoSet.wave && vcoSet.ring == o.vcoSet.ring
                           && juce::exactlyEqual (vcoSet.ringSemis, o.vcoSet.ringSemis) && juce::exactlyEqual (vcoWidth, o.vcoWidth)
                           && vcoSet.ringFixed == o.vcoSet.ringFixed && juce::exactlyEqual (vcoSet.ringHz, o.vcoSet.ringHz)));
@@ -146,7 +156,8 @@ private:
     void paintSpectral (juce::Graphics&);               // a Spectral slot: its spectrogram, lenses and scan heads
     void paintWaveChain (juce::Graphics&);              // a WaveChain slot: its steps and playheads
     void paintGranular (juce::Graphics&);               // a Granular slot: its waveform, loop, heads and grains
-    bool hasSculpt() const { return view.type != params::TypeMultisample && view.type != params::TypeSpectral && ! isWaveChain() && ! isGranular() && ! view.vco; }
+    void paintPhysical (juce::Graphics&);               // a Physical slot: the envelope of one rendered note
+    bool hasSculpt() const { return view.type != params::TypeMultisample && view.type != params::TypeSpectral && ! isWaveChain() && ! isGranular() && ! view.vco && ! view.physical; }
     bool isSpectral() const { return view.type == params::TypeSpectral; }   // a click opens the spectral editor
     bool isWaveChain() const { return view.type == params::TypeWaveChain; } // a click opens the chain editor
     bool isGranular() const { return view.type == params::TypeGranular; }   // a click opens the granular editor
@@ -160,6 +171,9 @@ private:
     const SpectralFrames* spectralImageOf = nullptr;
     ChainThumbnails chainThumbs;
     GrainPeaks grainPeaks;
+    std::vector<float> physPeaks;                       // view.physSet's rendered note: peak per column (cached)
+    PhysicalSettings physPeaksOf;
+    bool physPeaksValid = false;
 };
 
 } // namespace moder

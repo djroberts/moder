@@ -88,6 +88,9 @@ so cubic interpolation error stays under about -100 dB. `EngineTests` measures t
 
 ## Presets / wavetables
 
-`presets/` holds bundled content (currently the CC0 AKWF single-cycle wavetables, ~4,400 files).
+`presets/` holds bundled content (200 generated 64-frame tables in `Wavetables/Moder/<Category>` from `tools/gen_wavetables.py`, plus 8 tables and 6 single cycles (`Wavetables/Moder/Cycles`) converted from the CC0 AKWF set; see `presets/Wavetables/README.md`).
 Each build copies it to `~/Documents/Moder/Presets` (only changed files; override with
 `-DMODER_PRESET_DIR=...`, disable with `-DMODER_COPY_PRESETS=OFF`).
+
+**Patches** (`presets/Patches/<Category>/*.moderpatch`, 50 factory sounds in 10 categories) are loaded
+from the header patch bar; see [docs/PATCHES.md](docs/PATCHES.md).

@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<ModerPatch name="Spectral Bowl" category="Bells" version="1">
+  <Description>Osc 1: a singing bowl resynthesised with its partials shifted; Osc 2: a physical strike on a modal body. Glass and bronze.</Description>
+  <MODER osc1_s1_spectral_path="@presets/Multisamples/Bells/SingingBowl.sfz"
+         patch_name="Spectral Bowl" patch_category="Bells">
+    <PARAM id="env1_attack" value="0.9999998807907104"/>
+    <PARAM id="env1_decay" value="4999.99951171875"/>
+    <PARAM id="env1_release" value="3500.000244140625"/>
+    <PARAM id="env1_sustain" value="1.0"/>
+    <PARAM id="osc1_s1_send1" value="1.0"/>
+    <PARAM id="osc1_s1_type" value="8.0"/>
+    <PARAM id="osc1_s2_send1" value="1.0"/>
+    <PARAM id="osc1_s3_send1" value="1.0"/>
+    <PARAM id="osc1_s4_send1" value="1.0"/>
+    <PARAM id="osc1_s5_send1" value="1.0"/>
+    <PARAM id="osc2_s1_level" value="0.6000000238418579"/>
+    <PARAM id="osc2_s1_phys_decay" value="0.800000011920929"/>
+    <PARAM id="osc2_s1_phys_exciter" value="1.0"/>
+    <PARAM id="osc2_s1_phys_material" value="0.800000011920929"/>
+    <PARAM id="osc2_s1_phys_position" value="0.3499999940395355"/>
+    <PARAM id="osc2_s1_phys_resonator" value="2.0"/>
+    <PARAM id="osc2_s1_send1" value="1.0"/>
+    <PARAM id="osc2_s1_type" value="12.0"/>
+    <PARAM id="osc2_s2_send1" value="1.0"/>
+    <PARAM id="osc2_s3_send1" value="1.0"/>
+    <PARAM id="osc2_s4_send1" value="1.0"/>
+    <PARAM id="osc2_s5_send1" value="1.0"/>
+    <PARAM id="voice_lane1_volume" value="0.2020000070333481"/>
+    <PARAM id="voice_lane2_volume" value="0.101000003516674"/>
+    <PARAM id="voice_lane3_volume" value="0.101000003516674"/>
+    <PARAM id="voice_lane4_volume" value="0.101000003516674"/>
+    <BUSFX>
+      <SLOT pool="0" bus="3" order="0" type="11.0" on="1.0" mode="0.0" mix="0.3499999940395355"
+            p1="0.5" p2="0.4000000059604645" p3="0.1000000014901161" p4="0.4000000059604645"
+            p5="0.699999988079071" p6="0.0" p7="0.0" p8="0.0" p9="0.0" p10="0.0"
+            p11="0.0"/>
+    </BUSFX>
+    <SPECTRAL>
+      <SLOT speed="0.5" diffuse="0.1000000014901161" lens1_type="6.0" lens1_t0="0.0"
+            lens1_t1="1.0" lens1_f0="0.0" lens1_f1="1.0" lens1_amount="0.4000000059604645"
+            lens1_param="0.5" key="0"/>
+    </SPECTRAL>
+  </MODER>
+</ModerPatch>

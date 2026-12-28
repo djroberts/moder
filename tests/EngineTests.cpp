@@ -46,7 +46,7 @@ int failures = 0;
 using cd = std::complex<double>;
 namespace fs = std::filesystem;
 
-const fs::path akwfDir = fs::path(MODER_TEST_PRESETS_DIR) / "Wavetables" / "AKWF";
+const fs::path moderWtDir = fs::path(MODER_TEST_PRESETS_DIR) / "Wavetables" / "Moder";
 
 struct Stereo {
     std::vector<float> l, r;
@@ -104,7 +104,7 @@ void testFftRoundTrip() {
 void testCycleAnalysisMatchesAnalytic() {
     std::puts("time-domain cycle analysis == analytic spectrum (FFT and DFT paths)");
     const auto analytic = moder::basicShapeHarmonics(moder::Waveform::Sine, 1023);
-    for (int n : {2048, 600}) { // power of two -> FFT, 600 (AKWF) -> direct DFT
+    for (int n : {2048, 600}) { // power of two -> FFT, 600 (single cycles) -> direct DFT
         std::vector<float> cycle(n);
         for (int i = 0; i < n; ++i)
             cycle[i] = static_cast<float>(std::sin(2.0 * std::numbers::pi * i / n));
@@ -205,10 +205,23 @@ void testRenderedAliasing() {
     }
 }
 
-void testWavAndAkwf() {
-    std::puts("wav reader + AKWF single cycles / folders");
+// Writes 16-bit PCM as a plain .wav (interleaved when channels > 1).
+void writePcmWav(const fs::path& path, const std::vector<std::int16_t>& pcm, int channels) {
+    std::FILE* fp = std::fopen(path.string().c_str(), "wb");
+    auto w32 = [&](std::uint32_t v) { std::fwrite(&v, 4, 1, fp); };
+    auto w16 = [&](std::uint16_t v) { std::fwrite(&v, 2, 1, fp); };
+    const auto dataBytes = static_cast<std::uint32_t>(pcm.size() * 2);
+    const auto ch = static_cast<std::uint16_t>(channels);
+    std::fwrite("RIFF", 1, 4, fp); w32(36 + dataBytes); std::fwrite("WAVE", 1, 4, fp);
+    std::fwrite("fmt ", 1, 4, fp); w32(16); w16(1); w16(ch); w32(44100); w32(44100u * 2u * ch); w16(2 * ch); w16(16);
+    std::fwrite("data", 1, 4, fp); w32(dataBytes); std::fwrite(pcm.data(), 2, pcm.size(), fp);
+    std::fclose(fp);
+}
+
+void testWavAndCycles() {
+    std::puts("wav reader + single cycles / folders / bundled tables");
     std::string err;
-    const auto mono = moder::readWav(akwfDir / "AKWF_0001" / "AKWF_0001.wav", &err);
+    const auto mono = moder::readWav(moderWtDir / "Cycles" / "Saw.wav", &err);
     CHECK(mono.has_value(), "read failed: %s", err.c_str());
     if (mono) {
         CHECK(mono->samples.size() == 600, "frames %zu", mono->samples.size());
@@ -218,23 +231,97 @@ void testWavAndAkwf() {
         CHECK(std::abs(peak) > 0.1f && std::abs(peak) <= 1.0f, "peak %g", double(peak));
     }
 
-    const auto stereo = moder::readWav(akwfDir / "AKWF_stereo" / "AKWF_stereo_0043.wav", &err);
-    CHECK(stereo && stereo->numChannels == 2 && stereo->samples.size() == 600, "stereo read: %s", err.c_str());
+    {
+        const fs::path tmpStereo = fs::temp_directory_path() / "moder_test_stereo.wav";
+        std::vector<std::int16_t> pcm(2 * 600);
+        for (int i = 0; i < 600; ++i) {
+            pcm[2 * i] = static_cast<std::int16_t>(20000 * std::sin(2.0 * std::numbers::pi * i / 600));
+            pcm[2 * i + 1] = static_cast<std::int16_t>(20000 * std::sin(4.0 * std::numbers::pi * i / 600));
+        }
+        writePcmWav(tmpStereo, pcm, 2);
+        const auto stereo = moder::readWav(tmpStereo, &err);
+        CHECK(stereo && stereo->numChannels == 2 && stereo->samples.size() == 600, "stereo read: %s", err.c_str());
+        fs::remove(tmpStereo);
+    }
 
-    const auto single = moder::loadSingleCycle(akwfDir / "AKWF_0001" / "AKWF_0001.wav", &err);
-    CHECK(single && single->numFrames() == 1, "single cycle: %s", err.c_str());
-    if (single)
-        CHECK(single->frames[0].maxHarmonics() == 299, "600-sample cycle -> %d partials", single->frames[0].maxHarmonics());
+    const auto bundled = moder::loadSingleCycle(moderWtDir / "Cycles" / "Cello.wav", &err);
+    CHECK(bundled && bundled->numFrames() == 1, "single cycle: %s", err.c_str());
+    if (bundled)
+        CHECK(bundled->frames[0].maxHarmonics() == 299, "600-sample cycle -> %d partials", bundled->frames[0].maxHarmonics());
 
-    const auto folder = moder::loadWavetable(akwfDir / "AKWF_0001", &err);
-    CHECK(folder && folder->numFrames() == 100, "folder wavetable: %s, %d frames", err.c_str(), folder ? folder->numFrames() : 0);
+    // A 600-sample cycle file for the band-limiting check below: 40 partials rolling off as 1/h^2 (about -54 dB
+    // near the 1046.5 Hz cutoff, like the AKWF_0001 cycle this check used to load; a 1/h saw measures ~-98 dB).
+    std::shared_ptr<moder::Wavetable> single;
+    {
+        const fs::path tmpCycle = fs::temp_directory_path() / "moder_test_cycle600.wav";
+        std::vector<std::int16_t> pcm(600);
+        for (int i = 0; i < 600; ++i) {
+            double v = 0.0;
+            for (int h = 1; h <= 40; ++h)
+                v += std::sin(2.0 * std::numbers::pi * h * i / 600) / (h * h);
+            pcm[i] = static_cast<std::int16_t>(20000 * v);
+        }
+        writePcmWav(tmpCycle, pcm, 1);
+        single = moder::loadSingleCycle(tmpCycle, &err);
+        CHECK(single && single->numFrames() == 1, "generated cycle: %s", err.c_str());
+        fs::remove(tmpCycle);
+    }
+
+    {
+        // A folder is a wavetable with one frame per .wav, in name order.
+        const fs::path dir = fs::temp_directory_path() / "moder_test_cycle_folder";
+        fs::remove_all(dir);
+        fs::create_directories(dir);
+        for (int f = 0; f < 10; ++f) {
+            std::vector<std::int16_t> pcm(600);
+            for (int i = 0; i < 600; ++i)
+                pcm[i] = static_cast<std::int16_t>(20000 * std::sin(2.0 * std::numbers::pi * (f + 1) * i / 600));
+            char name[32];
+            std::snprintf(name, sizeof name, "cycle_%02d.wav", f + 1);
+            writePcmWav(dir / name, pcm, 1);
+        }
+        const auto folder = moder::loadWavetable(dir, &err);
+        CHECK(folder && folder->numFrames() == 10, "folder wavetable: %s, %d frames", err.c_str(), folder ? folder->numFrames() : 0);
+        fs::remove_all(dir);
+    }
+
+    // The bundled tables: 200 generated (tools/gen_wavetables.py, 64 x 2048 frames via their clm chunk), the
+    // imported CC0 tables (600-sample frames via clm) and the single cycles in Cycles/.
+    const std::pair<const char*, int> imported[] = {
+        {"Growl/Fuzz.wav", 45},          {"Evolving/BrightBlend.wav", 73}, {"Evolving/OvertoneScan.wav", 44},
+        {"Digital/ChipOsc.wav", 158},    {"Acoustic/HumanVoice.wav", 104}, {"Synthesis/FMSynth.wav", 122},
+        {"Acoustic/ElectricOrgan.wav", 154}, {"Digital/BitReduced.wav", 68},
+    };
+    int generated = 0, importedSeen = 0, singles = 0;
+    for (const auto& entry : fs::recursive_directory_iterator(moderWtDir)) {
+        if (entry.path().extension() != ".wav")
+            continue;
+        const auto rel = fs::relative(entry.path(), moderWtDir).generic_string();
+        const auto wt = moder::loadWavetable(entry.path(), &err);
+        int expected = 64;
+        if (rel.rfind("Cycles/", 0) == 0) {
+            expected = 1;
+            ++singles;
+        } else if (const auto it = std::find_if(std::begin(imported), std::end(imported),
+                                                [&](const auto& t) { return rel == t.first; });
+                   it != std::end(imported)) {
+            expected = it->second;
+            ++importedSeen;
+        } else {
+            ++generated;
+        }
+        CHECK(wt && wt->numFrames() == expected, "%s: %s, %d frames (expected %d)", rel.c_str(), err.c_str(),
+              wt ? wt->numFrames() : 0, expected);
+    }
+    CHECK(generated == 200 && importedSeen == 8 && singles == 6, "tables: %d generated, %d imported, %d single cycles",
+          generated, importedSeen, singles);
 
     // Loaded waveforms are band-limited too.
     if (single) {
         moder::SlotRamps slots{};
         slots[0] = constantSlot(single.get(), 1.0f);
         const double db = worstSpuriousDb(renderSlots(slots, 48000.0, 1046.5, 1 << 16), 48000.0, 1046.5);
-        std::printf("  AKWF_0001 at 1046.5 Hz: worst spur %.1f dB\n", db);
+        std::printf("  600-sample 1/h^2 cycle at 1046.5 Hz: worst spur %.1f dB\n", db);
         CHECK(db < -100.0, "aliasing %g dB", db);
     }
 
@@ -246,14 +333,7 @@ void testWavAndAkwf() {
         for (int f = 0; f < frames; ++f)
             for (int i = 0; i < size; ++i)
                 pcm[f * size + i] = static_cast<std::int16_t>(30000 * std::sin(2.0 * std::numbers::pi * (f + 1) * i / size));
-        std::FILE* fp = std::fopen(tmp.string().c_str(), "wb");
-        auto w32 = [&](std::uint32_t v) { std::fwrite(&v, 4, 1, fp); };
-        auto w16 = [&](std::uint16_t v) { std::fwrite(&v, 2, 1, fp); };
-        const auto dataBytes = static_cast<std::uint32_t>(pcm.size() * 2);
-        std::fwrite("RIFF", 1, 4, fp); w32(36 + dataBytes); std::fwrite("WAVE", 1, 4, fp);
-        std::fwrite("fmt ", 1, 4, fp); w32(16); w16(1); w16(1); w32(44100); w32(88200); w16(2); w16(16);
-        std::fwrite("data", 1, 4, fp); w32(dataBytes); std::fwrite(pcm.data(), 2, pcm.size(), fp);
-        std::fclose(fp);
+        writePcmWav(tmp, pcm, 1);
     }
     const auto multi = moder::loadWavetable(tmp, &err);
     CHECK(multi && multi->numFrames() == 4, "multi-frame file: %s", err.c_str());
@@ -654,7 +734,7 @@ void testUnisonStack() {
                     }
     }
 
-    // Blend is per stack pitch: at blend 0 every stack pitch still sounds as loud as the root
+    // Blend is per stack pitch: at blend 0 every stack pitch sounds exactly as loud as the root
     for (int voices : {1, 3, 5, 8})
         for (int assign = 0; assign < 4; ++assign) {
             UnisonSettings x;
@@ -669,7 +749,7 @@ void testUnisonStack() {
                 const float p = l[size_t(k)].gainL * l[size_t(k)].gainL + l[size_t(k)].gainR * l[size_t(k)].gainR;
                 (l[size_t(k)].semitones == 0 ? root : up) += p;
             }
-            CHECK(up >= 0.99f * root, "voices %d assign %d: stack +1 power %g vs root %g", voices, assign,
+            CHECK(std::abs(up - root) <= 0.01f * root, "voices %d assign %d: stack +1 power %g vs root %g", voices, assign,
                   double(up), double(root));
         }
 
@@ -2107,9 +2187,9 @@ void testModulation() {
         CHECK(moder::sourceIsBipolar(moder::ModSource::EnvSeq2, p) && !moder::sourceIsBipolar(moder::ModSource::EnvSeq1, p),
               "env seq polarity follows its setting");
     }
-    { // envelope sequencer -> osc level: a one-shot ramp down silences the voice after its unit
+    { // envelope sequencer -> slot level: a one-shot ramp down silences the voice after its unit
         moder::SynthParameters p = base;
-        p.osc[0].level = 0.0f;
+        p.osc[0].slots[0].level = 0.0f;
         auto& s = p.envSeq[0];
         s.sync = false;
         s.rateHz = 10.0f; // a unit = 0.1 s
@@ -2118,7 +2198,7 @@ void testModulation() {
         s.shape.points[0] = {0.0f, 1.0f, 0.0f};
         s.shape.points[1] = {1.0f, 0.0f, 0.0f};
         p.mod.count = 1;
-        p.mod.routes[0] = {moder::ModSource::EnvSeq1, moder::ModTarget{moder::ModParam::OscLevel, 0, 0}, 1.0f, false};
+        p.mod.routes[0] = {moder::ModSource::EnvSeq1, moder::ModTarget{moder::ModParam::SlotLevel, 0, 0}, 1.0f, false};
         moder::Synth synth;
         synth.prepare(48000.0, 512);
         synth.setParameters(p);
@@ -2136,16 +2216,16 @@ void testModulation() {
             late = std::max(late, std::abs(v));
         CHECK(early > 0.01f && late < 1e-3f, "env seq level: early %g late %g", double(early), double(late));
     }
-    { // mod sequencer -> osc level: on / off steps at 4 steps per second gate the sound
+    { // mod sequencer -> slot level: on / off steps at 4 steps per second gate the sound
         moder::SynthParameters p = base;
-        p.osc[0].level = 0.0f;
+        p.osc[0].slots[0].level = 0.0f;
         auto& s = p.modSeq[0];
         s.sync = false;
         s.rateHz = 4.0f;
         s.length = 2;
         s.steps[0] = 1.0f;
         s.steps[1] = 0.0f;
-        route(p, moder::ModSource::ModSeq1, moder::ModParam::OscLevel, 1.0f);
+        route(p, moder::ModSource::ModSeq1, moder::ModParam::SlotLevel, 1.0f);
         Rig r(p);
         auto peak = [&](int from, int to) {
             float m = 0.0f;
@@ -2249,23 +2329,27 @@ void testModulation() {
         Rig a(base), b(p);
         CHECK(maxDiff(a.out, b.out) == 0.0f, "an idle route changed the output (%g)", maxDiff(a.out, b.out));
     }
-    { // velocity -> osc level from 0: silent at velocity 0 .. loud at 1 (and the amp env scales by velocity too)
-        moder::SynthParameters p = base;
-        p.osc[0].level = 0.0f;
-        route(p, moder::ModSource::Velocity, moder::ModParam::OscLevel, 1.0f);
-        Rig loud(p, 1.0f), reference(base, 1.0f);
-        CHECK(std::abs(rmsTail(loud.out, 4800) - rmsTail(reference.out, 4800)) < 1e-3, "velocity 1 -> level did not reach full level");
-        moder::SynthParameters q = p;
-        q.osc[0].slots[0].level = 0.0f; // and from a slot level of 0
-        q.mod.routes[0].target = {moder::ModParam::SlotLevel, 0, 0};
-        q.osc[0].level = 1.0f;
-        Rig slot(q, 1.0f);
+    { // velocity -> slot level from 0: loud at velocity 1 (and the amp env scales by velocity too)
+        moder::SynthParameters q = base;
+        q.osc[0].slots[0].level = 0.0f;
+        route(q, moder::ModSource::Velocity, moder::ModParam::SlotLevel, 1.0f);
+        Rig slot(q, 1.0f), reference(base, 1.0f);
         CHECK(std::abs(rmsTail(slot.out, 4800) - rmsTail(reference.out, 4800)) < 1e-3, "velocity -> slot level from 0 did not sound");
         moder::SynthParameters lane = base; // and a voice lane's volume from 0
         lane.voicePath.lanes[0].volume = 0.0f;
         route(lane, moder::ModSource::Velocity, moder::ModParam::LaneVolume, 1.0f, moder::kVoicePath, 0);
         Rig laneRig(lane, 1.0f);
         CHECK(std::abs(rmsTail(laneRig.out, 4800) - rmsTail(reference.out, 4800)) < 1e-3, "velocity -> lane volume from 0 did not sound");
+    }
+    { // a macro -> slot level from 0: silent at 0, full at 1 (macro 6, so the index mapping is exercised)
+        moder::SynthParameters q = base;
+        q.osc[0].slots[0].level = 0.0f;
+        route(q, moder::ModSource::Macro6, moder::ModParam::SlotLevel, 1.0f);
+        Rig off(q, 1.0f);
+        q.macros[5] = 1.0f;
+        Rig on(q, 1.0f), reference(base, 1.0f);
+        CHECK(rmsTail(off.out, 4800) < 1e-4, "macro at 0 sounded (%g)", rmsTail(off.out, 4800));
+        CHECK(std::abs(rmsTail(on.out, 4800) - rmsTail(reference.out, 4800)) < 1e-3, "macro at 1 -> slot level did not sound");
     }
     { // a bipolar LFO on the voice cutoff makes the level move; the unmodulated filter does not
         moder::SynthParameters p = base;
@@ -2335,6 +2419,75 @@ void testModulation() {
         Rig r(p, 1.0f, 960);
         CHECK(r.synth.modPlan().numRoutes == 0, "invalid routes kept");
     }
+    { // global destinations: only global sources reach them; a global LFO runs without notes, per control block
+        moder::SynthParameters p = base;
+        p.lfo[0].rateHz = 10.0f;
+        route(p, moder::ModSource::Lfo1, moder::ModParam::BusFx, 1.0f, 5, 3, true);  // per-voice LFO: can't work
+        route(p, moder::ModSource::Velocity, moder::ModParam::BusVolume, 1.0f, 1);    // per-voice: can't work
+        route(p, moder::ModSource::Macro2, moder::ModParam::BusPan, -0.5f, 0);        // global: works
+        moder::Synth s;
+        s.prepare(48000.0, 512);
+        s.setParameters(p);
+        CHECK(!s.routeWorks(0) && !s.routeWorks(1) && s.routeWorks(2) && s.routeIsGlobal(2), "global route rules (voice LFO)");
+        p.lfo[0].global = true;
+        p.macros[1] = 1.0f;
+        s.setParameters(p);
+        CHECK(s.routeWorks(0) && s.routeIsGlobal(0) && !s.routeWorks(1), "global LFO did not reach the global destination");
+        CHECK(s.modPlan().numRoutes == 0 && s.modPlan().numGlobalTargets == 2, "global routes leaked into the voice plan");
+        std::vector<float> out(512, 0.0f);
+        float* ch[] = {out.data()};
+        float lo = 1.0f, hi = -1.0f;
+        for (int b = 0; b < 20; ++b) { // no note: the global LFO runs anyway
+            s.beginBlock();
+            s.render(ch, 1, 0, 512);
+            for (int i = 0; i < 512; i += 32) {
+                lo = std::min(lo, s.globalOffsetAt(0, i));
+                hi = std::max(hi, s.globalOffsetAt(0, i));
+            }
+            CHECK(std::abs(s.globalOffsetAt(1, 100) + 0.5f) < 1e-5f, "macro -> bus pan offset %f", double(s.globalOffsetAt(1, 100)));
+        }
+        CHECK(lo < -0.8f && hi > 0.8f, "global LFO did not swing the effect setting (%f..%f)", double(lo), double(hi));
+        CHECK(std::abs(s.globalModOffset(0) - s.globalOffsetAt(0, 511)) < 1e-6f, "display offset is not the latest block's");
+    }
+    { // a global LFO: every voice reads the same value; a note retriggers it, a legato one (mono) does not
+        moder::SynthParameters p = base;
+        p.lfo[0].global = true;
+        p.lfo[0].rateHz = 1.0f;
+        route(p, moder::ModSource::Lfo1, moder::ModParam::SlotPan, 0.5f, 0, 0, true);
+        moder::Synth s;
+        s.prepare(48000.0, 512);
+        s.setParameters(p);
+        std::vector<float> out(4800, 0.0f);
+        float* ch[] = {out.data()};
+        s.noteOn(57, 1.0f);
+        s.render(ch, 1, 0, 4800);
+        const double before = s.globalLfoPhase(0);
+        CHECK(before > 0.05, "global LFO did not run (%f)", before);
+        s.noteOn(60, 1.0f); // poly: retriggers
+        s.render(ch, 1, 0, 32);
+        CHECK(s.globalLfoPhase(0) < 0.01, "a note did not retrigger the global LFO (%f)", s.globalLfoPhase(0));
+        s.render(ch, 1, 0, 4800);
+        float first = 2.0f;
+        bool same = true;
+        for (int v = 0; v < moder::Synth::kMaxVoices; ++v)
+            if (s.voice(v).isActive()) {
+                const float o = s.voice(v).modOffset(0);
+                same = same && (first > 1.5f || std::abs(o - first) < 1e-6f);
+                first = o;
+            }
+        CHECK(same && first < 1.5f, "voices read different global LFO values");
+
+        p.voiceMode = moder::VoiceMode::Mono;
+        s.setParameters(p);
+        s.allNotesOff();
+        s.render(ch, 1, 0, 4800);
+        s.noteOn(48, 1.0f); // from silence: retriggers
+        s.render(ch, 1, 0, 4800);
+        const double held = s.globalLfoPhase(0);
+        s.noteOn(50, 1.0f); // legato: carries on
+        s.render(ch, 1, 0, 32);
+        CHECK(s.globalLfoPhase(0) > held, "a legato note retriggered the global LFO (%f after %f)", s.globalLfoPhase(0), held);
+    }
 }
 
 void testMultiOscillator() {
@@ -2362,16 +2515,13 @@ void testMultiOscillator() {
     CHECK(std::abs(c - 2.0 * a) < 1e-3, "two identical oscillators did not add up: %f vs 2 x %f", c, a);
 
     moder::SynthParameters muted = both;
-    muted.osc[1].level = 0.0f;
-    CHECK(std::abs(render(muted) - a) < 1e-4, "osc level 0 did not mute");
+    muted.osc[1].muted = true;
+    CHECK(std::abs(render(muted) - a) < 1e-4, "muted osc still sounded");
 
     moder::SynthParameters filtered = one; // voice path low-pass well below the note: almost silent
     filtered.voicePath.at(0, 0) = filterInsert(moder::FilterLp24, 20.0f);
     CHECK(render(filtered) < 0.05 * a, "voice path filter had no effect");
-    moder::SynthParameters oscFiltered = one; // the same in osc 1's own path
-    oscFiltered.osc[0].path.at(0, 2) = filterInsert(moder::FilterLp24, 20.0f);
-    CHECK(render(oscFiltered) < 0.05 * a, "osc path filter had no effect");
-    moder::SynthParameters otherLane = oscFiltered; // the slot feeds lane 2 instead: the lane 1 filter is bypassed
+    moder::SynthParameters otherLane = filtered; // the slot feeds voice lane 2 instead: the lane 1 filter is bypassed
     otherLane.osc[0].slots[0].lanes = 0b10;
     CHECK(std::abs(render(otherLane) - a) < 1e-4, "slot on lane 2 still went through lane 1");
     moder::SynthParameters bothLanes = one; // a slot on two (empty) lanes is there twice
@@ -2380,12 +2530,10 @@ void testMultiOscillator() {
     moder::SynthParameters noLane = one; // a slot on no lane is silent
     noLane.osc[0].slots[0].lanes = 0;
     CHECK(render(noLane) < 1e-9, "slot on no lane sounded");
-    moder::SynthParameters voiceLane = filtered; // the oscillator feeds voice lane 3: the lane 1 filter is bypassed
-    voiceLane.osc[0].lanes = 0b100;
-    CHECK(std::abs(render(voiceLane) - a) < 1e-4, "osc on voice lane 3 still went through voice lane 1");
-    moder::SynthParameters oscOff = one;
-    oscOff.osc[0].lanes = 0;
-    CHECK(render(oscOff) < 1e-9, "osc on no voice lane sounded");
+    moder::SynthParameters twoOscs = both; // two oscillators' slots on different voice lanes: only one is filtered
+    twoOscs.voicePath.at(0, 0) = filterInsert(moder::FilterLp24, 20.0f);
+    twoOscs.osc[1].slots[0].lanes = 0b100;
+    CHECK(std::abs(render(twoOscs) - a) < 0.05 * a, "osc 2's slot on voice lane 3 went through voice lane 1 (%f vs %f)", render(twoOscs), a);
 }
 
 } // namespace
@@ -4622,6 +4770,139 @@ void testFilterImpulseResponse() {
     }
 }
 
+void testPhysical() {
+    std::puts("physical: tuning, odd harmonics, decay, held exciters, stability, slot integration");
+    using moder::PhysExciter;
+    using moder::PhysResonator;
+    const double fs = 48000.0;
+    auto play = [&](const moder::PhysicalSettings& ps, double hz, int n, float vel = 0.8f) {
+        auto v = std::make_unique<moder::PhysicalVoice>();
+        v->restart(false);
+        const moder::PhysicalMacros m{ps.decay, ps.tone, ps.position, ps.material, ps.force};
+        std::vector<float> l(static_cast<size_t>(n)), r(static_cast<size_t>(n));
+        for (int at = 0; at < n; at += 256) {
+            const int k = std::min(256, n - at);
+            v->render(ps, m, hz, fs, vel, 1.0f, 1.0f, 0.0f, 0.0f, l.data() + at, r.data() + at, nullptr, k);
+        }
+        return l;
+    };
+    auto peakHz = [&](const std::vector<float>& x, double around, size_t from) {
+        double best = 0.0, at = around;
+        for (double f = around * 0.97; f <= around * 1.03; f += around * 0.0005) {
+            const double a = partialAmp(x, fs, f, from, around);
+            if (a > best) {
+                best = a;
+                at = f;
+            }
+        }
+        return at;
+    };
+    auto rms = [](const std::vector<float>& x, size_t from, size_t to) {
+        double q = 0.0;
+        for (size_t i = from; i < to; ++i)
+            q += double(x[i]) * x[i];
+        return std::sqrt(q / double(to - from));
+    };
+
+    // String pluck: in tune at low and high pitches (loop filter / allpass delays compensated)
+    for (const double hz : {110.0, 440.0, 1760.0})
+        for (const float mat : {0.0f, 0.6f}) {
+            moder::PhysicalSettings ps;
+            ps.decay = 0.8f;
+            ps.material = mat;
+            const auto x = play(ps, hz, 24000);
+            const double f = peakHz(x, hz, 2400);
+            CHECK(std::abs(f / hz - 1.0) < 0.004, "string %.0f Hz material %.1f: fundamental at %.2f Hz", hz, mat, f);
+        }
+
+    // Tube: odd harmonics
+    {
+        moder::PhysicalSettings ps;
+        ps.resonator = PhysResonator::Tube;
+        ps.decay = 0.8f;
+        ps.tone = 0.9f;
+        const auto x = play(ps, 220.0, 24000);
+        const double h1 = partialAmp(x, fs, 220.0, 2400), h2 = partialAmp(x, fs, 440.0, 2400, 220.0), h3 = partialAmp(x, fs, 660.0, 2400, 220.0);
+        CHECK(h1 > 0.01 && h2 < 0.25 * h1 && h3 > h2, "tube: partials 1 %.4f, 2 %.4f, 3 %.4f", h1, h2, h3);
+    }
+
+    // Decay: a short one is near silent after half a second, a long one isn't
+    {
+        moder::PhysicalSettings shortD, longD;
+        shortD.decay = 0.1f;
+        longD.decay = 0.9f;
+        for (const auto res : {PhysResonator::String, PhysResonator::Modal}) {
+            shortD.resonator = longD.resonator = res;
+            const auto a = play(shortD, 220.0, 48000), b = play(longD, 220.0, 48000);
+            const double ea = rms(a, 24000, 48000), eb = rms(b, 24000, 48000);
+            CHECK(ea < 0.05 * eb && eb > 0.01, "decay (%d): short %.5f, long %.5f", (int) res, ea, eb);
+        }
+    }
+
+    // Modal harmonic material: the fundamental where it should be
+    {
+        moder::PhysicalSettings ps;
+        ps.resonator = PhysResonator::Modal;
+        ps.exciter = PhysExciter::Strike;
+        ps.decay = 0.7f;
+        const auto x = play(ps, 330.0, 24000);
+        CHECK(std::abs(peakHz(x, 330.0, 1200) / 330.0 - 1.0) < 0.002, "modal: fundamental");
+    }
+
+    // Held exciters keep sounding; every combination stays finite and bounded, at extreme settings too
+    for (int e = 0; e < moder::kNumPhysExciters; ++e)
+        for (int r = 0; r < moder::kNumPhysResonators; ++r)
+            for (const float knob : {0.0f, 1.0f}) {
+                moder::PhysicalSettings ps;
+                ps.exciter = static_cast<PhysExciter>(e);
+                ps.resonator = static_cast<PhysResonator>(r);
+                ps.decay = ps.tone = ps.position = ps.material = ps.force = knob;
+                for (const double hz : {30.0, 2000.0}) {
+                    const auto x = play(ps, hz, 48000, 1.0f);
+                    bool ok = true;
+                    float pk = 0.0f;
+                    for (const float v : x) {
+                        ok = ok && std::isfinite(v);
+                        pk = std::max(pk, std::abs(v));
+                    }
+                    CHECK(ok && pk <= 2.0f, "exciter %d resonator %d knobs %.0f at %.0f Hz: peak %.3f", e, r, knob, hz, pk);
+                }
+                if (knob == 1.0f && (e == static_cast<int>(PhysExciter::Bow) || e == static_cast<int>(PhysExciter::Blow)
+                                     || e == static_cast<int>(PhysExciter::Noise))) {
+                    ps.force = 0.7f;
+                    ps.position = 0.2f;
+                    ps.tone = 0.6f;
+                    ps.material = 0.0f;
+                    const auto x = play(ps, 220.0, 48000);
+                    CHECK(rms(x, 36000, 48000) > 0.01, "held exciter %d resonator %d: still sounding (%.4f)", e, r, rms(x, 36000, 48000));
+                }
+            }
+
+    // Through the slot oscillator, with a pool: sounds; without one: silent
+    {
+        moder::PhysicalSettings ps;
+        moder::SlotRamps slots{};
+        auto& r = slots[0];
+        r.table = &moder::builtinWavetable(moder::Waveform::Sine);
+        r.physical = &ps;
+        r.phys = {ps.decay, ps.tone, ps.position, ps.material, ps.force};
+        r.levelStart = r.levelEnd = 1.0f;
+        auto pool = std::make_unique<moder::PhysicalPool>();
+        auto osc = std::make_unique<moder::SlotOscillator>();
+        osc->prepare(fs, 256);
+        osc->setPhysicalPool(pool.get());
+        osc->resetPhase();
+        osc->setFrequency(220.0);
+        std::vector<float> l(4096), rr(4096);
+        for (int at = 0; at < 4096; at += 256)
+            osc->render(l.data() + at, rr.data() + at, 256, slots);
+        CHECK(rms(l, 0, 4096) > 0.01 && pool->inUse() == 1, "slot: sounds (%.4f), one state claimed", rms(l, 0, 4096));
+        slots[0].physical = nullptr; // switched to another type: the state goes back
+        osc->render(l.data(), rr.data(), 256, slots);
+        CHECK(pool->inUse() == 0, "slot: state released");
+    }
+}
+
 int main() {
     testFilterImpulseResponse();
     testGranular();
@@ -4646,7 +4927,7 @@ int main() {
     testCycleAnalysisMatchesAnalytic();
     testLevelSelectionNeverAliases();
     testRenderedAliasing();
-    testWavAndAkwf();
+    testWavAndCycles();
     testSlotsShareOnePhase();
     testFrameIndexMorph();
     testSlotOctavePhasePulse();
@@ -4659,6 +4940,7 @@ int main() {
     testSynthSmoke();
     testNoise();
     testSpectral();
+    testPhysical();
 
     if (failures == 0)
         std::puts("\nALL TESTS PASSED");

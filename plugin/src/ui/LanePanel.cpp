@@ -2,6 +2,7 @@
 #include "Theme.h"
 #include "../Parameters.h"
 #include "InsertBinding.h"
+#include "LevelMeter.h"
 #include "moder/Distortion.h"
 #include "moder/Resonance.h"
 #include "moder/Filter.h"
@@ -14,6 +15,7 @@ namespace moder
 namespace
 {
     float rawParam (ModerProcessor& p, const juce::String& id) { return p.state().getRawParameterValue (id)->load(); }
+    const juce::Colour kWarning { 0xffe5484d };   // routing that leaves something silent
 
 
 }
@@ -79,22 +81,35 @@ void ResponseView::paint (juce::Graphics& g)
 
     if (! magnitude)
         return;
-    juce::Path line, fill;
     const int n = juce::jmax (2, (int) plot.getWidth() * 4);   // dense: the flanger's notches crowd the top octaves
-    for (int i = 0; i <= n; ++i)
+    auto curveOf = [&] (const std::function<float (float)>& mag, juce::Path& line, juce::Path& fill)
     {
-        const float x = plot.getX() + plot.getWidth() * (float) i / (float) n;
-        const float hz = lo * std::exp (std::log (hi / lo) * (float) i / (float) n);
-        const float db = juce::jlimit (dbBottom, dbTop, 20.0f * std::log10 (juce::jmax (1.0e-5f, magnitude (hz))));
-        const juce::Point<float> pt (x, yOf (db));
-        if (i == 0) { line.startNewSubPath (pt); fill.startNewSubPath (x, plot.getBottom()); }
-        else line.lineTo (pt);
-        fill.lineTo (pt);
-    }
-    fill.lineTo (plot.getRight(), plot.getBottom());
-    fill.closeSubPath();
+        for (int i = 0; i <= n; ++i)
+        {
+            const float x = plot.getX() + plot.getWidth() * (float) i / (float) n;
+            const float hz = lo * std::exp (std::log (hi / lo) * (float) i / (float) n);
+            const float db = juce::jlimit (dbBottom, dbTop, 20.0f * std::log10 (juce::jmax (1.0e-5f, mag (hz))));
+            const juce::Point<float> pt (x, yOf (db));
+            if (i == 0) { line.startNewSubPath (pt); fill.startNewSubPath (x, plot.getBottom()); }
+            else line.lineTo (pt);
+            fill.lineTo (pt);
+        }
+        fill.lineTo (plot.getRight(), plot.getBottom());
+        fill.closeSubPath();
+    };
+    juce::Path line, fill;
+    curveOf (magnitude, line, fill);
     g.setColour (colour.withAlpha (0.12f));
     g.fillPath (fill);
+    if (liveMagnitude)
+    {
+        juce::Path liveLine, liveFill;
+        curveOf (liveMagnitude, liveLine, liveFill);
+        g.setColour (colour.withAlpha (0.08f));
+        g.fillPath (liveFill);
+        g.setColour (colour.withAlpha (0.4f));
+        g.strokePath (liveLine, { 1.6f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded });
+    }
     g.setColour (colour);
     g.strokePath (line, { 2.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded });
 }
@@ -301,10 +316,17 @@ void InsertEditor::updateResponse()
     else first = params::FieldFmVowel;
     for (int i = 0; i < 4 && first + i < params::kNumInsertFields && params::fieldBelongsTo (first + i, shownKind); ++i)
         now[(size_t) i] = value (first + i);
+    if (shownKind == params::KindFilter)
+    {
+        now[4] = (float) cutoff.getLiveValue();   // where modulation has it now
+        now[5] = (float) res.getLiveValue();
+        now[6] = (float) drive.getLiveValue();
+    }
     if (now == shownResponse)
         return;
     shownResponse = now;
     response.markers.clear();
+    response.liveMagnitude = nullptr;
     response.caption = {};
     response.dbTop = 18.0f;
     response.dbBottom = -36.0f;
@@ -327,20 +349,32 @@ void InsertEditor::updateResponse()
         {
             constexpr double rate = 48000.0;
             constexpr int size = 8192;   // ~6 Hz bins, enough for the 20 Hz end
-            std::vector<float> ir ((size_t) size);
-            FilterSlot::impulseResponse (s, rate, ir.data(), size);
-            std::vector<std::complex<double>> spec (ir.begin(), ir.end());
-            Fft (size).forward (spec.data());
-            auto mags = std::make_shared<std::vector<float>> ((size_t) size / 2 + 1);
-            for (size_t i = 0; i < mags->size(); ++i)
-                (*mags)[i] = (float) std::abs (spec[i]);
-            response.magnitude = [mags] (float hz)
+            auto responseOf = [] (const FilterSettings& fs) -> std::function<float (float)>
             {
-                const float bin = hz / (float) rate * (float) size;
-                const int b0 = juce::jlimit (0, (int) mags->size() - 2, (int) bin);
-                const float t = juce::jlimit (0.0f, 1.0f, bin - (float) b0);
-                return (*mags)[(size_t) b0] * (1.0f - t) + (*mags)[(size_t) b0 + 1] * t;
+                std::vector<float> ir ((size_t) size);
+                FilterSlot::impulseResponse (fs, rate, ir.data(), size);
+                std::vector<std::complex<double>> spec (ir.begin(), ir.end());
+                Fft (size).forward (spec.data());
+                auto mags = std::make_shared<std::vector<float>> ((size_t) size / 2 + 1);
+                for (size_t i = 0; i < mags->size(); ++i)
+                    (*mags)[i] = (float) std::abs (spec[i]);
+                return [mags] (float hz)
+                {
+                    const float bin = hz / (float) rate * (float) size;
+                    const int b0 = juce::jlimit (0, (int) mags->size() - 2, (int) bin);
+                    const float t = juce::jlimit (0.0f, 1.0f, bin - (float) b0);
+                    return (*mags)[(size_t) b0] * (1.0f - t) + (*mags)[(size_t) b0 + 1] * t;
+                };
             };
+            response.magnitude = responseOf (s);
+            // Modulated: a lighter curve where the newest voice's filter currently is
+            FilterSettings m = s;
+            m.cutoff = now[4];
+            m.res = now[5];
+            m.drive = now[6];
+            if (std::abs (m.cutoff - s.cutoff) > 1.0e-3f * s.cutoff || std::abs (m.res - s.res) > 1.0e-4f
+                || std::abs (m.drive - s.drive) > 1.0e-4f)
+                response.liveMagnitude = responseOf (m);
         }
     }
     else if (shownKind == params::KindResonator)
@@ -537,8 +571,39 @@ LaneMask::LaneMask (juce::AudioProcessorValueTreeState& state, const juce::Strin
     setMouseCursor (juce::MouseCursor::PointingHandCursor);
 }
 
+void LaneMask::setPath (ModerProcessor& p, int pathIndex, std::function<bool()> soundingFn)
+{
+    processor = &p;
+    path = pathIndex;
+    sounding = std::move (soundingFn);
+    if (sounding != nullptr)
+        startTimerHz (4);   // the source may be switched on or off elsewhere
+}
+
+void LaneMask::timerCallback()
+{
+    if (silent() != shownSilent)
+    {
+        shownSilent = silent();
+        repaint();
+    }
+}
+
+juce::String LaneMask::getTooltip()
+{
+    juce::String t;
+    if (silent())
+        t << "This feeds no lane, so it is silent: turn on at least one lane.\n\n";
+    if (processor != nullptr)
+        for (int l = 0; l < kNumLanes; ++l)
+            if (box (l).contains (hover))
+                return t + LanePanel::summary (*processor, path, l) + ((value >> l & 1) != 0 ? " (on: click to stop feeding it)" : " (click to feed it)");
+    return t + juce::SettableTooltipClient::getTooltip();
+}
+
 LaneMask::~LaneMask()
 {
+    stopTimer();
     attachment.reset();
     sendAttachments.clear();
 }
@@ -590,6 +655,14 @@ void LaneMask::paint (juce::Graphics& g)
         g.setColour (on ? juce::Colours::white : theme::textMuted);
         g.setFont (theme::font (10.5f, true));
         g.drawText (juce::String (l + 1), r, juce::Justification::centred);
+    }
+    shownSilent = silent();
+    if (shownSilent)   // a sounding source on no lane: outline the toggles
+    {
+        auto all = box (0).getUnion (box (kNumLanes - 1));
+        all = all.withSizeKeepingCentre (all.getWidth() + 3.0f, juce::jmin (all.getHeight(), 18.0f) + 3.0f);
+        g.setColour (kWarning);
+        g.drawRoundedRectangle (all, 5.0f, 1.4f);
     }
 }
 
@@ -655,7 +728,7 @@ void LaneEditor::resized()
 
 //==============================================================================
 /** One lane: number (click: its routing), output tag, volume and pan, then its inserts and an add button. */
-class LanePanel::Column final : public juce::Component, public juce::DragAndDropTarget
+class LanePanel::Column final : public juce::Component, public juce::DragAndDropTarget, public juce::TooltipClient
 {
 public:
     struct Chip final : public juce::Component, public juce::SettableTooltipClient
@@ -714,12 +787,15 @@ public:
     Column (LanePanel& o, int l)
         : owner (o), lane (l),
           volume (o.processor.state(), params::laneId (o.path, l, "volume"), "Vol", laneColour (l)),
-          pan (o.processor.state(), params::laneId (o.path, l, "pan"), "Pan", laneColour (l))
+          pan (o.processor.state(), params::laneId (o.path, l, "pan"), "Pan", laneColour (l)),
+          meter (o.processor.uiVoices().laneLevel[(size_t) o.path][(size_t) l][0],
+                 o.processor.uiVoices().laneLevel[(size_t) o.path][(size_t) l][1], laneColour (l))
     {
         volume.slider.setTooltip ("Lane " + juce::String (l + 1) + " level");
         pan.slider.setTooltip ("Lane " + juce::String (l + 1) + " stereo balance");
         addAndMakeVisible (volume);
         addAndMakeVisible (pan);
+        addAndMakeVisible (meter);
         addButton.setButtonText ("+");
         addButton.setTooltip ("Add an insert to lane " + juce::String (l + 1));
         addButton.setColour (juce::TextButton::buttonColourId, theme::panel);
@@ -752,19 +828,23 @@ public:
         repaint (badge);
     }
 
-    static constexpr int kHeaderH = 22, kKnobsH = 58, kChipH = 24, kGap = 4;
+    static constexpr int kHeaderH = 22, kKnobsH = 56, kChipH = 24, kGap = 4, kMeterW = 10;
     int preferredHeight() const { return kHeaderH + kGap + kKnobsH + kGap + (int) chips.size() * (kChipH + kGap) + kChipH + 6; }
 
+    // Channel-strip top: number then output on one row, volume / pan under it, the meter full height on the right
     void resized() override
     {
         auto b = getLocalBounds().reduced (4, 4);
-        auto header = b.removeFromTop (kHeaderH);
+        auto strip = b.removeFromTop (kHeaderH + kGap + kKnobsH);
+        meter.setBounds (strip.removeFromRight (kMeterW).reduced (0, 1));
+        strip.removeFromRight (4);
+        auto header = strip.removeFromTop (kHeaderH);
         badge = header.removeFromLeft (kHeaderH);
-        outTag = header.removeFromRight (juce::jmin (52, header.getWidth()));
-        b.removeFromTop (kGap);
-        auto knobs = b.removeFromTop (kKnobsH);
-        volume.setBounds (knobs.removeFromLeft (knobs.getWidth() / 2));
-        pan.setBounds (knobs);
+        header.removeFromLeft (4);
+        outTag = header;
+        strip.removeFromTop (kGap);
+        volume.setBounds (strip.removeFromLeft (strip.getWidth() / 2));
+        pan.setBounds (strip);
         b.removeFromTop (kGap);
         chipTop = b.getY();
         for (auto& c : chips)
@@ -784,11 +864,28 @@ public:
 
         const bool sel = owner.selected == kLaneSelection + lane;
         auto bb = badge.toFloat().withSizeKeepingCentre (22.0f, 22.0f);
+        // Level halo: a ring around the number that lights with the lane's output (-48 .. 0 dB)
+        const float peak = owner.processor.uiVoices().lanePeak[(size_t) owner.path][(size_t) lane].load (std::memory_order_relaxed);
+        const float lit = juce::jlimit (0.0f, 1.0f, (juce::Decibels::gainToDecibels (peak, -100.0f) + 48.0f) / 48.0f);
+        if (lit > 0.0f)
+        {
+            g.setColour (c.withAlpha (0.25f + 0.75f * lit));
+            g.drawEllipse (bb.expanded (1.5f), 1.0f + 1.5f * lit);
+        }
         g.setColour (c.withAlpha (sel ? 1.0f : live ? 0.2f : 0.1f));
         g.fillEllipse (bb);
         g.setColour (sel ? juce::Colours::white : c.withAlpha (live ? 1.0f : 0.55f));
         g.setFont (theme::font (11.5f, true));
         g.drawText (juce::String (lane + 1), bb, juce::Justification::centred);
+        if (problem().isNotEmpty())   // a small warning mark on the badge; the tooltip says what is wrong
+        {
+            auto w = juce::Rectangle<float> (9.0f, 9.0f).withCentre ({ bb.getRight() - 1.0f, bb.getY() + 2.0f });
+            g.setColour (kWarning);
+            g.fillEllipse (w);
+            g.setColour (juce::Colours::white);
+            g.setFont (theme::font (8.0f, true));
+            g.drawText ("!", w, juce::Justification::centred);
+        }
 
         // Where the lane goes: OUT / MAIN, a bus (voice lanes) or "-> n" (a later lane)
         const int o = juce::roundToInt (owner.processor.state().getRawParameterValue (params::laneId (owner.path, lane, "out"))->load());
@@ -819,6 +916,31 @@ public:
         }
     }
 
+    /** What looks wrong with the lane (empty when nothing does): it is shown as a mark and in the tooltip. */
+    juce::String problem() const
+    {
+        const auto fed = LanePanel::feeders (owner.processor, owner.path, lane);
+        if (! chips.empty() && fed.isEmpty())
+            return "Nothing feeds this lane, so its inserts are silent: turn its number on in a slot's voice lanes.";
+        if (! fed.isEmpty() && rawParam (owner.processor, params::laneId (owner.path, lane, "volume")) <= 0.0f)
+            return "This lane is fed but its volume is at 0: nothing comes out.";
+        return {};
+    }
+
+    juce::String getTooltip() override
+    {
+        const auto fed = LanePanel::feeders (owner.processor, owner.path, lane);
+        juce::String t = "Lane " + juce::String (lane + 1) + ": an effect chain. "
+                       + (fed.isEmpty() ? juce::String ("Fed by nothing yet.") : "Fed by " + fed.joinIntoString (", ") + ".")
+                       + " Goes to " + (shownTarget >= 0 ? "lane " + juce::String (shownTarget + 1)
+                                        : shownBus >= 0 ? "bus " + juce::String (shownBus + 1)
+                                        : owner.path == params::kVoicePath ? juce::String ("main out") : juce::String ("the oscillator's output"))
+                       + ". Click the number for its routing, the tag on the right to change where it goes.";
+        if (const auto p = problem(); p.isNotEmpty())
+            t << "\n\n" << p;
+        return t;
+    }
+
     void mouseDown (const juce::MouseEvent& e) override
     {
         if (badge.contains (e.getPosition()))
@@ -835,9 +957,9 @@ public:
                     menu.addSeparator();
             }
             else
-                menu.addItem (1, "Out", true, shownTarget < 0);
+                menu.addItem (1, "Oscillator output", true, shownTarget < 0);
             for (int l = lane + 1; l < kNumLanes; ++l)
-                menu.addItem (l + 2, "Lane " + juce::String (l + 1), true, shownTarget == l);
+                menu.addItem (l + 2, "Into lane " + juce::String (l + 1), true, shownTarget == l);
             juce::Component::SafePointer<Column> safe (this);
             menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this), [safe] (int id)
             {
@@ -877,6 +999,7 @@ public:
     LanePanel& owner;
     const int lane;
     Knob volume, pan;
+    LevelMeter meter;   // the lane's output (after volume and pan)
     juce::TextButton addButton;
     std::vector<std::unique_ptr<Chip>> chips;
     juce::Rectangle<int> badge, outTag;
@@ -927,29 +1050,29 @@ bool LanePanel::anyActive (ModerProcessor& p, int path)
 juce::StringArray LanePanel::feeders (ModerProcessor& p, int path, int lane)
 {
     juce::StringArray names;
-    if (path == params::kVoicePath)
-    {
-        for (int o = 1; o <= params::kNumOscs; ++o)
-        {
-            bool sounds = false;
-            for (int s = 0; s < kNumGeneratorSlots && ! sounds; ++s)
-                sounds = juce::roundToInt (rawParam (p, params::slotId (o, s, "type"))) != params::TypeOff;
-            if (sounds && (juce::roundToInt (rawParam (p, params::oscLanesId (o))) >> lane & 1) != 0)
-                names.add ("Osc " + juce::String (o));
-        }
-    }
-    else
-    {
-        const int o = path + 1;
+    for (int o = 1; o <= params::kNumOscs; ++o)
         for (int s = 0; s < kNumGeneratorSlots; ++s)
             if (juce::roundToInt (rawParam (p, params::slotId (o, s, "type"))) != params::TypeOff
                 && (juce::roundToInt (rawParam (p, params::slotLanesId (o, s))) >> lane & 1) != 0)
-                names.add ("Slot " + juce::String (s + 1));
-    }
+                names.add ("Osc " + juce::String (o) + " Slot " + juce::String (s + 1));
     for (int l = 0; l < lane; ++l)
         if (juce::roundToInt (rawParam (p, params::laneId (path, l, "out"))) == lane + 1)
             names.add ("Lane " + juce::String (l + 1));
     return names;
+}
+
+juce::String LanePanel::summary (ModerProcessor& p, int path, int lane)
+{
+    const auto arrow = juce::String::fromUTF8 (" \xe2\x86\x92 ");
+    juce::StringArray chain;
+    for (int slot : p.laneInserts (path, lane))
+        chain.add (p.insertLabel (path, slot).upToLastOccurrenceOf (" (", false, false));
+    const int o = juce::roundToInt (rawParam (p, params::laneId (path, lane, "out")));
+    const bool voice = path == params::kVoicePath;
+    const juce::String dest = o > lane + 1 && o <= kNumLanes ? "lane " + juce::String (o)
+                            : voice && o >= params::kLaneOutBus1 ? "bus " + juce::String (juce::jmin (o - params::kLaneOutBus1, params::kNumBuses - 1) + 1)
+                            : voice ? juce::String ("main out") : juce::String ("oscillator output");
+    return "Lane " + juce::String (lane + 1) + ": " + (chain.isEmpty() ? juce::String ("no inserts") : chain.joinIntoString (arrow)) + arrow + dest;
 }
 
 void LanePanel::select (int index)

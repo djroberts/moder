@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<ModerPatch name="Pixel Organ" category="Keys" version="1">
+  <Description>Osc 1: a SID triangle with its three voices detuned; Osc 2: a custom drawbar wave. A home organ from a game cartridge.</Description>
+  <MODER osc2_s1_custom_frames="4100.A.......MHPFDXhAxfPOJfDCQ4fVPDlDmQAaV7FFvoAbbzlGnARXhbEIJYxNnjhJTvB+s.9KBGymyjWMOcSH47tN4xye9.DP7GDsCgVQVbDvHQlRCvTmMIySAC0RR87TMUkwVkCVklECa0FWG20FekFXwFl7hwBYfUlilU6YUil6oEvZMvlDsAgaH7F9uENbDGGnxQ2bBQWB0gbcAZ2L248cAhmG4QadCo2x50zdGu2N7cJeMzWa8UbeW32X9gpel6mG+A0e68Gn+86eX+25+c+e9+2++o+ev+G3+o7eu9mi+k1e97mC+ksee5WX90geU2Wh8gSeiymh7wBeKumY60udPpGH5wZd0j2t34Cd8dmN2QqcrXWn0MQcCRW7y00bGK2KxYYb6CmWvA7af7Fft4ca7zFlrQ+ZOslppQfZdkFtnIAZrclwlAhY5UV0jACYLNV5hYjXkFFAgQFXE+EJewnWw2EVcALWpvkkaMvVxo03YYUVKikPXw6U2bUsVQiU2V0NUILUKQ00SY1T2K0hREhT5FUUQQOTUBUNP88SI9TMOQtSU5jRNEfS71TdMgSS6yDvLgHSSwTHLE+REujlKM2RNsDKKwvRuqD0JwqRlpzjJInRyozYJ0kRUozSJsjRIoTRJsjROoTUJwkRloDbJ0mRJpjlJopR7pzyJMtR3qzCKYxR9rzUKA2RKtToKE7RbuD9KUASwvjSLsFSGxDoLALSbyD9LMQStzTRMIVS60DkMsZSB2z0MwdS+2TDNIhSw3DPNwjSW4TXNklSu4DcNYmS24jcNMmSt4zYN0kSR4DQNQiSh3TCNYeSb2DvMIZSA1TWMcSSNzz3LUKSDxDTLoASguToKc1RkrT3JooRQoDAJUaRikjCIYKRbgj+G44Q7bj0F4lQCXTkEURQxRTODU7PJMTyB0jPKGzQAALP2.Dq+3wON5C+8fVORyiN7.5NDriY5bbNkjyf338M3bSj1fdM9TijzX9L3LShxjcLnDycvP7KQ7hWtnZK0yBPrn3JUqxGpjVJyhR+mbzIRZR2kfRIzQBvivvHZIBpgbOHGABlentG93gjcfNG+vwkaHuFMowpYnPFpgQyWHyEXZQ.VvVEYSARTn6DtLAoRzgDYFwEQbIDa.QnOnxC15.QNXcCp0f.MzIC5vv1K72BlrPzJ3mBunv3IrYBVk.EITMBZhvXH3BB9e.zGX5A.d.WGzyAfb.BGHuAfaPzFXrA9ZftFfqA6Z.vFjrAUa.4FXuAKb.IG.zAdc.fGT5AMev8GTBBUg.hH3KB1iPLI3VBtlP7IXiB8ofwJHwBfs.rKH.CUwvpLLPCb0vsMPgCx4fzNLyCU9P9O3EDDCwJQLYD7GgYR.sD7LwoSPAE.RQ6TrUEHWgMVPpERbAfWz9EagAxXPSFglACZbmFhqASaT6FcvAgbnNGO0wrcXgG24w0dXyGS9w6ejDHhBR9f3THgFx7gLjHQJR2hXxHtMBsib+H4PBdjTKIuSBJkzUIQVhvkDeIcXxQl3lISZRslTsIxaRCmTxI5bRSmz0Iqchcm72IEdBhmj3IGdxfmv2IxchYmf0IGcBMm3wIFbB6l7rIvZhilrlIEYRGlLeIFWBlkfVI0TR.krLISRRVj3AIgOhniH1HfLR2hfoHRIxBhHbH3EhKgHNHUBxQfj+Go9QVefvG25QYdLgG.2QacjQGFygbb7AGKuwcaPxFPqQeZrhFYmwgYXSFkiQkXXDF3egpW30ERbAxV7mE1Xw6UnZElUwHUDNEgRwXTXBEqOgrSn2DEMQDS7sDuJQfRPkDpHw.RzcD4FAlQjWDbEQPQjRDSDw+P3NDeCgzPfLD.CwtPfKD3BgtP3KDECwyPrMDoCg9PzPDhDgNQTUDwEAjQHaDUGw9QPhDNIwdRjpDZKQCSHzD4MgrSz9DpPQZTjJEqSwKUTWE7VAAV3jEZZw4VTyEDdA0WXBF3gAyX.RF0kwxYHhF4oAzZfxFAtQ1aHCGKxA4bzSGV1w6cbjGe5w8d3zGk9g9e7DHiBx8fjTHZFR5gfiHEJRzhrwHiMhpi79HyPBcjLKIvSxJkPVIZVhyk.fIuXxVlPnIqZxyl.uINbRJmDzIVcBZmX2IAdBhmz3IMdhhmP3I4cxZmn0IDcxJm3vIsaBxl7oIxYRPlzfITWxkkTUIPTxwjjGInPhzif2HZLxshDkHmGBdgTPHNBxDfP4GQ7ghd3eGu0A2bTDGptwBajlFBmAFYnFF4dAAWvjEPVAzT3.EHMweRHaDiCQDPryCi4.hMrJCJu.5JHfBajPLHTzAWYvYETGAANvhBPY.bBfn+ap+p1Oq7659tpuq42J9rdup1iZ8lROoyKp7fFumvy46a59lsyI6ct9mpOZ5mhdqmWq49VdxjW83jKN8geP3b.9Le2j2p0chbu51PqM9YOR1RgMgWmq0xW8KUCG0zNM+RmjzZF86PiDzl9bBOCmyb2LSMKLy7vLuKGzxJqrVJ6dxHl7IIyLx1grIHy8wWdLVG+wwra7uFeow1Y7VFWjw1XbKFmhwrXbMFSjwZYbcFeow9ZL6FCxwZcrlGG9wsf7eHiMx1jrlIWfx0o75Je1xnuLbL2OyO17INWryn8LDP6KzwEcJRetzoNMbTyS0MX83V260ahseYal1QscPbSS2r38IeaB3oD9Khmy3EQdUkil49ctknGa5Oq96qGQ613NWuWH7uFu1xi.81TuY1e48Ii+94+x9hw+k8ur+..PMAjl.dNPzDTfA2bPZHnYBJq.9KXRCQ4vdOPJDJGw6RDAEwTwSVn1EBhAlYrpF6twwbDcGW6g1ejMHTGByh76HuRhlkHnIkcxPnzQJymBwp.4JWwRFsbcKO5hPu.+KXByNwjcLwIy.y.4LXPSlzTQMKVy90XlMJaCJ2D3MSeyG3XFNlhC33PQNBkSZ4rXNllCu4rbNTmy04LcNJmyt4TZNJlSZ4DTNTjS33fJNogCI3n8MJdCM2jsM3YiD1XZM1TyuzPDMDOiOyPqLjHCjwbOLZACtuDwKl4xssPPKLwBjqDsJNnxQovGJtdR2lffIvTRUjb2HVJxrgzLHj+Q9dvfGbzwJbbyFBowRYLEFYcQWVDVEiQAYSTlDkEAYPH1Cf4fWMvECZs.VJXUBTgvTGHkARUfTDP0.VIfVA3E.j8Oa9WW++w+h6mo9ol+t3+78kau+0iQ81PeUyim7cFewv+96c7tStGX63xt7qCy5voNsoyO5Ggtkmit49X9kkWO4VQ9tiSx3QJt.haW3uCNaf292x889din2Y38qciT2lyMhb6B2Xu8gamy1vq8pZml1rn87Y+a1NlcXYiS1Sjs7XWM17hsoXWI1GhMeXaG1yg8bXiG1+gshXiI1ph8uXeM1xiMDYGS1UkMeYWZ1QmM.ZKi1loMmZWs1PrcSay31MucDbaE2cxc4b+R260Mxceg2l48sdmv2c8crea.3aAtrfmP3gEdtgGg3pI9vhyw30MtyieB4+QN1jCS4GVt2kWi4KZN3lSy4Hdt1myB57g9xnmQ5lktroye5Do9hpGs5Ur9Uqe45Vu9Dr6D6GxturOO6lz9UsWX6x1N2sWf6q3tStCm6O59ptar6d697tav6W7dIuGy667tPuaz6H8NRuWz6.8NNu6x6g7tDuGv6s690t+q6j59gtil6G49Ht2e6V2Nqs+W6Q0dHs+N66xtgr6D6Uvt1q245es9Gq2s5ZptUpGg5JmdfoiS5titnnaE5Hfttmu14abtxlmm4mXd0kKX4vTN2jmH40Pt3i6335L94hOo3.Id6guY3IEN9feJ3WA9Afm62q8sGeKs2H5sOdWe2t1MZcOR2fysmb6E2evs3ae51sscMa+u1KqMlZil15ncCZOd16lckYKW1PkcLYSQ15is3XyL14hMpXqI1NhMgX2G14g8cXiG16gcfXqH1Uh8nXOK1Fi81XOO1Nj8JYuT1sksjYma1im8CZ6i1uo8nZis1Qr8Rai31GucBbyD2Rxs1bSR2u0cuc2f2e4srdev2d88seGA3sAtxfmR3IFt5g2j3wJtEiy23iO9RjSK4dTdhkSe4eYNyliy4kd9DnCH5tiNWoqb52ndopOw5.tN6qmE6DyNLsqY6D3datWs677tnue.7qAeyv6R7NFO6wmj7jJe+xW07qNu+yCE8fRu6zqS8CVux0+f8RYuj1+r8JbuP2i28qd+12m.9yf+V3CH9hhOv3yM90iuB4yQ9qj+M4CT9EkOR4aT9BkuN4+R9fjuC4iO9fi+v3SJ9.huV3CC9Bfuz2248lc+J2yt8pZeY12g8QWuf0+R8ZSefzWB8FO+Xy6u7VJuJxya7JEu0v+E7k+dZumt6m493syU6RytQri65mrNkp+e5nktynOC5Vdt8lWk4yVtCkmF4AONFi6l3BGtEgiF349cBeik2l1M8bCD2LtM1ZOh1tkctXO.1Mc8kVGd0qTscTC7zKLsURKZzuCMOPm3yX67INeWyHyrFL61xBqLFJ+VxHirHH22wZabNFqYw7SLXDa7vtLLlBSfvxEr3.SEvI+KP+lqu036r8NSu1x6N7N7tNs615tlt8mqj4pRtDiqX3J.tjdqR2JuscZ6R1xesuVqY09QsaSalztEsePq4yB6r7M6Ry1wrxKaxxNpr+IqWxBjrjHqBxNerdGKywxartF6nwlYrRFaiwpXrIFqhwxXrQF6kw9YroFKswBbrOGq2w9drAHKExlhr9HaUxxlrEJqmxdqrRKa6xhvrjLKPyx0r4MakyJ6rOO65yh.sjP6OztEs0QKjzlJsBSq1zFOsHTaG0FSsDUqU0ZVs1U6f0BYsZVKo0tZswVas0das2Vas0FasqV6n0lYsMVqe01VsZUKQ0xRsQTK8zRMsxRaizZFs6P6Cz98rsNKdyBzrELKxxdnrDI6+wZarqEKGwtLr2AaHvd7qq8JCutpqF452sVWqIzplrlBq0tpOqVrpIoJyotTpIiJQn56o0bppl1goNVZ+jpFoVOJPihpnOHJcghMn6.Jmexuma4otcdQmzwIzatxlFpI3YpSlTho6WhzkhZI+UZUkwRICTh1jDKoHRBXjfCIPPJ5iE7nZNFci4z3nL9.i8sX6J9khTmHSIZLhCgnvGVzgKaHUFBdgvU3.EpIg0PH0CZ2fcLHxBdmfqH33A9YfgE3IAJOfBC3k.JGfQAnM.BBfP.nA.F.fB.XB.VAfn.XP.BFfEBHr.JNfZDHVA1YfoG3NBNofyKXVCV7f4P3rDVSg8VHSFJtg+cnHH1Lh+kHNJduh9tHiLBVi733GOh.j3CI7Q5tjyO4+TJgkqb4RXJWlfpI0a5PmO44keVNn4H5jiROoaY5wmpSpypZLrVaq+7pyvNlr8OKm0BzspiKl5xDuD3Kv+JXvGMbDE+swwh7gJGFy93LHPSfzrO80UW701lcpa+Y2X98jgC43PVdjmSY5Yt9msa56uFOtyOb8Neu14e99y2O"
+         patch_name="Pixel Organ" patch_category="Keys">
+    <PARAM id="env1_attack" value="3.000000953674316"/>
+    <PARAM id="env1_decay" value="100.0"/>
+    <PARAM id="env1_release" value="80.00003051757812"/>
+    <PARAM id="env1_sustain" value="1.0"/>
+    <PARAM id="osc1_s1_send1" value="1.0"/>
+    <PARAM id="osc1_s1_type" value="11.0"/>
+    <PARAM id="osc1_s1_vco64_detune" value="0.300000011920929"/>
+    <PARAM id="osc1_s1_vco64_voices" value="3.0"/>
+    <PARAM id="osc1_s1_vco64_wave" value="0.0"/>
+    <PARAM id="osc1_s2_send1" value="1.0"/>
+    <PARAM id="osc1_s3_send1" value="1.0"/>
+    <PARAM id="osc1_s4_send1" value="1.0"/>
+    <PARAM id="osc1_s5_send1" value="1.0"/>
+    <PARAM id="osc2_s1_level" value="0.6000000238418579"/>
+    <PARAM id="osc2_s1_send1" value="1.0"/>
+    <PARAM id="osc2_s1_type" value="4.0"/>
+    <PARAM id="osc2_s2_send1" value="1.0"/>
+    <PARAM id="osc2_s3_send1" value="1.0"/>
+    <PARAM id="osc2_s4_send1" value="1.0"/>
+    <PARAM id="osc2_s5_send1" value="1.0"/>
+    <PARAM id="voice_lane1_volume" value="0.07699999958276749"/>
+    <PARAM id="voice_lane2_volume" value="0.0390000008046627"/>
+    <PARAM id="voice_lane3_volume" value="0.0390000008046627"/>
+    <PARAM id="voice_lane4_volume" value="0.0390000008046627"/>
+    <BUSFX>
+      <SLOT pool="0" bus="3" order="0" type="2.0" on="1.0" mode="2.0" mix="0.3499999940395355"
+            p1="1.0" p2="0.0" p3="0.0" p4="0.0" p5="0.0" p6="0.0" p7="0.0"
+            p8="0.0" p9="0.0" p10="0.0" p11="0.0"/>
+      <SLOT pool="1" bus="3" order="1" type="7.0" on="1.0" mode="0.0" mix="0.4000000059604645"
+            p1="0.6000000238418579" p2="0.2000000029802322" p3="1.0" p4="0.0"
+            p5="0.0" p6="0.0" p7="0.0" p8="0.0" p9="0.0" p10="0.0" p11="0.0"/>
+      <SLOT pool="2" bus="3" order="2" type="1.0" on="1.0" mode="0.0" mix="0.1500000059604645"
+            p1="0.449999988079071" p2="0.6000000238418579" p3="0.2000000029802322"
+            p4="1.0" p5="0.800000011920929" p6="0.0" p7="0.0" p8="0.0" p9="0.0"
+            p10="0.0" p11="0.0"/>
+    </BUSFX>
+  </MODER>
+</ModerPatch>

@@ -22,6 +22,8 @@ struct ModDest {
     bool isVirtual = false;
 
     juce::String fullName() const { return group + " " + name; }
+    // After the voices (bus volume / pan / effects): only global sources reach it (see moder::sourceIsGlobal).
+    bool isGlobal() const { return moder::isGlobalParam(target.param); }
 };
 
 const std::vector<ModDest>& modDestinations();

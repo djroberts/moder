@@ -1,5 +1,6 @@
 #include "SpectralEditor.h"
 
+#include "../LibraryIndex.h"
 #include "ModerLookAndFeel.h"
 #include "Theme.h"
 #include "Widgets.h"
@@ -1316,38 +1317,27 @@ void SpectralEditorPanel::timerCallback()
 
 void SpectralEditorPanel::loadMenu()
 {
+    // From the library snapshots (scanned off the message thread: the folders may be on a cloud drive)
     auto targets = std::make_shared<std::vector<juce::File>>();
-    std::function<void (juce::PopupMenu&, const juce::File&, const juce::String&, int)> addTree;
-    addTree = [&addTree, &targets] (juce::PopupMenu& menu, const juce::File& dir, const juce::String& pattern, int depth)
+    juce::SharedResourcePointer<LibraryIndex> library;
+    bool scanning = false;
+    auto addTree = [&] (juce::PopupMenu& m, const juce::File& root, const juce::String& pattern)
     {
-        if (depth < 5)
-            for (const auto& sub : dir.findChildFiles (juce::File::findDirectories, false))
-            {
-                juce::PopupMenu subMenu;
-                addTree (subMenu, sub, pattern, depth + 1);
-                if (subMenu.getNumItems() > 0)
-                    menu.addSubMenu (sub.getFileName(), subMenu);
-            }
-        auto files = dir.findChildFiles (juce::File::findFiles, false, pattern);
-        files.sort();
-        for (const auto& f : files)
-        {
-            if (targets->size() >= 4000)   // a huge user folder: keep the menu usable (Browse... reaches the rest)
-                return;
-            targets->push_back (f);
-            menu.addItem ((int) targets->size(), f.getFileNameWithoutExtension());
-        }
+        if (root == juce::File {})
+            return;
+        if (const auto tree = library->get (root))
+            addLibraryTree (m, *tree, pattern, *targets, 0, 5);
+        else
+            scanning = true;
     };
     juce::PopupMenu menu, ms, shots, samples, user;
-    if (const auto root = ModerProcessor::multisampleRoot(); root.isDirectory())
-        addTree (ms, root, "*.sfz;*.SFZ", 0);
-    if (const auto root = ModerProcessor::oneShotRoot(); root.isDirectory())
-        addTree (shots, root, "*.sfz;*.SFZ", 0);
-    if (const auto root = ModerProcessor::presetRoot().getChildFile ("Samples"); root.isDirectory())
-        addTree (samples, root, "*.wav;*.aif;*.aiff;*.flac;*.ogg", 0);
+    addTree (ms, ModerProcessor::multisampleRoot(), "*.sfz");
+    addTree (shots, ModerProcessor::oneShotRoot(), "*.sfz");
+    addTree (samples, ModerProcessor::presetRoot().getChildFile ("Samples"), "*.wav;*.aif;*.aiff;*.flac;*.ogg");
     const auto userRoot = juce::SharedResourcePointer<DxLibrary>()->sampleFolder();   // Settings: the extra sample folder
-    if (userRoot.isDirectory())
-        addTree (user, userRoot, "*.wav;*.wave;*.aif;*.aiff;*.flac;*.ogg;*.sfz", 0);
+    addTree (user, userRoot, "*.wav;*.wave;*.aif;*.aiff;*.flac;*.ogg;*.sfz");
+    if (scanning)
+        menu.addItem (-1, "Scanning the library...", false);
     if (ms.getNumItems() > 0)
         menu.addSubMenu ("Multisamples", ms);
     if (shots.getNumItems() > 0)

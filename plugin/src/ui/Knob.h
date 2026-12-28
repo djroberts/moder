@@ -47,6 +47,13 @@ public:
     /** Rotary area in this component's coordinates. */
     juce::Rectangle<float> getDialBounds() const;
 
+    /** The value where the newest voice's modulation currently has this knob (its own value when unmodulated). */
+    double getLiveValue()
+    {
+        const double base = slider.valueToProportionOfLength (slider.getValue());
+        return slider.proportionOfLengthToValue (juce::jlimit (0.0, 1.0, base + (double) live));
+    }
+
     /** Adds a secondary -1..1 "curve" parameter: right-drag (or ctrl-drag) on the dial changes it,
         right double-click resets it, and an inner ring shows it relative to the knob's value. */
     void setCurveParameter (juce::AudioProcessorValueTreeState& state, const juce::String& curveParamID);

@@ -27,9 +27,16 @@ inline juce::Colour busColour (int bus)
 
 /** Which lanes a source feeds: four toggles (1..4) bound to a lane-mask parameter (bit l = lane l + 1).
     With send ids (one per lane), each toggle gets a small send-level dial next to it. */
-class LaneMask final : public juce::Component, public juce::SettableTooltipClient
+class LaneMask final : public juce::Component, public juce::SettableTooltipClient, private juce::Timer
 {
 public:
+    /** Optional: the path the lanes belong to (params::kVoicePath for the voice), so a hovered lane's tooltip
+        says what it runs and where it goes; and whether the source makes sound, so a sounding source that
+        feeds no lane is marked (it is silent). */
+    void setPath (ModerProcessor& p, int pathIndex, std::function<bool()> soundingFn = {});
+    juce::String getTooltip() override;
+    void mouseMove (const juce::MouseEvent& e) override { hover = e.position; }
+
     LaneMask (juce::AudioProcessorValueTreeState&, const juce::String& paramID, juce::StringArray sendIDs = {});
     ~LaneMask() override;
 
@@ -42,6 +49,13 @@ public:
     void setChipWidth (float w) { chipWidth = w; repaint(); }
 
 private:
+    void timerCallback() override;
+    bool silent() const { return value == 0 && sounding != nullptr && sounding(); }
+    ModerProcessor* processor = nullptr;
+    int path = -1;
+    std::function<bool()> sounding;
+    bool shownSilent = false;
+    juce::Point<float> hover;
     float chipWidth = 0.0f;
     juce::Rectangle<float> cell (int lane) const;
     juce::Rectangle<float> box (int lane) const;
@@ -80,6 +94,7 @@ public:
     juce::Colour colour;
     float dbTop = 18.0f, dbBottom = -36.0f;
     std::function<float (float hz)> magnitude;  // linear out / in
+    std::function<float (float hz)> liveMagnitude;  // where modulation currently has it (lighter), or null
     std::vector<float> markers;                 // Hz
     juce::String caption;
     void paint (juce::Graphics&) override;
@@ -161,6 +176,8 @@ public:
     static bool anyActive (ModerProcessor&, int path);
     /** What feeds a lane: its sources (slots / oscillators) and earlier lanes routed into it. */
     static juce::StringArray feeders (ModerProcessor&, int path, int lane);
+    /** One line on a lane: what it runs and where it goes, e.g. "Lane 2: Filter → Drive → main out". */
+    static juce::String summary (ModerProcessor&, int path, int lane);
 
     /** Selects an insert (its pool slot) or a lane's routing (kLaneSelection + lane); -1 closes the editor. */
     void select (int index);

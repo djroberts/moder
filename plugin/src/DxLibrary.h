@@ -87,9 +87,11 @@ public:
 private:
     void run() override;
     void handleAsyncUpdate() override;
-    void loadCache();
-    void saveCache();
-    void publish();
+    // Scan-thread steps; each stops early (returning false) when the thread is asked to exit, so
+    // stopThread never has to kill it by force (a big library takes seconds to load / publish).
+    bool loadCache();
+    bool saveCache();
+    bool publish();
     juce::File cacheFile() const;
 
     struct FileRecord {

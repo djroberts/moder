@@ -30,14 +30,15 @@ int naturalHarmonics(int cycleLength) { return std::min(Wavetable::kMaxHarmonics
 
 // Frame length of a wavetable file: its 'clm ' chunk, else 2048 when the length is a multiple of it,
 // else the whole file (a single cycle).
-size_t frameSizeOf(const WavData& wav) {
-    const auto total = wav.samples.size();
-    if (wav.clmFrameSize >= 3 && total >= static_cast<size_t>(wav.clmFrameSize))
-        return static_cast<size_t>(wav.clmFrameSize);
+size_t frameSizeOf(size_t total, int clmFrameSize) {
+    if (clmFrameSize >= 3 && total >= static_cast<size_t>(clmFrameSize))
+        return static_cast<size_t>(clmFrameSize);
     if (total >= 2048 && total % 2048 == 0)
         return 2048;
     return total;
 }
+
+size_t frameSizeOf(const WavData& wav) { return frameSizeOf(wav.samples.size(), wav.clmFrameSize); }
 
 bool setError(std::string* error, std::string msg) {
     if (error != nullptr)
@@ -93,7 +94,7 @@ Harmonics analyseCycle(const float* samples, int numSamples, int maxHarmonic) {
         return c;
     }
 
-    // Direct DFT for arbitrary lengths (e.g. 600-sample AKWF cycles): O(N * M), offline only.
+    // Direct DFT for arbitrary lengths (e.g. 600-sample single cycles): O(N * M), offline only.
     std::vector<std::complex<double>> twiddle(static_cast<size_t>(numSamples));
     for (int k = 0; k < numSamples; ++k)
         twiddle[static_cast<size_t>(k)] = std::polar(1.0, -2.0 * std::numbers::pi * k / numSamples);
@@ -229,7 +230,36 @@ std::shared_ptr<Wavetable> makeWavetable(std::string name, const std::vector<std
     return table;
 }
 
-std::shared_ptr<Wavetable> loadSingleCycle(const std::filesystem::path& file, std::string* error) {
+std::shared_ptr<Wavetable> loadSingleCycle(const std::filesystem::path& path, std::string* error) {
+    // "<table>.wav#N": frame N (1-based) of a multi-frame wavetable file, as a single cycle.
+    auto file = path;
+    int frame = 0;
+    if (const auto s = path.string(); s.find('#') != std::string::npos) {
+        const auto hash = s.rfind('#');
+        const auto digits = s.substr(hash + 1);
+        if (!digits.empty() && std::all_of(digits.begin(), digits.end(), [](unsigned char c) { return std::isdigit(c) != 0; })) {
+            file = s.substr(0, hash);
+            frame = std::atoi(digits.c_str());
+        }
+    }
+    if (frame > 0) {
+        std::string err;
+        auto wav = readWav(file, &err);
+        if (!wav) {
+            setError(error, file.filename().string() + ": " + err);
+            return nullptr;
+        }
+        const auto frameSize = frameSizeOf(*wav);
+        const auto start = static_cast<size_t>(frame - 1) * frameSize;
+        if (frameSize < 3 || start + frameSize > wav->samples.size()) {
+            setError(error, file.filename().string() + ": no frame " + std::to_string(frame));
+            return nullptr;
+        }
+        std::vector<float> cycle(wav->samples.begin() + static_cast<std::ptrdiff_t>(start),
+                                 wav->samples.begin() + static_cast<std::ptrdiff_t>(start + frameSize));
+        return makeWavetable(file.stem().string() + " " + std::to_string(frame), {std::move(cycle)});
+    }
+
     std::string err;
     auto wav = readWav(file, &err);
     if (!wav) {
@@ -244,11 +274,11 @@ std::shared_ptr<Wavetable> loadSingleCycle(const std::filesystem::path& file, st
 }
 
 int wavetableFrameCount(const std::filesystem::path& file) {
-    const auto wav = readWav(file);
-    if (!wav || wav->samples.size() < 3)
+    const auto info = readWavInfo(file); // header only: listing many files must stay cheap
+    if (!info || info->numFrames < 3)
         return 0;
-    const auto frameSize = frameSizeOf(*wav);
-    return static_cast<int>(std::min(wav->samples.size() / frameSize, static_cast<size_t>(Wavetable::kMaxFrames)));
+    const auto frameSize = frameSizeOf(info->numFrames, info->clmFrameSize);
+    return static_cast<int>(std::min(info->numFrames / frameSize, static_cast<size_t>(Wavetable::kMaxFrames)));
 }
 
 std::shared_ptr<Wavetable> loadWavetable(const std::filesystem::path& path, std::string* error) {

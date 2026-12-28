@@ -13,13 +13,13 @@
 
 namespace moder {
 
-// A small picture of a step shape (with its curve) filling r, as on the palette and the step chips.
+// A small picture of a step shape (with its curve) filling r, as on the step chips and the shape menu.
 void drawModSeqShapeIcon(juce::Graphics&, juce::Rectangle<float> r, ModSeqShape, float curve, juce::Colour, bool filled);
 
 /** The step grid of the selected pattern. Every step is drawn as its shape across its width, and every edge
     is live, no modes: drag in a step to draw levels (sweep across steps), its right edge to set its width,
     its curve dot to bend it (as the envelope curves). Under each bar a chip shows its shape: click it for the
-    shape menu, or drag a shape from the palette across the steps. Double-click resets what is under the
+    shape menu. Double-click resets what is under the
     mouse (level, width, curve or shape). Steps past the length are dimmed; the playhead marks the step the
     newest voice (or the free clock) is at; the step being touched shows its value. */
 class ModSeqSteps final : public juce::Component, private juce::Timer {
@@ -34,9 +34,6 @@ public:
     void mouseMove(const juce::MouseEvent&) override;
     void mouseExit(const juce::MouseEvent&) override;
     void mouseUp(const juce::MouseEvent&) override;
-
-    // A shape dragged from the palette: paints the step under the screen point (nullopt = the drag ended).
-    void paintShapeAt(std::optional<juce::Point<int>> screenPos, ModSeqShape);
 
 private:
     enum class Hit { None, Level, Width, Curve, Chip };
@@ -65,27 +62,20 @@ private:
     int shownLength = 16, playStep = -1, pattern = 0;
     Target hover, drag;
     float dragStartY = 0.0f, dragCurveStart = 0.0f;
-    std::optional<int> paintedStep; // the step a palette drag is over
     juce::Point<float> lastDrag;
 };
 
-/** The shapes to pick from, drawn: drag one across the steps to paint it. */
-class ModSeqShapePalette final : public juce::Component, public juce::SettableTooltipClient {
+/** A small pill action button in the dropdowns' style: an icon and a label, accent on hover, faded when
+    disabled. */
+class PatternActionButton final : public juce::Button {
 public:
-    ModSeqShapePalette(ModSeqSteps&, juce::Colour accent);
-    void paint(juce::Graphics&) override;
-    void mouseDown(const juce::MouseEvent&) override;
-    void mouseDrag(const juce::MouseEvent&) override;
-    void mouseUp(const juce::MouseEvent&) override;
-    void mouseMove(const juce::MouseEvent&) override;
-    void mouseExit(const juce::MouseEvent&) override;
+    enum class Icon { Copy, Paste };
+    PatternActionButton(const juce::String& text, Icon, juce::Colour accent);
+    void paintButton(juce::Graphics&, bool highlighted, bool down) override;
 
 private:
-    juce::Rectangle<float> tile(int k) const;
-    int tileAt(juce::Point<float>) const;
-    ModSeqSteps& steps;
+    Icon icon;
     juce::Colour accent;
-    int hot = -1, dragging = -1;
 };
 
 /** The pattern dropdown (pick the pattern that plays and is edited; copy / paste / reset it from the same
@@ -114,7 +104,7 @@ private:
 
     Patterns patterns;
     juce::ComboBox pattern;
-    juce::TextButton copyButton{"COPY"}, pasteButton{"PASTE"};
+    PatternActionButton copyButton, pasteButton;
     Selector cc;
     juce::Rectangle<int> label, ccLabel;
     int selected = 0;
@@ -137,7 +127,6 @@ private:
     void updateLook();
 
     ModSeqSteps steps;
-    ModSeqShapePalette palette;
     juce::ToggleButton sync;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> syncAttachment;
     Selector trigger;

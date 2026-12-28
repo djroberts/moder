@@ -10,11 +10,11 @@ namespace moderfx
 {
 
 /** Bus effects (moder: buses 1..3 and main, any number in series, see FxPool). Every effect has the same
-    generic settings (type, on, mode, mix, p1..p5 normalised 0..1); what p1..p5 mean depends on the type. */
-inline constexpr int numFxParams = 5;
+    generic settings (type, on, mode, mix, p1..p11 normalised 0..1); what p1..p11 mean depends on the type. */
+inline constexpr int numFxParams = 11;
 
 /** Effect types (choice parameter order - append only, indices are saved in state). */
-enum FxType : int { FxNone = 0, FxReverb, FxChorus, FxDelay, FxPhaser, FxFlanger, FxRingMod, FxTremolo, FxDisperser, FxCompressor, FxWaveshaper, FxCosmos, NumFxTypes };
+enum FxType : int { FxNone = 0, FxReverb, FxChorus, FxDelay, FxPhaser, FxFlanger, FxRingMod, FxTremolo, FxDisperser, FxCompressor, FxWaveshaper, FxCosmos, FxShimmer, FxSquash, NumFxTypes };
 
 enum FxReverbMode : int { ReverbSpring = 0, ReverbPlate, ReverbRoom, ReverbVintageHall };
 enum FxChorusMode : int { ChorusI = 0, ChorusII, ChorusI_II };
@@ -125,6 +125,11 @@ namespace fxmap
     inline float cosmosPreMs (float v)    { return 500.0f * v * v; }
     inline float cosmosToneHz (float v)   { return expMap (v, 1000.0f, 20000.0f); }
 
+    inline float shimmerDecaySec (float v) { return expMap (v, 0.5f, 60.0f); }
+    inline int   shimmerSemis (float v)    { return juce::jlimit (-24, 24, juce::roundToInt (-24.0f + 48.0f * v)); }
+    inline float shimmerSemisValue (int st) { return (float) (st + 24) / 48.0f; }
+    inline float shimmerToneHz (float v)   { return expMap (v, 500.0f, 20000.0f); }
+
     inline float delayTimeMs (float v)    { return expMap (v, 10.0f, 2000.0f); }
     inline float delayFeedback (float v)  { return 0.98f * v; }
 
@@ -146,6 +151,10 @@ namespace fxmap
     inline float compAttackMs (float v)    { return expMap (v, 0.1f, 100.0f); }
     inline float compReleaseMs (float v)   { return expMap (v, 5.0f, 2500.0f); }
     inline float compMakeupDb (float v)    { return 24.0f * v; }
+
+    inline float squashTimeScale (float v) { return expMap (v, 0.1f, 10.0f); }   // 0.5 = 100 %
+    inline float squashOutDb (float v)     { return -24.0f + 48.0f * v; }   // output and band levels
+    inline float squashThreshDb (float v)  { return -24.0f + 48.0f * v; }   // band threshold offset
 
     inline float shaperFloorDb (float v)   { return -96.0f + 84.0f * v; }      // -96..-12 dB
     inline float shaperDriveDb (float v)   { return -24.0f + 48.0f * v; }      // pre / post gain
@@ -185,10 +194,10 @@ inline const std::array<FxTypeInfo, NumFxTypes>& fxTypes()
           { expInv (2.0f, 0.2f, 12.0f), 0.6f, 0.25f, 1.0f, 0.8f }, 0.3f, false,
           "Diffuse sets the density of the input smearing (Room only). Spring: dispersive tank with drip. Plate: vintage plate, dense and bright. Room: short with early reflections. Vintage Hall: lush, blooming modulated hall" },
 
-        { "Juno Chorus", { "I", "II", "I+II" }, ChorusI,
+        { "BBD Chorus", { "I", "II", "I+II" }, ChorusI,
           { "Width", {}, {}, {} },
           { 1.0f, 0.0f, 0.0f, 0.0f }, 0.5f, false,
-          "Juno-60 BBD chorus. I: 0.513 Hz, II: 0.863 Hz, both sweeping 1.66 - 5.35 ms with the right line inverted (stereo). "
+          "Classic dual-BBD polysynth chorus. I: 0.513 Hz, II: 0.863 Hz, both sweeping 1.66 - 5.35 ms with the right line inverted (stereo). "
           "I+II: fast 9.75 Hz shallow sweep (3.3 - 3.7 ms), mono, a Leslie-like vibrato. "
           "Width 100 % = the original stereo image, 0 % = mono. Mix 50 % = the original dry + wet balance" },
 
@@ -241,6 +250,20 @@ inline const std::array<FxTypeInfo, NumFxTypes>& fxTypes()
           { expInv (7.0f, 1.0f, 120.0f), 0.0f, 0.0f, 0.34f, 1.0f }, 0.3f, false,
           "Ambient reverb from Nephilim: dense, cold, deep stereo clouds from a sixteen-line modulated network. "
           "Swell fades the tail in, Motion is the depth of the tail modulation that keeps it smooth and non-metallic" },
+
+        { "Shimmer", {}, 0,
+          { "Decay", "Shimmer", "Pitch A", "Pitch B", "Tone" },
+          { expInv (6.0f, 0.5f, 60.0f), 0.5f, shimmerSemisValue (12), shimmerSemisValue (7), expInv (9000.0f, 500.0f, 20000.0f) }, 0.35f, false,
+          "Lush shimmer reverb: two pitch shifters in the feedback loop, so the tail climbs by Pitch A and Pitch B (semitones) on every pass. "
+          "Shimmer is how much pitched signal is fed back, Tone darkens both the tail and the halo. Octave + fifth by default" },
+
+        { "Squash", {}, 0,
+          { "Depth", "Time", "Upward", "Downward", "Output", "Low", "Mid", "High", "Low Thr", "Mid Thr", "High Thr" },
+          { 0.5f, 0.5f, 1.0f, 1.0f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f }, 1.0f, false,
+          "Over-the-top three-band compressor: low / mid / high (88 Hz and 2.5 kHz crossovers) are each squashed down above "
+          "their threshold and pulled up below it, so quiet detail and tails jump forward. Depth = amount of the whole effect, "
+          "Time scales attack and release, Upward / Downward set each half, Output trims the level. Low / Mid / High = level of each band, "
+          "Thr knobs shift a band's thresholds (both the squash-down and the lift-up point) by -24..+24 dB" },
     }};
     return types;
 }
@@ -255,7 +278,7 @@ inline juce::StringArray fxTypeNames()
     return names;
 }
 
-/** Display text of generic parameter `index` (0..3) for an effect type. */
+/** Display text of generic parameter `index` (0..numFxParams-1) for an effect type. */
 inline juce::String fxParamText (int type, int index, float v)
 {
     using namespace fxmap;
@@ -280,6 +303,10 @@ inline juce::String fxParamText (int type, int index, float v)
         case FxCosmos:
             switch (index) { case 0: return juce::String (cosmosDecaySec (v), 1) + " s"; case 2: return ms (cosmosPreMs (v));
                              case 4: return hz (cosmosToneHz (v)); default: return pct (v); }
+        case FxShimmer:
+            switch (index) { case 0: return juce::String (shimmerDecaySec (v), 1) + " s";
+                             case 2: case 3: { const int st = shimmerSemis (v); return (st > 0 ? "+" : "") + juce::String (st) + " st"; }
+                             case 4: return hz (shimmerToneHz (v)); default: return pct (v); }
         case FxChorus:
             return pct (v);
         case FxDelay:
@@ -302,6 +329,11 @@ inline juce::String fxParamText (int type, int index, float v)
         case FxWaveshaper:
             switch (index) { case 0: return pct (v); case 1: return juce::String (shaperFloorDb (v), 0) + " dB";
                              default: return juce::String (shaperDriveDb (v), 1) + " dB"; }
+        case FxSquash:
+            switch (index) { case 1: return pct (squashTimeScale (v));
+                             case 4: case 5: case 6: case 7: { const float d = squashOutDb (v); return (d > 0 ? "+" : "") + juce::String (d, 1) + " dB"; }
+                             case 8: case 9: case 10: { const float d = squashThreshDb (v); return (d > 0 ? "+" : "") + juce::String (d, 1) + " dB"; }
+                             default: return pct (v); }
         case FxDisperser:
             switch (index) { case 2: return juce::String (disperserPoles (v)); default: return pct (v); }
         default:

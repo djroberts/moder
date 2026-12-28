@@ -1,0 +1,79 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<ModerPatch name="Glockenspiel" category="Bells" version="1">
+  <Description>The glockenspiel multisample with a plate. Bright and clean.</Description>
+  <MODER osc1_s1_multisample_path="@presets/Multisamples/Bells/Glockenspiel.sfz"
+         patch_name="Glockenspiel" patch_category="Bells">
+    <PARAM id="env1_attack" value="0.4999997019767761"/>
+    <PARAM id="env1_decay" value="3000.00048828125"/>
+    <PARAM id="env1_release" value="1499.999877929688"/>
+    <PARAM id="env1_sustain" value="1.0"/>
+    <PARAM id="osc1_s1_send1" value="1.0"/>
+    <PARAM id="osc1_s1_type" value="7.0"/>
+    <PARAM id="osc1_s2_send1" value="1.0"/>
+    <PARAM id="osc1_s3_send1" value="1.0"/>
+    <PARAM id="osc1_s4_send1" value="1.0"/>
+    <PARAM id="osc1_s5_send1" value="1.0"/>
+    <PARAM id="osc2_s1_send1" value="1.0"/>
+    <PARAM id="osc2_s2_send1" value="1.0"/>
+    <PARAM id="osc2_s3_send1" value="1.0"/>
+    <PARAM id="osc2_s4_send1" value="1.0"/>
+    <PARAM id="osc2_s5_send1" value="1.0"/>
+    <PARAM id="voice_lane1_volume" value="1.0"/>
+    <PARAM id="voice_lane2_volume" value="0.7139999866485596"/>
+    <PARAM id="voice_lane3_volume" value="0.7139999866485596"/>
+    <PARAM id="voice_lane4_volume" value="0.7139999866485596"/>
+    <ZONEMAP slot="0" name="Glockenspiel" warnings="">
+      <SAMPLE path="@presets/Multisamples/Bells/Glockenspiel_S1.flac" start="0"
+              end="215999" loop="1" loopStart="0" loopEnd="-1" crossfade="0.0"/>
+      <SAMPLE path="@presets/Multisamples/Bells/Glockenspiel_S2.flac" start="0"
+              end="215999" loop="1" loopStart="0" loopEnd="-1" crossfade="0.0"/>
+      <SAMPLE path="@presets/Multisamples/Bells/Glockenspiel_S3.flac" start="0"
+              end="215999" loop="1" loopStart="0" loopEnd="-1" crossfade="0.0"/>
+      <SAMPLE path="@presets/Multisamples/Bells/Glockenspiel_S4.flac" start="0"
+              end="215999" loop="1" loopStart="0" loopEnd="-1" crossfade="0.0"/>
+      <SAMPLE path="@presets/Multisamples/Bells/Glockenspiel_S5.flac" start="0"
+              end="215999" loop="1" loopStart="0" loopEnd="-1" crossfade="0.0"/>
+      <SAMPLE path="@presets/Multisamples/Bells/Glockenspiel_S6.flac" start="0"
+              end="215999" loop="1" loopStart="0" loopEnd="-1" crossfade="0.0"/>
+      <SAMPLE path="@presets/Multisamples/Bells/Glockenspiel_S7.flac" start="0"
+              end="215999" loop="1" loopStart="0" loopEnd="-1" crossfade="0.0"/>
+      <SAMPLE path="@presets/Multisamples/Bells/Glockenspiel_S8.flac" start="0"
+              end="215999" loop="1" loopStart="0" loopEnd="-1" crossfade="0.0"/>
+      <SAMPLE path="@presets/Multisamples/Bells/Glockenspiel_S9.flac" start="0"
+              end="215999" loop="1" loopStart="0" loopEnd="-1" crossfade="0.0"/>
+      <SAMPLE path="@presets/Multisamples/Bells/Glockenspiel_S10.flac" start="0"
+              end="215999" loop="1" loopStart="0" loopEnd="-1" crossfade="0.0"/>
+      <SAMPLE path="@presets/Multisamples/Bells/Glockenspiel_S11.flac" start="0"
+              end="215999" loop="1" loopStart="0" loopEnd="-1" crossfade="0.0"/>
+      <ZONE sample="0" keyLo="0" keyHi="38" velLo="1" velHi="127" root="36"
+            keyTrack="1.0" tune="0.0" gain="0.0" pan="0.0" velTrack="0.0"/>
+      <ZONE sample="1" keyLo="39" keyHi="44" velLo="1" velHi="127" root="42"
+            keyTrack="1.0" tune="0.0" gain="0.0" pan="0.0" velTrack="0.0"/>
+      <ZONE sample="2" keyLo="45" keyHi="50" velLo="1" velHi="127" root="48"
+            keyTrack="1.0" tune="0.0" gain="0.0" pan="0.0" velTrack="0.0"/>
+      <ZONE sample="3" keyLo="51" keyHi="56" velLo="1" velHi="127" root="54"
+            keyTrack="1.0" tune="0.0" gain="0.0" pan="0.0" velTrack="0.0"/>
+      <ZONE sample="4" keyLo="57" keyHi="62" velLo="1" velHi="127" root="60"
+            keyTrack="1.0" tune="0.0" gain="0.0" pan="0.0" velTrack="0.0"/>
+      <ZONE sample="5" keyLo="63" keyHi="68" velLo="1" velHi="127" root="66"
+            keyTrack="1.0" tune="0.0" gain="0.0" pan="0.0" velTrack="0.0"/>
+      <ZONE sample="6" keyLo="69" keyHi="74" velLo="1" velHi="127" root="72"
+            keyTrack="1.0" tune="0.0" gain="0.0" pan="0.0" velTrack="0.0"/>
+      <ZONE sample="7" keyLo="75" keyHi="80" velLo="1" velHi="127" root="78"
+            keyTrack="1.0" tune="0.0" gain="0.0" pan="0.0" velTrack="0.0"/>
+      <ZONE sample="8" keyLo="81" keyHi="86" velLo="1" velHi="127" root="84"
+            keyTrack="1.0" tune="0.0" gain="0.0" pan="0.0" velTrack="0.0"/>
+      <ZONE sample="9" keyLo="87" keyHi="92" velLo="1" velHi="127" root="90"
+            keyTrack="1.0" tune="0.0" gain="0.0" pan="0.0" velTrack="0.0"/>
+      <ZONE sample="10" keyLo="93" keyHi="127" velLo="1" velHi="127" root="96"
+            keyTrack="1.0" tune="0.0" gain="0.0" pan="0.0" velTrack="0.0"/>
+    </ZONEMAP>
+    <BUSFX>
+      <SLOT pool="0" bus="3" order="0" type="1.0" on="1.0" mode="1.0" mix="0.2000000029802322"
+            p1="0.449999988079071" p2="0.6000000238418579" p3="0.2000000029802322"
+            p4="1.0" p5="0.800000011920929" p6="0.0" p7="0.0" p8="0.0" p9="0.0"
+            p10="0.0" p11="0.0"/>
+    </BUSFX>
+  </MODER>
+</ModerPatch>

@@ -1,0 +1,123 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<ModerPatch name="Struck Reed" category="Keys" version="1">
+  <Description>Osc 1: a physical struck bar on a modal resonator; Osc 2: the reed electric piano. Mallet meets tine.</Description>
+  <MODER osc2_s1_multisample_path="@presets/Multisamples/Keys/ReedEP.sfz"
+         mod1_dst="osc1_s1_phys_force" patch_name="Struck Reed" patch_category="Keys">
+    <PARAM id="env1_attack" value="0.9999998807907104"/>
+    <PARAM id="env1_decay" value="2500.0"/>
+    <PARAM id="env1_release" value="449.9999694824219"/>
+    <PARAM id="env1_sustain" value="1.0"/>
+    <PARAM id="mod1_amt" value="0.3999999761581421"/>
+    <PARAM id="mod1_src" value="7.0"/>
+    <PARAM id="osc1_s1_level" value="0.5"/>
+    <PARAM id="osc1_s1_phys_exciter" value="1.0"/>
+    <PARAM id="osc1_s1_phys_material" value="0.4000000059604645"/>
+    <PARAM id="osc1_s1_phys_position" value="0.300000011920929"/>
+    <PARAM id="osc1_s1_phys_resonator" value="2.0"/>
+    <PARAM id="osc1_s1_phys_tone" value="0.5"/>
+    <PARAM id="osc1_s1_send1" value="1.0"/>
+    <PARAM id="osc1_s1_type" value="12.0"/>
+    <PARAM id="osc1_s2_send1" value="1.0"/>
+    <PARAM id="osc1_s3_send1" value="1.0"/>
+    <PARAM id="osc1_s4_send1" value="1.0"/>
+    <PARAM id="osc1_s5_send1" value="1.0"/>
+    <PARAM id="osc2_s1_send1" value="1.0"/>
+    <PARAM id="osc2_s1_type" value="7.0"/>
+    <PARAM id="osc2_s2_send1" value="1.0"/>
+    <PARAM id="osc2_s3_send1" value="1.0"/>
+    <PARAM id="osc2_s4_send1" value="1.0"/>
+    <PARAM id="osc2_s5_send1" value="1.0"/>
+    <PARAM id="voice_lane1_volume" value="0.1570000052452087"/>
+    <PARAM id="voice_lane2_volume" value="0.07800000160932541"/>
+    <PARAM id="voice_lane3_volume" value="0.07800000160932541"/>
+    <PARAM id="voice_lane4_volume" value="0.07800000160932541"/>
+    <ZONEMAP slot="8" name="ReedEP" warnings="">
+      <SAMPLE path="@presets/Multisamples/Keys/ReedEP_S1.flac" start="0" end="311999"
+              loop="1" loopStart="0" loopEnd="-1" crossfade="0.0"/>
+      <SAMPLE path="@presets/Multisamples/Keys/ReedEP_S2.flac" start="0" end="311999"
+              loop="1" loopStart="0" loopEnd="-1" crossfade="0.0"/>
+      <SAMPLE path="@presets/Multisamples/Keys/ReedEP_S3.flac" start="0" end="311999"
+              loop="1" loopStart="0" loopEnd="-1" crossfade="0.0"/>
+      <SAMPLE path="@presets/Multisamples/Keys/ReedEP_S4.flac" start="0" end="311999"
+              loop="1" loopStart="0" loopEnd="-1" crossfade="0.0"/>
+      <SAMPLE path="@presets/Multisamples/Keys/ReedEP_S5.flac" start="0" end="311999"
+              loop="1" loopStart="0" loopEnd="-1" crossfade="0.0"/>
+      <SAMPLE path="@presets/Multisamples/Keys/ReedEP_S6.flac" start="0" end="311999"
+              loop="1" loopStart="0" loopEnd="-1" crossfade="0.0"/>
+      <SAMPLE path="@presets/Multisamples/Keys/ReedEP_S7.flac" start="0" end="280086"
+              loop="1" loopStart="0" loopEnd="-1" crossfade="0.0"/>
+      <SAMPLE path="@presets/Multisamples/Keys/ReedEP_S8.flac" start="0" end="243829"
+              loop="1" loopStart="0" loopEnd="-1" crossfade="0.0"/>
+      <SAMPLE path="@presets/Multisamples/Keys/ReedEP_S9.flac" start="0" end="212266"
+              loop="1" loopStart="0" loopEnd="-1" crossfade="0.0"/>
+      <SAMPLE path="@presets/Multisamples/Keys/ReedEP_S10.flac" start="0" end="184788"
+              loop="1" loopStart="0" loopEnd="-1" crossfade="0.0"/>
+      <SAMPLE path="@presets/Multisamples/Keys/ReedEP_S11.flac" start="0" end="160867"
+              loop="1" loopStart="0" loopEnd="-1" crossfade="0.0"/>
+      <SAMPLE path="@presets/Multisamples/Keys/ReedEP_S12.flac" start="0" end="140042"
+              loop="1" loopStart="0" loopEnd="-1" crossfade="0.0"/>
+      <SAMPLE path="@presets/Multisamples/Keys/ReedEP_S13.flac" start="0" end="121914"
+              loop="1" loopStart="0" loopEnd="-1" crossfade="0.0"/>
+      <SAMPLE path="@presets/Multisamples/Keys/ReedEP_S14.flac" start="0" end="119999"
+              loop="1" loopStart="0" loopEnd="-1" crossfade="0.0"/>
+      <SAMPLE path="@presets/Multisamples/Keys/ReedEP_S15.flac" start="0" end="119999"
+              loop="1" loopStart="0" loopEnd="-1" crossfade="0.0"/>
+      <SAMPLE path="@presets/Multisamples/Keys/ReedEP_S16.flac" start="0" end="119999"
+              loop="1" loopStart="0" loopEnd="-1" crossfade="0.0"/>
+      <SAMPLE path="@presets/Multisamples/Keys/ReedEP_S17.flac" start="0" end="119999"
+              loop="1" loopStart="0" loopEnd="-1" crossfade="0.0"/>
+      <SAMPLE path="@presets/Multisamples/Keys/ReedEP_S18.flac" start="0" end="119999"
+              loop="1" loopStart="0" loopEnd="-1" crossfade="0.0"/>
+      <SAMPLE path="@presets/Multisamples/Keys/ReedEP_S19.flac" start="0" end="119999"
+              loop="1" loopStart="0" loopEnd="-1" crossfade="0.0"/>
+      <ZONE sample="0" keyLo="0" keyHi="25" velLo="1" velHi="127" root="24"
+            keyTrack="1.0" tune="0.0" gain="0.0" pan="0.0" velTrack="0.0"/>
+      <ZONE sample="1" keyLo="26" keyHi="29" velLo="1" velHi="127" root="28"
+            keyTrack="1.0" tune="0.0" gain="0.0" pan="0.0" velTrack="0.0"/>
+      <ZONE sample="2" keyLo="30" keyHi="33" velLo="1" velHi="127" root="32"
+            keyTrack="1.0" tune="0.0" gain="0.0" pan="0.0" velTrack="0.0"/>
+      <ZONE sample="3" keyLo="34" keyHi="37" velLo="1" velHi="127" root="36"
+            keyTrack="1.0" tune="0.0" gain="0.0" pan="0.0" velTrack="0.0"/>
+      <ZONE sample="4" keyLo="38" keyHi="41" velLo="1" velHi="127" root="40"
+            keyTrack="1.0" tune="0.0" gain="0.0" pan="0.0" velTrack="0.0"/>
+      <ZONE sample="5" keyLo="42" keyHi="45" velLo="1" velHi="127" root="44"
+            keyTrack="1.0" tune="0.0" gain="0.0" pan="0.0" velTrack="0.0"/>
+      <ZONE sample="6" keyLo="46" keyHi="49" velLo="1" velHi="127" root="48"
+            keyTrack="1.0" tune="0.0" gain="0.0" pan="0.0" velTrack="0.0"/>
+      <ZONE sample="7" keyLo="50" keyHi="53" velLo="1" velHi="127" root="52"
+            keyTrack="1.0" tune="0.0" gain="0.0" pan="0.0" velTrack="0.0"/>
+      <ZONE sample="8" keyLo="54" keyHi="57" velLo="1" velHi="127" root="56"
+            keyTrack="1.0" tune="0.0" gain="0.0" pan="0.0" velTrack="0.0"/>
+      <ZONE sample="9" keyLo="58" keyHi="61" velLo="1" velHi="127" root="60"
+            keyTrack="1.0" tune="0.0" gain="0.0" pan="0.0" velTrack="0.0"/>
+      <ZONE sample="10" keyLo="62" keyHi="65" velLo="1" velHi="127" root="64"
+            keyTrack="1.0" tune="0.0" gain="0.0" pan="0.0" velTrack="0.0"/>
+      <ZONE sample="11" keyLo="66" keyHi="69" velLo="1" velHi="127" root="68"
+            keyTrack="1.0" tune="0.0" gain="0.0" pan="0.0" velTrack="0.0"/>
+      <ZONE sample="12" keyLo="70" keyHi="73" velLo="1" velHi="127" root="72"
+            keyTrack="1.0" tune="0.0" gain="0.0" pan="0.0" velTrack="0.0"/>
+      <ZONE sample="13" keyLo="74" keyHi="77" velLo="1" velHi="127" root="76"
+            keyTrack="1.0" tune="0.0" gain="0.0" pan="0.0" velTrack="0.0"/>
+      <ZONE sample="14" keyLo="78" keyHi="81" velLo="1" velHi="127" root="80"
+            keyTrack="1.0" tune="0.0" gain="0.0" pan="0.0" velTrack="0.0"/>
+      <ZONE sample="15" keyLo="82" keyHi="85" velLo="1" velHi="127" root="84"
+            keyTrack="1.0" tune="0.0" gain="0.0" pan="0.0" velTrack="0.0"/>
+      <ZONE sample="16" keyLo="86" keyHi="89" velLo="1" velHi="127" root="88"
+            keyTrack="1.0" tune="0.0" gain="0.0" pan="0.0" velTrack="0.0"/>
+      <ZONE sample="17" keyLo="90" keyHi="93" velLo="1" velHi="127" root="92"
+            keyTrack="1.0" tune="0.0" gain="0.0" pan="0.0" velTrack="0.0"/>
+      <ZONE sample="18" keyLo="94" keyHi="127" velLo="1" velHi="127" root="96"
+            keyTrack="1.0" tune="0.0" gain="0.0" pan="0.0" velTrack="0.0"/>
+    </ZONEMAP>
+    <BUSFX>
+      <SLOT pool="0" bus="3" order="0" type="7.0" on="1.0" mode="0.0" mix="0.4000000059604645"
+            p1="0.3499999940395355" p2="0.25" p3="1.0" p4="0.0" p5="0.0"
+            p6="0.0" p7="0.0" p8="0.0" p9="0.0" p10="0.0" p11="0.0"/>
+      <SLOT pool="1" bus="3" order="1" type="1.0" on="1.0" mode="2.0" mix="0.2000000029802322"
+            p1="0.449999988079071" p2="0.6000000238418579" p3="0.2000000029802322"
+            p4="1.0" p5="0.800000011920929" p6="0.0" p7="0.0" p8="0.0" p9="0.0"
+            p10="0.0" p11="0.0"/>
+    </BUSFX>
+  </MODER>
+</ModerPatch>

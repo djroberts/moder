@@ -1,9 +1,11 @@
 #pragma once
 
+#include "../LibraryIndex.h"
 #include "../Parameters.h"
 #include "FmPanel.h"
 #include "Knob.h"
 #include "LanePanel.h"
+#include "ModUI.h"
 #include "NoiseView.h"
 #include "SculptEditor.h"
 #include "TabBar.h"
@@ -47,6 +49,7 @@ private:
     bool isWaveChainSlot() const { return shownType == params::TypeWaveChain; }
     bool isGranularSlot() const { return shownType == params::TypeGranular; }
     bool isVco64Slot() const { return shownType == params::TypeVco64; }   // no warp: the bottom band is the unison page alone
+    bool isPhysicalSlot() const { return shownType == params::TypePhysical; }   // no warp or unison: the bottom band is its macros
     bool isSampleLayout() const { return isMultisampleSlot() || isSpectralSlot() || isWaveChainSlot() || isGranularSlot(); }   // loader in the header, big preview
     void ensureFm();   // the FM views are made the first time the slot is FM
 
@@ -74,6 +77,10 @@ private:
     Selector vcoArp;   // VCO64Arp's arpeggiator (in the unison well): Off / Up / Down / Ping-Pong, and its Speed
     Knob vcoArpSpeed;
     Vco64Table vcoTable;           // VCO64Arp's table: the left of the bottom band, unison + arp on the right
+    // Physical: exciter (header), resonator (above the status), the five macros in one well over the bottom band
+    Selector physExciter, physResonator;
+    Knob physDecay, physTone, physPosition, physMaterial, physForce;
+    juce::Rectangle<int> physArea, physTitle, physResLabel;
     juce::Rectangle<int> vcoArpLabel, vcoUnisonArea, vcoUnisonTitle;
     bool shownVcoArp = false;
     bool shownRingFixed = false;
@@ -85,6 +92,7 @@ private:
     std::unique_ptr<DxVoicePill> dxPill;   // the DX7 voice (shown once a sysex library is set, or in DX7 mode)
     bool dxPillShown = false;
     juce::SharedResourcePointer<DxLibrary> dxLibrary;
+    juce::SharedResourcePointer<LibraryIndex> library;   // the source menus' folder trees, scanned off the message thread
     TabBar fmTabs;
     bool fmUnisonPage = false;
     void showFmPage (bool unison);
@@ -123,14 +131,14 @@ private:
     juce::String statusText;
     bool statusIsError = false;
     juce::Rectangle<int> statusArea;
-    LaneMask laneMask { processor.state(), params::keyId (slot, "lanes") };   // the osc lanes this slot feeds (chips over the send knobs)
+    LaneMask laneMask { processor.state(), params::keyId (slot, "lanes") };   // the voice lanes this slot feeds (chips over the send knobs)
     std::array<std::unique_ptr<Knob>, kNumLanes> laneSends;                  // per-lane send level
     juce::Rectangle<int> lanesPanel, lanesTitle;
     int shownLanes = -1;
 };
 
-/** One oscillator (1..8): output display, slot tabs + the selected slot's card (or, on the LANES tab, the
-    oscillator's lanes), and the pitch / level row. Fills the whole OSC card (title row included). */
+/** One oscillator (1..8): a group of slots sharing pitch and amp envelope. Output display, slot tabs + the
+    selected slot's card, and the pitch row. Fills the whole OSC card (title row included). */
 class OscPanel final : public juce::Component, private juce::Timer
 {
 public:
@@ -142,8 +150,10 @@ public:
     /** True when any slot of the oscillator is switched on (for badges). */
     static bool anySlotOn (ModerProcessor&, int osc);
 
+    /** Shows a slot's card (0..7) (the routing view's links). */
+    void selectTab (int tab) { tabs.setSelected (tab); }
+
 private:
-    static constexpr int kLanesTab = kNumGeneratorSlots;   // after the slot tabs
 
     void timerCallback() override;
     void showSlot (int slot);
@@ -154,14 +164,27 @@ private:
     SculptStage stage;   // replaces the display while a slot is being sculpted
     TabBar tabs;
     std::vector<std::unique_ptr<SlotCard>> cards;
-    LanePanel lanes;
-    Knob octave, semi, fine, level, master;
-    LaneMask voiceLanes { processor.state(), params::oscLanesId (osc) };   // the voice lanes this osc feeds (chips over the send knobs)
-    std::array<std::unique_ptr<Knob>, kNumLanes> voiceSends;
-    juce::Label voiceLanesLabel { {}, "VOICE LANES" };
-    juce::Rectangle<int> voicePanel;
-    int shownVoiceLanes = -1;
-    void paint (juce::Graphics&) override;
+    Knob octave, semi, fine;
+
+    /** The macro knobs (global mod sources, not oscillator settings): their own card, eight small knobs in a row,
+        each under a handle that drags the macro onto any knob (like the ENV / LFO titles). */
+    struct MacroCard final : public juce::Component
+    {
+        explicit MacroCard (ModerProcessor&);
+        void paint (juce::Graphics&) override;
+        void resized() override;
+        std::vector<std::unique_ptr<ModSourceHandle>> handles;
+        std::vector<std::unique_ptr<Knob>> knobs;
+    };
+    MacroCard macroCard;
+
+public:
+    /** The editor's drag-to-modulate handlers, for the macro handles. */
+    void setSourceDragHandlers (std::function<void (int, const juce::MouseEvent&)> onDrag,
+                                std::function<void (int, const juce::MouseEvent&)> onDrop)
+    {
+        for (auto& h : macroCard.handles) { h->onDrag = onDrag; h->onDrop = onDrop; }
+    }
     bool sculpting = false;
 };
 

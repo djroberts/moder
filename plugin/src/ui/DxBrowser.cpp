@@ -209,6 +209,21 @@ void IconButton::paintButton (juce::Graphics& g, bool highlighted, bool down)
         g.drawLine (c.x - d, c.y + d, c.x + d, c.y - d, 1.8f);
         return;
     }
+    if (icon == Icon::Routing)
+    {
+        // three nodes: two sources joining into one output
+        const float d = s * 0.2f, rr = s * 0.07f;
+        const juce::Point<float> a (c.x - d, c.y - d), b (c.x - d, c.y + d), o (c.x + d, c.y);
+        juce::Path wires;
+        wires.startNewSubPath (a);
+        wires.cubicTo (c.x, a.y, c.x, o.y, o.x, o.y);
+        wires.startNewSubPath (b);
+        wires.cubicTo (c.x, b.y, c.x, o.y, o.x, o.y);
+        g.strokePath (wires, juce::PathStrokeType (1.5f));
+        for (auto p : { a, b, o })
+            g.fillEllipse (p.x - rr, p.y - rr, 2.0f * rr, 2.0f * rr);
+        return;
+    }
     // gear: a toothed ring with a hole
     juce::Path gear;
     const float outer = s * 0.36f, inner = s * 0.27f;

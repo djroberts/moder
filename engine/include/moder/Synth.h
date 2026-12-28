@@ -17,19 +17,15 @@
 namespace moder {
 
 constexpr int kNumOscillators = 8;
-constexpr int kNumPaths = kNumOscillators + 1; // one per oscillator, then the voice path
-constexpr int kVoicePath = kNumOscillators;
+constexpr int kNumPaths = 1; // the voice path (slots feed its lanes directly)
+constexpr int kVoicePath = 0;
 
 struct OscillatorParameters {
     int octave = 0;         // -4..4
     int semitones = 0;      // -12..12 ("step")
     float fineCents = 0.0f; // -100..100
-    float level = 1.0f;     // linear, after the oscillator's path
     bool muted = false;     // mute / solo (not a sound parameter: set by the host)
-    GeneratorSlots slots{};
-    PathParameters path;    // fed by the slots (each picks its lanes)
-    std::uint8_t lanes = 1; // the voice lanes this oscillator feeds (bit l = lane l; 0 = none)
-    std::array<float, kNumLanes> laneGain{1.0f, 1.0f, 1.0f, 1.0f}; // send level into each voice lane
+    GeneratorSlots slots{}; // each feeds the voice lanes it picks (GeneratorSlot::lanes), after this oscillator's amp envelope
     int ampEnv = 0;         // the envelope shaping this oscillator's volume: 0..kNumEnvelopes-1, -1 = none (gate)
 
     double pitchOffsetSemitones() const noexcept { return 12.0 * octave + semitones + fineCents / 100.0; }
@@ -42,7 +38,7 @@ enum class VoiceMode { Poly = 0, Mono, Legato };
 
 struct SynthParameters {
     std::array<OscillatorParameters, kNumOscillators> osc{};
-    PathParameters voicePath;       // fed by the oscillators (each picks its lanes), after their amp envelopes
+    PathParameters voicePath;       // fed by the slots (each picks its lanes), after their oscillator's amp envelope
     AhdsrEnvelope::Parameters env1; // envelope 1 (the default amp envelope)
     std::array<AhdsrEnvelope::Parameters, kNumEnvelopes - 1> modEnv{}; // envelopes 2..8
     // scales each envelope, as a mod source and as an amp envelope (route velocity here for velocity volume)
@@ -55,7 +51,8 @@ struct SynthParameters {
     VoiceMode voiceMode = VoiceMode::Poly;
     float glideSeconds = 0.0f;      // portamento time, 0 = off
     bool glideAlways = false;       // glide from the previous note even when notes don't overlap
-    float gain = 0.5f;              // linear master
+    float gain = 0.5f;              // linear output gain (fixed headroom; the plugin's levels are its bus volumes)
+    std::array<float, kNumMacros> macros{}; // the macro knobs, 0..1 (mod sources)
 
     SynthParameters() {
         osc[0].slots[0].table = &builtinWavetable(Waveform::Saw);
@@ -67,6 +64,35 @@ struct SynthParameters {
 inline bool sourceIsBipolar(ModSource s, const SynthParameters& p) noexcept {
     const int q = modSourceEnvSeq(s);
     return q >= 0 ? p.envSeq[static_cast<size_t>(q)].bipolar : modSourceIsBipolar(s);
+}
+
+// A source with one value for the whole synth rather than one per voice: only these reach the global
+// destinations (bus volume / pan / effects) and a global LFO's rate / amount. Global LFOs, free-running
+// mod / envelope sequencers, the arp sequencers, mod wheel, aftertouch and the macros.
+inline bool sourceIsGlobal(ModSource s, const SynthParameters& p) noexcept {
+    if (const int l = modSourceLfo(s); l >= 0)
+        return p.lfo[static_cast<size_t>(l)].global;
+    if (const int q = modSourceModSeq(s); q >= 0)
+        return p.modSeq[static_cast<size_t>(q)].trigger == ModSeqTrigger::Free;
+    if (const int q = modSourceEnvSeq(s); q >= 0)
+        return p.envSeq[static_cast<size_t>(q)].trigger == ModSeqTrigger::Free;
+    return s == ModSource::ModWheel || s == ModSource::Aftertouch || modSourceMacro(s) >= 0 || modSourceArpSeq(s) >= 0;
+}
+
+// Whether a route can work: a global destination (or a global LFO's rate / amount) needs a global source.
+inline bool modRouteWorks(ModSource s, const ModTarget& t, const SynthParameters& p) noexcept {
+    const bool globalTarget = isGlobalParam(t.param) || (isLfoParam(t.param) && t.a < kNumLfos && p.lfo[t.a].global);
+    return !globalTarget || sourceIsGlobal(s, p);
+}
+
+// A source value as a route reads it: its natural polarity converted to the route's.
+inline float routeSourceValue(float v, ModSource s, bool bipolar, const SynthParameters& p) noexcept {
+    const bool natural = sourceIsBipolar(s, p);
+    if (bipolar && !natural)
+        return 2.0f * v - 1.0f;
+    if (!bipolar && natural)
+        return 0.5f * v + 0.5f;
+    return v;
 }
 
 // Shaper tables of every path, built by the synth when a curve changes.
@@ -87,9 +113,17 @@ struct ModPlan {
     int numTargets = 0;
     std::array<bool, kNumOscillators> oscSlots{};       // the oscillator has modulated slot values
     std::array<std::uint8_t, kNumOscillators> slotLevels{}; // bit s: slot s's level is modulated
-    std::array<bool, kNumOscillators> oscLevel{};       // the oscillator's level is modulated
     std::array<bool, kNumPaths> paths{};
     unsigned gatedEnvs = 0; // bit e: envelope e has an Env Gate route
+
+    // Global routes (into a global destination or a global LFO's rate / amount), evaluated once per control
+    // block by the synth instead of per voice. A route that can't work (a per-voice source on a global
+    // destination) is in neither list.
+    std::array<Route, kMaxModRoutes> globalRoutes{};
+    std::array<int, kMaxModRoutes> globalRouteOfInput{}; // ModRoutes index -> globalRoutes index (-1: not global)
+    int numGlobalRoutes = 0;
+    std::array<ModTarget, kMaxModRoutes> globalTargets{};
+    int numGlobalTargets = 0;
 };
 
 // Everything a voice needs for one render chunk (built once per chunk by the synth).
@@ -97,10 +131,10 @@ struct VoiceChunk {
     const SynthParameters* params = nullptr;
     const CurveTables* curves = nullptr;
     std::array<const SlotRamps*, kNumOscillators> slots{};
-    std::array<bool, kNumOscillators> oscActive{};             // any slot sounding (or still ramping down)
-    std::array<float, kNumOscillators> levelStart{}, levelEnd{}; // oscillator levels, ramped over the chunk
+    std::array<bool, kNumOscillators> oscActive{}; // any slot sounding (or still ramping down)
     const ModPlan* mod = nullptr;
     std::array<double, kNumLfos> freePhase{}; // free-running LFOs: the shared clock
+    std::array<float, kNumLfos> globalLfo{};  // global LFOs: their output this block (every voice reads it)
     std::array<double, kNumModSeqs> modSeqFreePhase{}; // free-running mod sequencers: pattern phase 0..1
     std::array<double, kNumEnvSeqs> envSeqFreePos{};   // free-running envelope sequencers: position in units
     float modWheel = 0.0f, aftertouch = 0.0f;
@@ -180,6 +214,8 @@ public:
     int note() const noexcept { return note_; }
     std::uint64_t age() const noexcept { return age_; }
     float envelopeLevel() const noexcept { return env_.level(); }
+    // For meters: a voice lane's peak output over the last block (ch 0 = left, 1 = right).
+    float lanePeak(int lane, int ch) const noexcept { return voicePath_.lanePeak(lane, ch); }
 
     // For displays: the summed modulation (in knob travel) of a matrix route's destination, as of the
     // last control block (route = index into SynthParameters::mod.routes); LFO phase 0..1.
@@ -223,21 +259,21 @@ private:
     InsertParameters& insertCopy(int path, int insert, const SynthParameters& p) noexcept;
 
     std::array<SlotOscillator, kNumOscillators> osc_;
-    std::array<PathProcessor, kNumOscillators> oscPath_;
     PathProcessor voicePath_;
     CombPool combs_;
     SpectralPool spectral_; // the spectral slots' per-note state (see SlotOscillator::setSpectralPool)
     WaveChainPool chains_;  // the WaveChain slots' per-note state (see SlotOscillator::setWaveChainPool)
     GranularPool grains_;   // the granular slots' per-note state (see SlotOscillator::setGranularPool)
+    PhysicalPool phys_;     // the physical slots' per-note state (see SlotOscillator::setPhysicalPool)
     AhdsrEnvelope env_;
     std::array<AhdsrEnvelope, kNumEnvelopes - 1> modEnv_;
     std::array<Lfo, kNumLfos> lfo_;
-    std::vector<float> bufferL_, bufferR_, oscL_, oscR_;
+    std::vector<float> bufferL_, bufferR_;
     std::array<std::vector<float>, kNumEnvelopes> envBuf_; // per-sample envelope gain (level * amount) this block
     std::array<float, kNumEnvelopes> ampPrev_{};          // last block's envelope amounts (ramp starts)
     bool ampPrimed_ = false;                              // false: the next block starts the amount ramps at their end
     unsigned ampMask_ = 1;                                // bit e: an oscillator's volume follows envelope e
-    std::array<std::vector<float>, kNumLanes> oscLaneL_, oscLaneR_, voiceLaneL_, voiceLaneR_; // lane inputs
+    std::array<std::vector<float>, kNumLanes> oscLaneL_, oscLaneR_, voiceLaneL_, voiceLaneR_; // oscillator lane scratch / voice lane inputs
     std::array<float*, kNumLanes> oscLaneLp_{}, oscLaneRp_{}, voiceLaneLp_{}, voiceLaneRp_{};
     std::array<std::vector<float>, kNumBuses> busL_, busR_; // the voice path's bus outputs
     std::array<float*, kNumBuses> busLp_{}, busRp_{};
@@ -256,7 +292,7 @@ private:
     std::array<float, kMaxModRoutes> targetSum_{};     // per plan target, in knob travel
     std::array<float, kMaxModRoutes> targetPrev_{};    // last block's modulated value (ramp starts)
     std::array<SlotRamps, kNumOscillators> slotRamps_{};
-    std::array<float, kNumOscillators> pitchMod_{}, levelStart_{}, levelEnd_{};
+    std::array<float, kNumOscillators> pitchMod_{};
     std::array<std::array<InsertParameters, kInsertsPerPath>, kNumPaths> insertCopy_{};
     std::array<std::uint32_t, kNumPaths> insertCopied_{}; // bit per insert: copied this block
     std::array<PathOverrides, kNumPaths> pathOv_{};
@@ -291,8 +327,8 @@ private:
     }
 };
 
-// Polyphonic synth: kNumOscillators 8-slot oscillators, each with its own path (lanes), then the voice path and
-// per oscillator an amp envelope (any of the voice's envelopes). Envelopes and LFOs drive the modulation matrix,
+// Polyphonic synth: kNumOscillators 8-slot oscillators (groups of slots sharing a pitch and an amp envelope), their
+// slots feeding the voice path's lanes; per oscillator an amp envelope (any of the voice's envelopes). Envelopes and LFOs drive the modulation matrix,
 // evaluated every kControlBlock samples.
 // Not thread-safe: call everything from the audio thread (construction and prepare excepted).
 // Wavetables referenced by the parameters must stay alive while the synth may still read them.
@@ -336,6 +372,23 @@ public:
     // written (overwritten, master gain applied) there instead; without, they join the main output.
     void render(float* const* channels, int numChannels, int startSample, int numSamples,
                 float* const* buses = nullptr) noexcept;
+
+    // Global destinations (applied by the host after the voices). Call beginBlock before rendering a host block;
+    // after it, globalOffsetAt gives a global target's summed modulation (knob travel) at a sample of that block
+    // (target = index into modPlan().globalTargets; one value per control block).
+    void beginBlock() noexcept { frames_ = 0; }
+    float globalOffsetAt(int target, int sample) const noexcept;
+    // For displays: a matrix route's summed destination modulation as of the last control block, when global;
+    // whether the route works at all (see modRouteWorks), and a global LFO's phase and output.
+    float globalModOffset(int route) const noexcept;
+    bool routeIsGlobal(int route) const noexcept {
+        return route >= 0 && route < kMaxModRoutes && plan_.globalRouteOfInput[static_cast<size_t>(route)] >= 0;
+    }
+    bool routeWorks(int route) const noexcept {
+        return route >= 0 && route < kMaxModRoutes && (plan_.routeOfInput[static_cast<size_t>(route)] >= 0 || routeIsGlobal(route));
+    }
+    double globalLfoPhase(int lfo) const noexcept { return globalLfo_[static_cast<size_t>(lfo)].phase(); }
+    float globalLfoValue(int lfo) const noexcept { return globalLfo_[static_cast<size_t>(lfo)].lastValue(); }
 
     int activeVoiceCount() const noexcept;
     const Voice& voice(int index) const noexcept { return voices_[static_cast<size_t>(index)]; }
@@ -381,6 +434,9 @@ private:
     void snapSmoothing() noexcept;
     void updateCurveTables() noexcept;
     void buildModPlan() noexcept;
+    // The global sources and routes for one control block starting at `startSample` (fills chunk.globalLfo).
+    void modulateGlobal(int n, int startSample, VoiceChunk& chunk) noexcept;
+    void triggerGlobalLfos(bool keyWasDown) noexcept;
 
     std::vector<Voice> voices_; // kMaxVoices; on the heap (a voice is large)
     std::vector<float> scratchL_, scratchR_;
@@ -393,7 +449,6 @@ private:
     float gainSmoothCoef_ = 0.0f;
     float slotSmoothCoef_ = 0.0f;
     std::array<std::array<SlotSmoothing, kNumGeneratorSlots>, kNumOscillators> slotSmooth_{};
-    std::array<float, kNumOscillators> oscLevel_{};
     std::array<SlotRamps, kNumOscillators> ramps_{};
     std::unique_ptr<CurveTables> curveTables_ = std::make_unique<CurveTables>();
     std::array<std::array<ShaperCurve, kInsertsPerPath>, kNumPaths> builtCurves_{};
@@ -401,6 +456,15 @@ private:
     std::uint64_t noteCounter_ = 0;
     ModPlan plan_;
     std::array<double, kNumLfos> freePhase_{};
+    // Global LFOs (LfoSettings::global): one instance each, their settings with last block's modulation
+    std::array<Lfo, kNumLfos> globalLfo_;
+    std::array<LfoSettings, kNumLfos> globalLfoParams_{};
+    std::array<float, kNumLfos> globalLfoRateMul_{};
+    std::array<float, kMaxModRoutes> globalSum_{}; // per global target, the last control block's sum
+    // This host block's global target sums, one frame per control block: frameStart_[f] = its first sample
+    std::vector<float> frameSums_; // maxFrames_ * kMaxModRoutes
+    std::vector<int> frameStart_;
+    int frames_ = 0, maxFrames_ = 0;
     std::array<double, kNumModSeqs> modSeqFreePhase_{};
     std::array<double, kNumEnvSeqs> envSeqFreePos_{};
     float modWheel_ = 0.0f, aftertouch_ = 0.0f;
