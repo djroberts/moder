@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<ModerPatch name="Glint Runner" category="Arps" version="1">
+  <Description>Osc 1: the glint wavetable; Osc 2: the triangle cycle. Up and down three octaves into a shimmer. Wheel: the glints climb.</Description>
+  <MODER osc1_s1_wavetable_path="@presets/Wavetables/Moder/Metallic/Glint.wav"
+         osc2_s1_waveform_path="@presets/Wavetables/Moder/Cycles/Triangle.wav"
+         mod1_dst="osc1_s1_index" mod2_dst="env1_gate" patch_name="Glint Runner"
+         patch_category="Arps">
+    <PARAM id="arpseq1_arp" value="3.0"/>
+    <PARAM id="arpseq1_length" value="1.0"/>
+    <PARAM id="arpseq1_octaves" value="3.0"/>
+    <PARAM id="env1_attack" value="0.4999997019767761"/>
+    <PARAM id="env1_decay" value="249.9999847412109"/>
+    <PARAM id="env1_release" value="150.0"/>
+    <PARAM id="env1_sustain" value="0.0"/>
+    <PARAM id="mod1_amt" value="0.7000000476837158"/>
+    <PARAM id="mod1_src" value="9.0"/>
+    <PARAM id="mod2_amt" value="1.0"/>
+    <PARAM id="mod2_src" value="25.0"/>
+    <PARAM id="osc1_s1_index" value="0.2000000029802322"/>
+    <PARAM id="osc1_s1_level" value="0.5"/>
+    <PARAM id="osc1_s1_send1" value="1.0"/>
+    <PARAM id="osc1_s1_type" value="3.0"/>
+    <PARAM id="osc1_s2_send1" value="1.0"/>
+    <PARAM id="osc1_s3_send1" value="1.0"/>
+    <PARAM id="osc1_s4_send1" value="1.0"/>
+    <PARAM id="osc1_s5_send1" value="1.0"/>
+    <PARAM id="osc2_s1_level" value="0.6000000238418579"/>
+    <PARAM id="osc2_s1_send1" value="1.0"/>
+    <PARAM id="osc2_s1_type" value="2.0"/>
+    <PARAM id="osc2_s2_send1" value="1.0"/>
+    <PARAM id="osc2_s3_send1" value="1.0"/>
+    <PARAM id="osc2_s4_send1" value="1.0"/>
+    <PARAM id="osc2_s5_send1" value="1.0"/>
+    <PARAM id="voice_lane1_volume" value="0.6990000009536743"/>
+    <PARAM id="voice_lane2_volume" value="0.3490000069141388"/>
+    <PARAM id="voice_lane3_volume" value="0.3490000069141388"/>
+    <PARAM id="voice_lane4_volume" value="0.3490000069141388"/>
+    <BUSFX>
+      <SLOT pool="0" bus="3" order="0" type="12.0" on="1.0" mode="0.0" mix="0.25"
+            p1="0.434348851442337" p2="0.4000000059604645" p3="0.75" p4="0.6458333134651184"
+            p5="0.6000000238418579" p6="0.0" p7="0.0" p8="0.0" p9="0.0" p10="0.0"
+            p11="0.0"/>
+    </BUSFX>
+  </MODER>
+</ModerPatch>

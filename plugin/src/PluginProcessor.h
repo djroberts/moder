@@ -416,6 +416,11 @@ private:
         std::atomic<float>* physPosition = nullptr;
         std::atomic<float>* physMaterial = nullptr;
         std::atomic<float>* physForce = nullptr;
+        std::atomic<float>* physBody = nullptr;
+        std::atomic<float>* physTension = nullptr;
+        std::atomic<float>* physSpread = nullptr;
+        std::atomic<float>* physBridge = nullptr;  // params::physBridges index
+        std::atomic<float>* physCourses = nullptr; // 1..3
     };
 
     // The FM slots' own store (see fmValue), by slot key.

@@ -17,6 +17,7 @@ enum GeneratorType { TypeOff = 0, TypeBasic, TypeWaveform, TypeWavetable, TypeCu
 // Physical slots: what excites the resonator, and the resonator (moder::PhysExciter / PhysResonator order).
 inline const juce::StringArray physExciters{"Pluck", "Strike", "Bow", "Blow", "Noise"};
 inline const juce::StringArray physResonators{"String", "Tube", "Modal"};
+inline const juce::StringArray physBridges{"Flat", "Buzz", "Rattle"};
 
 // VCO64 slots: the waveform (choice index + 1 = the chip's waveform bits, see moder::Vco64Settings) and ring modulation.
 inline const juce::StringArray vco64Waves{"Triangle", "Saw", "Tri + Saw", "Pulse", "Tri + Pulse", "Saw + Pulse", "Tri + Saw + Pulse"};

@@ -147,6 +147,11 @@ SlotView readSlot (ModerProcessor& p, int slot)
         v.physSet.position = raw (p, params::keyId (slot, "phys_position"));
         v.physSet.material = raw (p, params::keyId (slot, "phys_material"));
         v.physSet.force = raw (p, params::keyId (slot, "phys_force"));
+        v.physSet.body = raw (p, params::keyId (slot, "phys_body"));
+        v.physSet.tension = raw (p, params::keyId (slot, "phys_tension"));
+        v.physSet.spread = raw (p, params::keyId (slot, "phys_spread"));
+        v.physSet.bridge = (PhysBridge) juce::jlimit (0, kNumPhysBridges - 1, juce::roundToInt (raw (p, params::keyId (slot, "phys_bridge"))));
+        v.physSet.courses = juce::jlimit (1, kMaxPhysCourses, juce::roundToInt (raw (p, params::keyId (slot, "phys_courses"))));
         v.table = nullptr;
         v.analog = nullptr;
         v.pulseWidth = 0.0f;
@@ -602,10 +607,7 @@ void SlotPreview::paintPhysical (juce::Graphics& g)
     const auto plot = area.reduced (10.0f, 14.0f);
     constexpr int kCols = 240;
     const auto& ps = view.physSet;
-    const bool same = physPeaksValid && ps.exciter == physPeaksOf.exciter && ps.resonator == physPeaksOf.resonator
-                      && juce::exactlyEqual (ps.decay, physPeaksOf.decay) && juce::exactlyEqual (ps.tone, physPeaksOf.tone)
-                      && juce::exactlyEqual (ps.position, physPeaksOf.position) && juce::exactlyEqual (ps.material, physPeaksOf.material)
-                      && juce::exactlyEqual (ps.force, physPeaksOf.force);
+    const bool same = physPeaksValid && ps.sameAs (physPeaksOf);
     if (! same)
     {
         // One note (C3 at 48 kHz, velocity 0.8), as the engine plays it: the peak of each column
@@ -613,7 +615,7 @@ void SlotPreview::paintPhysical (juce::Graphics& g)
         constexpr int total = 36000, per = total / kCols;
         auto voice = std::make_unique<PhysicalVoice>();
         voice->restart (false);
-        const PhysicalMacros m { ps.decay, ps.tone, ps.position, ps.material, ps.force };
+        const PhysicalMacros m = ps.macros();
         std::array<float, per> l {}, r {};
         physPeaks.assign (kCols, 0.0f);
         for (int c = 0; c < kCols; ++c)

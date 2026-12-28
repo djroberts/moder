@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<ModerPatch name="Tape Sat Rhodes" category="Keys" version="1">
+  <Description>Osc 1: a two-op FM electric piano; Osc 2: the tape-saturation wavetable, pushed by velocity. Squashed and echoed on tape. Wheel: more saturation.</Description>
+  <MODER osc2_s1_wavetable_path="@presets/Wavetables/Moder/Analog/TapeSat.wav"
+         mod1_dst="osc2_s1_index" mod2_dst="osc2_s1_index" patch_name="Tape Sat Rhodes"
+         patch_category="Keys">
+    <PARAM id="env1_attack" value="0.4999997019767761"/>
+    <PARAM id="env1_decay" value="2199.999755859375"/>
+    <PARAM id="env1_release" value="499.9998474121094"/>
+    <PARAM id="env1_sustain" value="0.3499999940395355"/>
+    <PARAM id="mod1_amt" value="0.5"/>
+    <PARAM id="mod1_src" value="7.0"/>
+    <PARAM id="mod2_amt" value="0.3999999761581421"/>
+    <PARAM id="mod2_src" value="9.0"/>
+    <PARAM id="osc1_s1_fm_feedback" value="0.0"/>
+    <PARAM id="osc1_s1_send1" value="1.0"/>
+    <PARAM id="osc1_s1_type" value="6.0"/>
+    <PARAM id="osc1_s2_send1" value="1.0"/>
+    <PARAM id="osc1_s3_send1" value="1.0"/>
+    <PARAM id="osc1_s4_send1" value="1.0"/>
+    <PARAM id="osc1_s5_send1" value="1.0"/>
+    <PARAM id="osc2_s1_index" value="0.1000000014901161"/>
+    <PARAM id="osc2_s1_level" value="0.300000011920929"/>
+    <PARAM id="osc2_s1_send1" value="1.0"/>
+    <PARAM id="osc2_s1_type" value="3.0"/>
+    <PARAM id="osc2_s2_send1" value="1.0"/>
+    <PARAM id="osc2_s3_send1" value="1.0"/>
+    <PARAM id="osc2_s4_send1" value="1.0"/>
+    <PARAM id="osc2_s5_send1" value="1.0"/>
+    <PARAM id="voice_lane1_volume" value="0.1949999928474426"/>
+    <PARAM id="voice_lane2_volume" value="0.09600000083446503"/>
+    <PARAM id="voice_lane3_volume" value="0.09600000083446503"/>
+    <PARAM id="voice_lane4_volume" value="0.09600000083446503"/>
+    <FX>
+      <INSERT path="0" slot="0" lane="0" order="0" kind="1.0" mix="1.0" filter="2.0"
+              cutoff="6999.99951171875" res="0.0" drive="0.0" keytrack="0.0"
+              shaper_mode="0.0" smooth="0.0" floor="-54.0" pre="3.576278686523438e-7"
+              post="3.576278686523438e-7" dist_mode="0.0" dist_drive="12.0"
+              dist_shape="0.0" dist_out="3.576278686523438e-7" ring_mode="0.0"
+              ring_track="0.0" ring_ratio="1.0" ring_hz="100.0000076293945"
+              rs_mode="0.0" rs_tune="0.0" rs_decay="400.0" rs_bright="0.5"
+              fl_rate="0.300000011920929" fl_depth="0.6000000238418579" fl_delay="2.0"
+              fl_feedback="0.5" fm_vowel="0.0" fm_shift="0.0" fm_sharp="0.3499999940395355"/>
+    </FX>
+    <BUSFX>
+      <SLOT pool="0" bus="3" order="0" type="13.0" on="1.0" mode="0.0" mix="0.3499999940395355"
+            p1="0.4000000059604645" p2="0.5" p3="0.5" p4="0.800000011920929"
+            p5="0.5" p6="0.5" p7="0.5" p8="0.5" p9="0.5" p10="0.5" p11="0.5"/>
+      <SLOT pool="1" bus="3" order="1" type="3.0" on="1.0" mode="2.0" mix="0.1800000071525574"
+            p1="0.5" p2="0.300000011920929" p3="0.4000000059604645" p4="0.5333333611488342"
+            p5="0.300000011920929" p6="0.0" p7="0.0" p8="0.0" p9="0.0" p10="0.0"
+            p11="0.0"/>
+    </BUSFX>
+    <FM>
+      <SLOT r1_2="1.0" r1_3="0.5" fmop1_decay="1800.000244140625" fmop1_sustain="0.2000000029802322"
+            fmop1_release="499.9998474121094" fmop2_level="0.4000000059604645"
+            fmop2_velocity="0.6000000238418579" fmop2_decay="600.0001220703125"
+            fmop2_sustain="0.0" fmop2_release="400.0" fmop3_coarse="14.0"
+            fmop3_level="0.119999997317791" fmop3_decay="119.9999923706055"
+            fmop3_sustain="0.0" fmop3_release="100.0" fmop4_level="0.0" fmop5_level="0.0"
+            fmop6_level="0.0" key="0"/>
+    </FM>
+  </MODER>
+</ModerPatch>

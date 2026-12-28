@@ -1,0 +1,87 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<ModerPatch name="Carillon Tower" category="Bells" version="1">
+  <Description>Osc 1: the carillon wavetable (hum, prime, minor third), struck brighter with velocity; Osc 2: the church bell; a shimmer tail. Wheel: brighter strike.</Description>
+  <MODER osc1_s1_wavetable_path="@presets/Wavetables/Moder/Metallic/Carillon.wav"
+         osc2_s1_multisample_path="@presets/Multisamples/Bells/ChurchBell.sfz"
+         mod1_dst="osc1_s1_index" mod2_dst="osc1_s1_index" patch_name="Carillon Tower"
+         patch_category="Bells">
+    <PARAM id="env1_attack" value="0.4999997019767761"/>
+    <PARAM id="env1_decay" value="3999.999755859375"/>
+    <PARAM id="env1_release" value="3000.00048828125"/>
+    <PARAM id="env1_sustain" value="0.0"/>
+    <PARAM id="mod1_amt" value="0.3999999761581421"/>
+    <PARAM id="mod1_src" value="7.0"/>
+    <PARAM id="mod2_amt" value="0.3999999761581421"/>
+    <PARAM id="mod2_src" value="9.0"/>
+    <PARAM id="osc1_s1_index" value="0.5"/>
+    <PARAM id="osc1_s1_send1" value="1.0"/>
+    <PARAM id="osc1_s1_type" value="3.0"/>
+    <PARAM id="osc1_s2_send1" value="1.0"/>
+    <PARAM id="osc1_s3_send1" value="1.0"/>
+    <PARAM id="osc1_s4_send1" value="1.0"/>
+    <PARAM id="osc1_s5_send1" value="1.0"/>
+    <PARAM id="osc2_s1_level" value="0.6000000238418579"/>
+    <PARAM id="osc2_s1_send1" value="1.0"/>
+    <PARAM id="osc2_s1_type" value="7.0"/>
+    <PARAM id="osc2_s2_send1" value="1.0"/>
+    <PARAM id="osc2_s3_send1" value="1.0"/>
+    <PARAM id="osc2_s4_send1" value="1.0"/>
+    <PARAM id="osc2_s5_send1" value="1.0"/>
+    <PARAM id="voice_lane1_volume" value="0.5550000071525574"/>
+    <PARAM id="voice_lane2_volume" value="0.2770000100135803"/>
+    <PARAM id="voice_lane3_volume" value="0.2770000100135803"/>
+    <PARAM id="voice_lane4_volume" value="0.2770000100135803"/>
+    <ZONEMAP slot="8" name="ChurchBell" warnings="">
+      <SAMPLE path="@presets/Multisamples/Bells/ChurchBell_S1.flac" start="0"
+              end="623999" loop="1" loopStart="0" loopEnd="-1" crossfade="0.0"/>
+      <SAMPLE path="@presets/Multisamples/Bells/ChurchBell_S2.flac" start="0"
+              end="623999" loop="1" loopStart="0" loopEnd="-1" crossfade="0.0"/>
+      <SAMPLE path="@presets/Multisamples/Bells/ChurchBell_S3.flac" start="0"
+              end="623999" loop="1" loopStart="0" loopEnd="-1" crossfade="0.0"/>
+      <SAMPLE path="@presets/Multisamples/Bells/ChurchBell_S4.flac" start="0"
+              end="623999" loop="1" loopStart="0" loopEnd="-1" crossfade="0.0"/>
+      <SAMPLE path="@presets/Multisamples/Bells/ChurchBell_S5.flac" start="0"
+              end="623999" loop="1" loopStart="0" loopEnd="-1" crossfade="0.0"/>
+      <SAMPLE path="@presets/Multisamples/Bells/ChurchBell_S6.flac" start="0"
+              end="623999" loop="1" loopStart="0" loopEnd="-1" crossfade="0.0"/>
+      <SAMPLE path="@presets/Multisamples/Bells/ChurchBell_S7.flac" start="0"
+              end="623999" loop="1" loopStart="0" loopEnd="-1" crossfade="0.0"/>
+      <SAMPLE path="@presets/Multisamples/Bells/ChurchBell_S8.flac" start="0"
+              end="623999" loop="1" loopStart="0" loopEnd="-1" crossfade="0.0"/>
+      <SAMPLE path="@presets/Multisamples/Bells/ChurchBell_S9.flac" start="0"
+              end="623999" loop="1" loopStart="0" loopEnd="-1" crossfade="0.0"/>
+      <SAMPLE path="@presets/Multisamples/Bells/ChurchBell_S10.flac" start="0"
+              end="623999" loop="1" loopStart="0" loopEnd="-1" crossfade="0.0"/>
+      <SAMPLE path="@presets/Multisamples/Bells/ChurchBell_S11.flac" start="0"
+              end="623999" loop="1" loopStart="0" loopEnd="-1" crossfade="0.0"/>
+      <ZONE sample="0" keyLo="0" keyHi="38" velLo="1" velHi="127" root="36"
+            keyTrack="1.0" tune="0.0" gain="0.0" pan="0.0" velTrack="0.0"/>
+      <ZONE sample="1" keyLo="39" keyHi="44" velLo="1" velHi="127" root="42"
+            keyTrack="1.0" tune="0.0" gain="0.0" pan="0.0" velTrack="0.0"/>
+      <ZONE sample="2" keyLo="45" keyHi="50" velLo="1" velHi="127" root="48"
+            keyTrack="1.0" tune="0.0" gain="0.0" pan="0.0" velTrack="0.0"/>
+      <ZONE sample="3" keyLo="51" keyHi="56" velLo="1" velHi="127" root="54"
+            keyTrack="1.0" tune="0.0" gain="0.0" pan="0.0" velTrack="0.0"/>
+      <ZONE sample="4" keyLo="57" keyHi="62" velLo="1" velHi="127" root="60"
+            keyTrack="1.0" tune="0.0" gain="0.0" pan="0.0" velTrack="0.0"/>
+      <ZONE sample="5" keyLo="63" keyHi="68" velLo="1" velHi="127" root="66"
+            keyTrack="1.0" tune="0.0" gain="0.0" pan="0.0" velTrack="0.0"/>
+      <ZONE sample="6" keyLo="69" keyHi="74" velLo="1" velHi="127" root="72"
+            keyTrack="1.0" tune="0.0" gain="0.0" pan="0.0" velTrack="0.0"/>
+      <ZONE sample="7" keyLo="75" keyHi="80" velLo="1" velHi="127" root="78"
+            keyTrack="1.0" tune="0.0" gain="0.0" pan="0.0" velTrack="0.0"/>
+      <ZONE sample="8" keyLo="81" keyHi="86" velLo="1" velHi="127" root="84"
+            keyTrack="1.0" tune="0.0" gain="0.0" pan="0.0" velTrack="0.0"/>
+      <ZONE sample="9" keyLo="87" keyHi="92" velLo="1" velHi="127" root="90"
+            keyTrack="1.0" tune="0.0" gain="0.0" pan="0.0" velTrack="0.0"/>
+      <ZONE sample="10" keyLo="93" keyHi="127" velLo="1" velHi="127" root="96"
+            keyTrack="1.0" tune="0.0" gain="0.0" pan="0.0" velTrack="0.0"/>
+    </ZONEMAP>
+    <BUSFX>
+      <SLOT pool="0" bus="3" order="0" type="12.0" on="1.0" mode="0.0" mix="0.300000011920929"
+            p1="0.551240086555481" p2="0.3499999940395355" p3="0.75" p4="1.0"
+            p5="0.5" p6="0.0" p7="0.0" p8="0.0" p9="0.0" p10="0.0" p11="0.0"/>
+    </BUSFX>
+  </MODER>
+</ModerPatch>

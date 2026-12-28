@@ -111,7 +111,7 @@ bool waitFor(ModerProcessor& p, int slot, ModerProcessor::SourceKind kind) {
 
 // (its own frame: main() is at the stack limit)
 [[gnu::noinline]] static void testPhysicalSlot() {
-    std::puts("physical slot: every exciter / resonator plays, the display reads it");
+    std::puts("physical slot: every exciter / resonator / bridge plays, the display reads it");
     {
         auto mp = std::make_unique<ModerProcessor>();
         auto& m = *mp;
@@ -120,16 +120,23 @@ bool waitFor(ModerProcessor& p, int slot, ModerProcessor::SourceKind kind) {
         unityLanes(m);
         setParam(m, params::slotId(1, 0, "type"), params::TypePhysical);
         for (int e = 0; e < params::physExciters.size(); ++e)
-            for (int r = 0; r < params::physResonators.size(); ++r) {
-                setParam(m, params::slotId(1, 0, "phys_exciter"), (float) e);
-                setParam(m, params::slotId(1, 0, "phys_resonator"), (float) r);
-                const float level = play(m, 24, 57);
-                CHECK(level > 0.005f && level < 4.0f, "%s > %s plays (%.4f)", params::physExciters[e].toRawUTF8(),
-                      params::physResonators[r].toRawUTF8(), level);
-            }
+            for (int r = 0; r < params::physResonators.size(); ++r)
+                for (int b = 0; b < params::physBridges.size(); ++b) {
+                    setParam(m, params::slotId(1, 0, "phys_exciter"), (float) e);
+                    setParam(m, params::slotId(1, 0, "phys_resonator"), (float) r);
+                    setParam(m, params::slotId(1, 0, "phys_bridge"), (float) b);
+                    setParam(m, params::slotId(1, 0, "phys_courses"), (float) (1 + b));   // 1..3 along the way
+                    setParam(m, params::slotId(1, 0, "phys_body"), 0.4f * (float) b);
+                    setParam(m, params::slotId(1, 0, "phys_tension"), 0.5f * (float) b);
+                    const float level = play(m, 24, 57);
+                    CHECK(level > 0.005f && level < 4.0f, "%s > %s, %s bridge plays (%.4f)", params::physExciters[e].toRawUTF8(),
+                          params::physResonators[r].toRawUTF8(), params::physBridges[b].toRawUTF8(), level);
+                }
         {
             moder::SlotView v = moder::readSlot(m, 0);
-            CHECK(v.physical && v.physSet.resonator == moder::PhysResonator::Modal, "the display sees the slot");
+            CHECK(v.physical && v.physSet.resonator == moder::PhysResonator::Modal && v.physSet.bridge == moder::PhysBridge::Rattle
+                      && v.physSet.courses == 3,
+                  "the display sees the slot");
         }
     }
 }

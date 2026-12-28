@@ -194,6 +194,11 @@ ModerProcessor::ModerProcessor()
         p.physPosition = raw(params::keyId(key, "phys_position"));
         p.physMaterial = raw(params::keyId(key, "phys_material"));
         p.physForce = raw(params::keyId(key, "phys_force"));
+        p.physBody = raw(params::keyId(key, "phys_body"));
+        p.physTension = raw(params::keyId(key, "phys_tension"));
+        p.physSpread = raw(params::keyId(key, "phys_spread"));
+        p.physBridge = raw(params::keyId(key, "phys_bridge"));
+        p.physCourses = raw(params::keyId(key, "phys_courses"));
     }
     for (int path = 0; path < params::kNumPaths; ++path) {
         auto& pp = paths_[static_cast<size_t>(path)];
@@ -643,6 +648,28 @@ juce::AudioProcessorValueTreeState::ParameterLayout ModerProcessor::createLayout
                                                          NormalisableRange<float>{0.0f, 1.0f}, 0.0f, percent));
         layout.add(std::make_unique<AudioParameterFloat>(ParameterID{params::slotId(kOsc, s, "phys_force"), 8}, slot + "Phys Force",
                                                          NormalisableRange<float>{0.0f, 1.0f}, 0.6f, percent));
+        // (version 12) the string options: bridge, courses, and the body / tension / spread macros
+        layout.add(std::make_unique<AudioParameterChoice>(ParameterID{params::slotId(kOsc, s, "phys_bridge"), 12}, slot + "Phys Bridge",
+                                                          params::physBridges, 0));
+        layout.add(std::make_unique<AudioParameterInt>(ParameterID{params::slotId(kOsc, s, "phys_courses"), 12}, slot + "Phys Courses",
+                                                       1, moder::kMaxPhysCourses, 1,
+                                                       AudioParameterIntAttributes().withStringFromValueFunction([](int v, int) {
+                                                           return v == 1 ? String("1 string") : String(v) + " courses";
+                                                       })));
+        layout.add(std::make_unique<AudioParameterFloat>(ParameterID{params::slotId(kOsc, s, "phys_body"), 12}, slot + "Phys Body",
+                                                         NormalisableRange<float>{0.0f, 1.0f}, 0.0f,
+                                                         Attr().withStringFromValueFunction([](float v, int) {
+                                                             if (v <= 0.0f)
+                                                                 return String("Off");
+                                                             return String(v < 0.34f ? "Small " : v < 0.84f ? "Wood " : "Membrane ") + String(roundToInt(v * 100.0f)) + "%";
+                                                         })));
+        layout.add(std::make_unique<AudioParameterFloat>(ParameterID{params::slotId(kOsc, s, "phys_tension"), 12}, slot + "Phys Tension",
+                                                         NormalisableRange<float>{0.0f, 1.0f}, 0.0f, percent));
+        layout.add(std::make_unique<AudioParameterFloat>(ParameterID{params::slotId(kOsc, s, "phys_spread"), 12}, slot + "Phys Spread",
+                                                         NormalisableRange<float>{0.0f, 1.0f}, 0.3f,
+                                                         Attr().withStringFromValueFunction([](float v, int) {
+                                                             return String(v * moder::phys::kMaxSpreadCents, 1) + " ct";
+                                                         })));
     }
     } // oscillators
 
@@ -1160,6 +1187,11 @@ void ModerProcessor::pullParameters() {
             slot.physicalSettings.position = sp.physPosition->load();
             slot.physicalSettings.material = sp.physMaterial->load();
             slot.physicalSettings.force = sp.physForce->load();
+            slot.physicalSettings.body = sp.physBody->load();
+            slot.physicalSettings.tension = sp.physTension->load();
+            slot.physicalSettings.spread = sp.physSpread->load();
+            slot.physicalSettings.bridge = static_cast<moder::PhysBridge>(juce::jlimit(0, moder::kNumPhysBridges - 1, static_cast<int>(sp.physBridge->load())));
+            slot.physicalSettings.courses = juce::jlimit(1, moder::kMaxPhysCourses, juce::roundToInt(sp.physCourses->load()));
             slot.unison = 1;
             slot.stack = 0;
             break;

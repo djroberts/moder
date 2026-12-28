@@ -1,0 +1,75 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<ModerPatch name="Spirograph Section" category="Strings" version="1">
+  <Description>Osc 1: the spirograph wavetable; Osc 2: a bowed physical string in three detuned courses. A synthetic section with real bow noise. Wheel: more loops.</Description>
+  <MODER osc1_s1_wavetable_path="@presets/Wavetables/Moder/Geometry/Spirograph.wav"
+         mod1_dst="osc1_s1_index" mod2_dst="osc2_s1_phys_force" mod3_dst="voice_fx1_cutoff"
+         mod4_dst="voice_fx1_cutoff" mod5_dst="osc1_fine" patch_name="Spirograph Section"
+         patch_category="Strings">
+    <PARAM id="env1_attack" value="300.0"/>
+    <PARAM id="env1_decay" value="799.999755859375"/>
+    <PARAM id="env1_release" value="999.9999389648438"/>
+    <PARAM id="env1_sustain" value="1.0"/>
+    <PARAM id="lfo2_delay" value="249.9999847412109"/>
+    <PARAM id="lfo2_fade" value="400.0"/>
+    <PARAM id="lfo2_rate" value="5.200001239776611"/>
+    <PARAM id="mod1_amt" value="0.6000000238418579"/>
+    <PARAM id="mod1_src" value="9.0"/>
+    <PARAM id="mod2_amt" value="0.2999999523162842"/>
+    <PARAM id="mod2_src" value="7.0"/>
+    <PARAM id="mod3_amt" value="0.1200000047683716"/>
+    <PARAM id="mod3_src" value="7.0"/>
+    <PARAM id="mod4_amt" value="0.2999999523162842"/>
+    <PARAM id="mod4_src" value="9.0"/>
+    <PARAM id="mod5_amt" value="0.08000004291534424"/>
+    <PARAM id="mod5_bipolar" value="1.0"/>
+    <PARAM id="mod5_src" value="5.0"/>
+    <PARAM id="osc1_s1_detune" value="9.999999046325684"/>
+    <PARAM id="osc1_s1_index" value="0.2000000029802322"/>
+    <PARAM id="osc1_s1_send1" value="1.0"/>
+    <PARAM id="osc1_s1_type" value="3.0"/>
+    <PARAM id="osc1_s1_unison" value="3.0"/>
+    <PARAM id="osc1_s2_send1" value="1.0"/>
+    <PARAM id="osc1_s3_send1" value="1.0"/>
+    <PARAM id="osc1_s4_send1" value="1.0"/>
+    <PARAM id="osc1_s5_send1" value="1.0"/>
+    <PARAM id="osc2_s1_level" value="0.5"/>
+    <PARAM id="osc2_s1_phys_body" value="0.5"/>
+    <PARAM id="osc2_s1_phys_courses" value="3.0"/>
+    <PARAM id="osc2_s1_phys_decay" value="0.6000000238418579"/>
+    <PARAM id="osc2_s1_phys_exciter" value="2.0"/>
+    <PARAM id="osc2_s1_phys_force" value="0.5"/>
+    <PARAM id="osc2_s1_phys_spread" value="0.4000000059604645"/>
+    <PARAM id="osc2_s1_phys_tone" value="0.5"/>
+    <PARAM id="osc2_s1_send1" value="1.0"/>
+    <PARAM id="osc2_s1_type" value="12.0"/>
+    <PARAM id="osc2_s2_send1" value="1.0"/>
+    <PARAM id="osc2_s3_send1" value="1.0"/>
+    <PARAM id="osc2_s4_send1" value="1.0"/>
+    <PARAM id="osc2_s5_send1" value="1.0"/>
+    <PARAM id="voice_lane1_volume" value="0.1909999996423721"/>
+    <PARAM id="voice_lane2_volume" value="0.09600000083446503"/>
+    <PARAM id="voice_lane3_volume" value="0.09600000083446503"/>
+    <PARAM id="voice_lane4_volume" value="0.09600000083446503"/>
+    <FX>
+      <INSERT path="0" slot="0" lane="0" order="0" kind="1.0" mix="1.0" filter="2.0"
+              cutoff="4000.000244140625" res="0.0" drive="0.0" keytrack="0.5"
+              shaper_mode="0.0" smooth="0.0" floor="-54.0" pre="3.576278686523438e-7"
+              post="3.576278686523438e-7" dist_mode="0.0" dist_drive="12.0"
+              dist_shape="0.0" dist_out="3.576278686523438e-7" ring_mode="0.0"
+              ring_track="0.0" ring_ratio="1.0" ring_hz="100.0000076293945"
+              rs_mode="0.0" rs_tune="0.0" rs_decay="400.0" rs_bright="0.5"
+              fl_rate="0.300000011920929" fl_depth="0.6000000238418579" fl_delay="2.0"
+              fl_feedback="0.5" fm_vowel="0.0" fm_shift="0.0" fm_sharp="0.3499999940395355"/>
+    </FX>
+    <BUSFX>
+      <SLOT pool="0" bus="3" order="0" type="2.0" on="1.0" mode="1.0" mix="0.3499999940395355"
+            p1="1.0" p2="0.0" p3="0.0" p4="0.0" p5="0.0" p6="0.0" p7="0.0"
+            p8="0.0" p9="0.0" p10="0.0" p11="0.0"/>
+      <SLOT pool="1" bus="3" order="1" type="1.0" on="1.0" mode="3.0" mix="0.300000011920929"
+            p1="0.449999988079071" p2="0.6000000238418579" p3="0.2000000029802322"
+            p4="1.0" p5="0.800000011920929" p6="0.0" p7="0.0" p8="0.0" p9="0.0"
+            p10="0.0" p11="0.0"/>
+    </BUSFX>
+  </MODER>
+</ModerPatch>

@@ -111,6 +111,7 @@ enum class ModParam : std::uint8_t {
     SlotFmAmount, SlotFmFeedback, SlotFmLevel1, SlotFmLevel2, SlotFmLevel3, SlotFmLevel4, SlotFmLevel5, SlotFmLevel6,
     SlotVcoRing, SlotVcoRingHz, // VCO64 ring pitch: semitones above the note (Track) / Hz (Fixed)
     SlotPhysDecay, SlotPhysTone, SlotPhysPosition, SlotPhysMaterial, SlotPhysForce, // Physical macros (0..1)
+    SlotPhysBody, SlotPhysTension, SlotPhysSpread, // (Physical: SlotPhysDecay..SlotPhysSpread)
     // lane (a = path, b = lane)
     LaneVolume, LanePan,
     // insert (a = path, b = insert)
@@ -128,7 +129,7 @@ enum class ModParam : std::uint8_t {
     Count
 };
 
-inline bool isSlotParam(ModParam p) noexcept { return p >= ModParam::SlotLevel && p <= ModParam::SlotPhysForce; }
+inline bool isSlotParam(ModParam p) noexcept { return p >= ModParam::SlotLevel && p <= ModParam::SlotPhysSpread; }
 inline bool isOscParam(ModParam p) noexcept { return p >= ModParam::OscPitch && p <= ModParam::OscFine; }
 inline bool isPathParam(ModParam p) noexcept { return p >= ModParam::LaneVolume && p <= ModParam::FmSharp; } // lanes and inserts
 inline bool isLaneParam(ModParam p) noexcept { return p >= ModParam::LaneVolume && p <= ModParam::LanePan; }

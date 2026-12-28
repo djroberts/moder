@@ -193,6 +193,13 @@ SlotCard::SlotCard (ModerProcessor& p, int s)
       physPosition (p.state(), params::keyId (s, "phys_position"), "Position", ui::slotAccent (s)),
       physMaterial (p.state(), params::keyId (s, "phys_material"), "Material", ui::slotAccent (s)),
       physForce (p.state(), params::keyId (s, "phys_force"), "Force", ui::slotAccent (s)),
+      physBridge (p.state(), params::keyId (s, "phys_bridge"), ui::slotAccent (s),
+                  "String / Tube bridge: Flat (clean), Buzz (a curved bridge the string wraps against: the sitar / tanpura buzz "
+                  "while it is loud), Rattle (a loose contact: fret buzz, a rattling body)"),
+      physBody (p.state(), params::keyId (s, "phys_body"), "Body", ui::slotAccent (s)),
+      physTension (p.state(), params::keyId (s, "phys_tension"), "Tension", ui::slotAccent (s)),
+      physCourses (p.state(), params::keyId (s, "phys_courses"), "Courses", ui::slotAccent (s)),
+      physSpread (p.state(), params::keyId (s, "phys_spread"), "Spread", ui::slotAccent (s)),
       fmTabs (juce::StringArray { "OPERATOR", "UNISON" }, { ui::slotAccent (s), theme::unison }),
       groupTabs (juce::StringArray { "UNISON", "WARP" }, { theme::unison, ui::slotAccent (s) }),
       noiseTabs (juce::StringArray { "SPECTRUM", "WARP" }, { ui::slotAccent (s), ui::slotAccent (s) }),
@@ -286,8 +293,9 @@ SlotCard::SlotCard (ModerProcessor& p, int s)
     addChildComponent (vcoArp);
     addChildComponent (vcoArpSpeed);
     addChildComponent (vcoTable);
-    for (auto* c : std::initializer_list<juce::Component*> { &physExciter, &physResonator, &physDecay, &physTone, &physPosition,
-                                                              &physMaterial, &physForce })
+    for (auto* c : std::initializer_list<juce::Component*> { &physExciter, &physResonator, &physBridge, &physDecay, &physTone,
+                                                              &physPosition, &physMaterial, &physForce, &physBody,
+                                                              &physTension, &physCourses, &physSpread })
         addChildComponent (c);
     physDecay.slider.setTooltip ("Decay: how long the resonator rings (T60, 50 ms .. 20 s). The amp envelope still ends the note");
     physTone.slider.setTooltip ("Tone: high-frequency loss. Low = dark and soft (upper partials die first), high = bright and metallic");
@@ -295,6 +303,13 @@ SlotCard::SlotCard (ModerProcessor& p, int s)
     physMaterial.slider.setTooltip ("Material. String / Tube: stiffness (partials stretch sharp, piano-like). "
                                     "Modal: harmonic -> wooden bar -> bell -> drum membrane");
     physForce.slider.setTooltip ("Force: Pluck / Strike hardness (brighter, shorter), Bow / Blow pressure, Noise level. Velocity adds to it");
+    physBody.slider.setTooltip ("Body: a resonating body under the resonator, at fixed frequencies. Off at 0, then a small wooden box "
+                                "(mandolin, koto) -> a large one (guitar, oud) -> a drum-head membrane (banjo, shamisen)");
+    physTension.slider.setTooltip ("Tension (String / Tube): the pitch rises with the swing, so a loud note starts sharp and settles "
+                                   "as it rings (koto, guzheng, slapped strings). Up to ~2 semitones; harder plucks bend more");
+    physCourses.slider.setTooltip ("Courses (String / Tube): strings per note, 1 to 3, detuned by Spread (mandolin and 12-string pairs, "
+                                   "santur choirs)");
+    physSpread.slider.setTooltip ("Spread: the detune between courses (0 .. 25 cents). Slow beating at a few cents, a chorus further up");
     vcoArpSpeed.slider.setTooltip ("Arp speed: notes per second (0.5 .. 128 Hz; the fast end is the classic C64 chord shimmer)");
     vcoVoices.slider.setTooltip ("Unison as on SID: 1 = the voice alone, 2 = plus a copy detuned up, 3 = plus one detuned down");
     vcoDetune.slider.setTooltip ("Unison detune: how far the copies sit above / below the voice (0 .. 100 cents)");
@@ -422,6 +437,19 @@ void SlotCard::refresh()
     groupTabs.setBadge (1, ! warpPage && wm != 0, accent);
     noiseTabs.setBadge (1, ! warpPage && wm != 0, accent);
 
+    if (t == params::TypePhysical)   // the string options do nothing on the modal resonator; Spread needs courses
+    {
+        const bool waveguide = juce::roundToInt (raw (processor, params::keyId (slot, "phys_resonator"))) != 2;
+        const bool courses = juce::roundToInt (raw (processor, params::keyId (slot, "phys_courses"))) > 1;
+        for (auto [c, active] : { std::pair<juce::Component*, bool> { &physBridge, waveguide }, { &physTension, waveguide },
+                                  { &physCourses, waveguide }, { &physSpread, waveguide && courses } })
+            if (c->isEnabled() != active)
+            {
+                c->setEnabled (active);
+                c->setAlpha (active ? 1.0f : theme::disabledAlpha);
+            }
+    }
+
     const int customFrames = t == params::TypeCustom ? processor.customFrameCount (slot) : 0;
     if (wm != shownWarp || t != shownType || sh != shownShape || uni != shownUnison || stk != shownStack || customFrames != shownCustomFrames)
     {
@@ -463,8 +491,9 @@ void SlotCard::refresh()
         vcoArpSpeed.setVisible (isVco);
         vcoTable.setVisible (isVco);
         const bool isPhys = t == params::TypePhysical;
-        for (auto* c : std::initializer_list<juce::Component*> { &physExciter, &physResonator, &physDecay, &physTone, &physPosition,
-                                                                  &physMaterial, &physForce })
+        for (auto* c : std::initializer_list<juce::Component*> { &physExciter, &physResonator, &physBridge, &physDecay, &physTone,
+                                                                  &physPosition, &physMaterial, &physForce, &physBody,
+                                                                  &physTension, &physCourses, &physSpread })
             c->setVisible (isPhys);
         phase.setVisible (! isNoise && ! isFm && ! isMs && ! isSpec && ! isChain && ! isGrain && ! isVco && ! isPhys);
         octave.slider.setTooltip (isNoise ? "Noise rate in octaves, on top of Key Track (plain steps, no phase lock: noise has its own clock)"
@@ -741,6 +770,7 @@ void SlotCard::paint (juce::Graphics& g)
         g.setColour (theme::textMuted);
         g.setFont (theme::font (10.0f, true));
         g.drawText ("RESONATOR", physResLabel, juce::Justification::centredLeft);
+        g.drawText ("BRIDGE", physBridgeLabel, juce::Justification::centredLeft);
     }
 
     g.setFont (theme::font (11.0f));
@@ -810,7 +840,7 @@ void SlotCard::paint (juce::Graphics& g)
         g.drawText ("RESONATOR", physTitle, juce::Justification::centredLeft);
         g.setColour (theme::textMuted.withMultipliedAlpha (0.85f));
         g.setFont (theme::font (10.5f));
-        g.drawText ("all five are mod matrix destinations", physTitle.withTrimmedLeft (86), juce::Justification::centredLeft);
+        g.drawText ("all knobs are mod matrix destinations", physTitle.withTrimmedLeft (86), juce::Justification::centredLeft);
         return;
     }
     if (isVco64Slot())   // its own unison: one well over the band, no stack
@@ -910,13 +940,17 @@ void SlotCard::resized()
         vcoArp.setBounds (arpCol.removeFromTop (26).withSizeKeepingCentre (arpCol.getWidth(), 24));
     }
     {
-        // Physical: the five macros across the whole band
+        // Physical: the macros across the whole band (the string ones after a small gap)
         physArea = unisonArea.getUnion (stackArea);
         auto u = physArea.reduced (8, 4);
         physTitle = u.removeFromTop (20).withTrimmedLeft (4);
-        const int knobW = juce::jmin (90, u.getWidth() / 5);
-        u = u.withSizeKeepingCentre (knobW * 5, u.getHeight());
+        constexpr int gap = 12;
+        const int knobW = juce::jmin (84, (u.getWidth() - gap) / 9);
+        u = u.withSizeKeepingCentre (knobW * 9 + gap, u.getHeight());
         for (auto* k : { &physDecay, &physTone, &physPosition, &physMaterial, &physForce })
+            k->setBounds (u.removeFromLeft (knobW));
+        u.removeFromLeft (gap);
+        for (auto* k : { &physBody, &physTension, &physCourses, &physSpread })
             k->setBounds (u.removeFromLeft (knobW));
     }
     {
@@ -1030,6 +1064,10 @@ void SlotCard::resized()
         auto row = left.removeFromTop (26);
         physResLabel = row.removeFromLeft (76);
         physResonator.setBounds (row.removeFromLeft (110).withSizeKeepingCentre (110, 24));
+        left.removeFromTop (4);
+        row = left.removeFromTop (26);
+        physBridgeLabel = row.removeFromLeft (76);
+        physBridge.setBounds (row.removeFromLeft (110).withSizeKeepingCentre (110, 24));
         left.removeFromTop (6);
     }
     else if (vcoRing.isVisible())

@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<ModerPatch name="Fire Starter" category="FX" version="1">
+  <Description>Osc 1: the fire texture wavetable, crackle rising as it catches; Osc 2: brown noise rumble; Osc 3: grains of thunder. Wheel: bigger fire.</Description>
+  <MODER osc1_s1_wavetable_path="@presets/Wavetables/Moder/Texture/Fire.wav"
+         osc3_s1_granular_path="@presets/Multisamples/Fx/Thunder.sfz"
+         mod1_dst="osc1_s1_index" mod2_dst="osc1_s1_index" patch_name="Fire Starter"
+         patch_category="FX">
+    <PARAM id="env1_attack" value="799.999755859375"/>
+    <PARAM id="env1_decay" value="1499.999877929688"/>
+    <PARAM id="env1_release" value="1999.999755859375"/>
+    <PARAM id="env1_sustain" value="1.0"/>
+    <PARAM id="lfo1_rate" value="0.25"/>
+    <PARAM id="lfo1_shape" value="2.0"/>
+    <PARAM id="lfo1_trigger" value="2.0"/>
+    <PARAM id="mod1_amt" value="0.7000000476837158"/>
+    <PARAM id="mod1_src" value="4.0"/>
+    <PARAM id="mod2_amt" value="0.2999999523162842"/>
+    <PARAM id="mod2_src" value="9.0"/>
+    <PARAM id="osc1_s1_send1" value="1.0"/>
+    <PARAM id="osc1_s1_type" value="3.0"/>
+    <PARAM id="osc1_s2_send1" value="1.0"/>
+    <PARAM id="osc1_s3_send1" value="1.0"/>
+    <PARAM id="osc1_s4_send1" value="1.0"/>
+    <PARAM id="osc1_s5_send1" value="1.0"/>
+    <PARAM id="osc2_s1_level" value="0.1500000059604645"/>
+    <PARAM id="osc2_s1_noise_tone" value="0.1000000238418579"/>
+    <PARAM id="osc2_s1_noise_type" value="3.0"/>
+    <PARAM id="osc2_s1_send1" value="1.0"/>
+    <PARAM id="osc2_s1_type" value="5.0"/>
+    <PARAM id="osc2_s2_send1" value="1.0"/>
+    <PARAM id="osc2_s3_send1" value="1.0"/>
+    <PARAM id="osc2_s4_send1" value="1.0"/>
+    <PARAM id="osc2_s5_send1" value="1.0"/>
+    <PARAM id="osc3_s1_level" value="0.4000000059604645"/>
+    <PARAM id="osc3_s1_type" value="10.0"/>
+    <PARAM id="voice_lane1_volume" value="0.6230000257492065"/>
+    <PARAM id="voice_lane2_volume" value="0.3109999895095825"/>
+    <PARAM id="voice_lane3_volume" value="0.3109999895095825"/>
+    <PARAM id="voice_lane4_volume" value="0.3109999895095825"/>
+    <BUSFX>
+      <SLOT pool="0" bus="3" order="0" type="11.0" on="1.0" mode="0.0" mix="0.300000011920929"
+            p1="0.5" p2="0.4000000059604645" p3="0.1000000014901161" p4="0.5"
+            p5="0.5" p6="0.0" p7="0.0" p8="0.0" p9="0.0" p10="0.0" p11="0.0"/>
+    </BUSFX>
+    <GRANULAR>
+      <SLOT size="150.0" density="8.0" spray="0.699999988079071" pan_rand="1.0"
+            key="16"/>
+    </GRANULAR>
+  </MODER>
+</ModerPatch>

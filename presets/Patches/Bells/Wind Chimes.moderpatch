@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<ModerPatch name="Wind Chimes" category="Bells" version="1">
+  <Description>Osc 1: the wind-chime wavetable, each note a different set of rods (random); Osc 2: grains of crotales. Wheel: more wind.</Description>
+  <MODER osc1_s1_wavetable_path="@presets/Wavetables/Moder/Metallic/WindChime.wav"
+         osc2_s1_granular_path="@presets/Multisamples/Bells/Crotales.sfz"
+         mod1_dst="osc1_s1_index" mod2_dst="osc2_s1_level" patch_name="Wind Chimes"
+         patch_category="Bells">
+    <PARAM id="env1_attack" value="0.4999997019767761"/>
+    <PARAM id="env1_decay" value="3000.00048828125"/>
+    <PARAM id="env1_release" value="2500.0"/>
+    <PARAM id="env1_sustain" value="0.0"/>
+    <PARAM id="mod1_amt" value="1.0"/>
+    <PARAM id="mod1_src" value="11.0"/>
+    <PARAM id="mod2_amt" value="0.5"/>
+    <PARAM id="mod2_src" value="9.0"/>
+    <PARAM id="osc1_s1_send1" value="1.0"/>
+    <PARAM id="osc1_s1_type" value="3.0"/>
+    <PARAM id="osc1_s2_send1" value="1.0"/>
+    <PARAM id="osc1_s3_send1" value="1.0"/>
+    <PARAM id="osc1_s4_send1" value="1.0"/>
+    <PARAM id="osc1_s5_send1" value="1.0"/>
+    <PARAM id="osc2_s1_level" value="0.4000000059604645"/>
+    <PARAM id="osc2_s1_send1" value="1.0"/>
+    <PARAM id="osc2_s1_type" value="10.0"/>
+    <PARAM id="osc2_s2_send1" value="1.0"/>
+    <PARAM id="osc2_s3_send1" value="1.0"/>
+    <PARAM id="osc2_s4_send1" value="1.0"/>
+    <PARAM id="osc2_s5_send1" value="1.0"/>
+    <PARAM id="voice_lane1_volume" value="1.0"/>
+    <PARAM id="voice_lane2_volume" value="0.9929999709129333"/>
+    <PARAM id="voice_lane3_volume" value="0.9929999709129333"/>
+    <PARAM id="voice_lane4_volume" value="0.9929999709129333"/>
+    <BUSFX>
+      <SLOT pool="0" bus="3" order="0" type="3.0" on="1.0" mode="1.0" mix="0.25"
+            p1="0.5" p2="0.4000000059604645" p3="0.6000000238418579" p4="0.5333333611488342"
+            p5="0.0" p6="0.0" p7="0.0" p8="0.0" p9="0.0" p10="0.0" p11="0.0"/>
+      <SLOT pool="1" bus="3" order="1" type="1.0" on="1.0" mode="3.0" mix="0.4000000059604645"
+            p1="0.449999988079071" p2="0.6000000238418579" p3="0.2000000029802322"
+            p4="1.0" p5="0.800000011920929" p6="0.0" p7="0.0" p8="0.0" p9="0.0"
+            p10="0.0" p11="0.0"/>
+    </BUSFX>
+    <GRANULAR>
+      <SLOT density="8.0" spray="0.300000011920929" pan_rand="0.8999999761581421"
+            key="8"/>
+    </GRANULAR>
+  </MODER>
+</ModerPatch>

@@ -285,8 +285,8 @@ void testWavAndCycles() {
         fs::remove_all(dir);
     }
 
-    // The bundled tables: 200 generated (tools/gen_wavetables.py, 64 x 2048 frames via their clm chunk), the
-    // imported CC0 tables (600-sample frames via clm) and the single cycles in Cycles/.
+    // The bundled tables: 300 generated (tools/gen_wavetables.py, 64 x 2048 frames via their clm chunk), the
+    // imported CC0 tables (600-sample frames via clm) and the single cycles in Cycles/ (6 imported, 20 generated).
     const std::pair<const char*, int> imported[] = {
         {"Growl/Fuzz.wav", 45},          {"Evolving/BrightBlend.wav", 73}, {"Evolving/OvertoneScan.wav", 44},
         {"Digital/ChipOsc.wav", 158},    {"Acoustic/HumanVoice.wav", 104}, {"Synthesis/FMSynth.wav", 122},
@@ -313,7 +313,7 @@ void testWavAndCycles() {
         CHECK(wt && wt->numFrames() == expected, "%s: %s, %d frames (expected %d)", rel.c_str(), err.c_str(),
               wt ? wt->numFrames() : 0, expected);
     }
-    CHECK(generated == 200 && importedSeen == 8 && singles == 6, "tables: %d generated, %d imported, %d single cycles",
+    CHECK(generated == 300 && importedSeen == 8 && singles == 26, "tables: %d generated, %d imported, %d single cycles",
           generated, importedSeen, singles);
 
     // Loaded waveforms are band-limited too.
@@ -4778,7 +4778,7 @@ void testPhysical() {
     auto play = [&](const moder::PhysicalSettings& ps, double hz, int n, float vel = 0.8f) {
         auto v = std::make_unique<moder::PhysicalVoice>();
         v->restart(false);
-        const moder::PhysicalMacros m{ps.decay, ps.tone, ps.position, ps.material, ps.force};
+        const moder::PhysicalMacros m = ps.macros();
         std::vector<float> l(static_cast<size_t>(n)), r(static_cast<size_t>(n));
         for (int at = 0; at < n; at += 256) {
             const int k = std::min(256, n - at);
@@ -4849,34 +4849,116 @@ void testPhysical() {
         CHECK(std::abs(peakHz(x, 330.0, 1200) / 330.0 - 1.0) < 0.002, "modal: fundamental");
     }
 
-    // Held exciters keep sounding; every combination stays finite and bounded, at extreme settings too
+    // Held exciters keep sounding; every combination stays finite and bounded, at extreme settings too (every
+    // bridge, and with knob 1: three courses, full body / tension / spread)
     for (int e = 0; e < moder::kNumPhysExciters; ++e)
         for (int r = 0; r < moder::kNumPhysResonators; ++r)
-            for (const float knob : {0.0f, 1.0f}) {
-                moder::PhysicalSettings ps;
-                ps.exciter = static_cast<PhysExciter>(e);
-                ps.resonator = static_cast<PhysResonator>(r);
-                ps.decay = ps.tone = ps.position = ps.material = ps.force = knob;
-                for (const double hz : {30.0, 2000.0}) {
-                    const auto x = play(ps, hz, 48000, 1.0f);
-                    bool ok = true;
-                    float pk = 0.0f;
-                    for (const float v : x) {
-                        ok = ok && std::isfinite(v);
-                        pk = std::max(pk, std::abs(v));
+            for (int b = 0; b < moder::kNumPhysBridges; ++b)
+                for (const float knob : {0.0f, 1.0f}) {
+                    moder::PhysicalSettings ps;
+                    ps.exciter = static_cast<PhysExciter>(e);
+                    ps.resonator = static_cast<PhysResonator>(r);
+                    ps.bridge = static_cast<moder::PhysBridge>(b);
+                    ps.courses = knob > 0.5f ? moder::kMaxPhysCourses : 1;
+                    ps.decay = ps.tone = ps.position = ps.material = ps.force = ps.body = ps.tension = ps.spread = knob;
+                    for (const double hz : {30.0, 2000.0}) {
+                        const auto x = play(ps, hz, 48000, 1.0f);
+                        bool ok = true;
+                        float pk = 0.0f;
+                        for (const float v : x) {
+                            ok = ok && std::isfinite(v);
+                            pk = std::max(pk, std::abs(v));
+                        }
+                        CHECK(ok && pk <= 2.0f, "exciter %d resonator %d bridge %d knobs %.0f at %.0f Hz: peak %.3f", e, r, b, knob, hz, pk);
                     }
-                    CHECK(ok && pk <= 2.0f, "exciter %d resonator %d knobs %.0f at %.0f Hz: peak %.3f", e, r, knob, hz, pk);
+                    if (b == 0 && knob == 1.0f && (e == static_cast<int>(PhysExciter::Bow) || e == static_cast<int>(PhysExciter::Blow)
+                                                   || e == static_cast<int>(PhysExciter::Noise))) {
+                        ps.force = 0.7f;
+                        ps.position = 0.2f;
+                        ps.tone = 0.6f;
+                        ps.material = 0.0f;
+                        ps.body = ps.tension = 0.0f;
+                        ps.courses = 1;
+                        const auto x = play(ps, 220.0, 48000);
+                        CHECK(rms(x, 36000, 48000) > 0.01, "held exciter %d resonator %d: still sounding (%.4f)", e, r, rms(x, 36000, 48000));
+                    }
                 }
-                if (knob == 1.0f && (e == static_cast<int>(PhysExciter::Bow) || e == static_cast<int>(PhysExciter::Blow)
-                                     || e == static_cast<int>(PhysExciter::Noise))) {
-                    ps.force = 0.7f;
-                    ps.position = 0.2f;
-                    ps.tone = 0.6f;
-                    ps.material = 0.0f;
-                    const auto x = play(ps, 220.0, 48000);
-                    CHECK(rms(x, 36000, 48000) > 0.01, "held exciter %d resonator %d: still sounding (%.4f)", e, r, rms(x, 36000, 48000));
-                }
+
+    // Courses: in tune with no spread; spread splits the note into detuned strings either side of it
+    {
+        moder::PhysicalSettings ps;
+        ps.decay = 0.9f;
+        ps.courses = 2;
+        ps.spread = 0.0f;
+        const auto same = play(ps, 220.0, 48000);
+        CHECK(std::abs(peakHz(same, 220.0, 2400) / 220.0 - 1.0) < 0.004, "courses: two unison strings in tune");
+        ps.spread = 1.0f; // +-12.5 cents
+        const auto x = play(ps, 220.0, 96000);
+        const double up = 220.0 * std::pow(2.0, 12.5 / 1200.0), down = 220.0 * std::pow(2.0, -12.5 / 1200.0);
+        const double aUp = partialAmp(x, fs, up, 4800), aDown = partialAmp(x, fs, down, 4800), aMid = partialAmp(x, fs, 220.0, 4800);
+        CHECK(aUp > 2.0 * aMid && aDown > 2.0 * aMid, "courses: spread strings at %.4f / %.4f, the note between %.4f", aUp, aDown, aMid);
+    }
+
+    // Tension: a loud pluck starts sharp and settles back to the note
+    {
+        auto pitchAt = [&](const std::vector<float>& x, size_t from, size_t len, double hz) {
+            // the autocorrelation peak near the period (parabolic interpolation)
+            const double p0 = fs / hz;
+            const int lo = static_cast<int>(p0 * 0.8), hi = static_cast<int>(p0 * 1.05) + 1;
+            std::vector<double> c(static_cast<size_t>(hi + 2), 0.0);
+            for (int lag = lo - 1; lag <= hi + 1; ++lag)
+                for (size_t i = from; i < from + len; ++i)
+                    c[static_cast<size_t>(lag)] += double(x[i]) * x[i + static_cast<size_t>(lag)];
+            int best = lo;
+            for (int lag = lo; lag <= hi; ++lag)
+                if (c[static_cast<size_t>(lag)] > c[static_cast<size_t>(best)])
+                    best = lag;
+            const double ym = c[static_cast<size_t>(best - 1)], y0 = c[static_cast<size_t>(best)], yp = c[static_cast<size_t>(best + 1)];
+            const double den = ym - 2.0 * y0 + yp;
+            return fs / (best + (den != 0.0 ? 0.5 * (ym - yp) / den : 0.0));
+        };
+        moder::PhysicalSettings ps;
+        ps.decay = 0.5f;
+        ps.tone = 0.3f;
+        ps.force = 1.0f;
+        ps.tension = 1.0f;
+        const auto x = play(ps, 220.0, 48000, 1.0f);
+        const double early = pitchAt(x, 480, 2400, 220.0), late = pitchAt(x, 28800, 4800, 220.0);
+        CHECK(early > late * 1.02 && std::abs(late / 220.0 - 1.0) < 0.01, "tension: starts at %.1f Hz, settles at %.1f Hz", early, late);
+        ps.tension = 0.0f;
+        const auto flat = play(ps, 220.0, 48000, 1.0f);
+        const double e0 = pitchAt(flat, 480, 2400, 220.0);
+        CHECK(std::abs(e0 / 220.0 - 1.0) < 0.01, "tension off: starts in tune (%.1f Hz)", e0);
+    }
+
+    // Bridge: Buzz moves energy up into the middle harmonics (and stays in tune); Body changes the colour
+    {
+        auto midOverLow = [&](const std::vector<float>& x) {
+            double lo = 0.0, mid = 0.0;
+            for (int h = 1; h < 20; ++h) {
+                const double a = partialAmp(x, fs, 147.0 * h, 4800, 147.0);
+                (h < 6 ? lo : mid) += a * a;
             }
+            return std::sqrt(mid / std::max(lo, 1e-12));
+        };
+        moder::PhysicalSettings ps;
+        ps.decay = 0.7f;
+        ps.tone = 0.5f;
+        const auto flat = play(ps, 147.0, 24000);
+        ps.bridge = moder::PhysBridge::Buzz;
+        const auto buzz = play(ps, 147.0, 24000);
+        const double rf = midOverLow(flat), rb = midOverLow(buzz);
+        CHECK(rb > 1.25 * rf, "bridge: buzz harmonics 6..19 / 1..5 at %.3f vs flat %.3f", rb, rf);
+        const double fb = peakHz(play(ps, 147.0, 48000), 147.0, 24000);
+        CHECK(std::abs(fb / 147.0 - 1.0) < 0.004, "bridge: buzz stays in tune (%.2f Hz)", fb);
+        ps.bridge = moder::PhysBridge::Flat;
+        ps.body = 0.66f;
+        const auto body = play(ps, 147.0, 24000);
+        double diff = 0.0;
+        for (size_t i = 0; i < body.size(); ++i)
+            diff = std::max(diff, double(std::abs(body[i] - flat[i])));
+        CHECK(diff > 0.01, "body: colours the sound (max difference %.4f)", diff);
+    }
 
     // Through the slot oscillator, with a pool: sounds; without one: silent
     {
@@ -4885,7 +4967,7 @@ void testPhysical() {
         auto& r = slots[0];
         r.table = &moder::builtinWavetable(moder::Waveform::Sine);
         r.physical = &ps;
-        r.phys = {ps.decay, ps.tone, ps.position, ps.material, ps.force};
+        r.phys = ps.macros();
         r.levelStart = r.levelEnd = 1.0f;
         auto pool = std::make_unique<moder::PhysicalPool>();
         auto osc = std::make_unique<moder::SlotOscillator>();

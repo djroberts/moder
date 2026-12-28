@@ -11,7 +11,9 @@ name travels with the host session.
 
 ## Categories
 
-Bass, Leads, Pads, Keys, Plucks, Bells, Strings, Brass, Arps, FX: eight each, plus 20 WaveChain blends spread over them (100 in total). The first five are ordered from bread and
+Bass, Leads, Pads, Keys, Plucks, Bells, Strings, Brass, Arps, FX: eight each, plus 20 WaveChain blends spread over them, five physical strings in Plucks and five per category on the
+Analog / Metallic / Texture / Geometry wavetables and the generated single cycles, each layering two or more oscillators
+or slots of different types (155 in total). The first five are ordered from bread and
 butter to wild (e.g. Bass: Round Sub, Juno Pluck Bass, Reese Tide, Acid Squelch, Vowel Monster); the last
 three layer two oscillators, mixing every slot type between them.
 Every patch has a description, velocity and the mod wheel do something musical, and all are

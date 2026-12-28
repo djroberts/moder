@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<ModerPatch name="Butterfly Effect" category="FX" version="1">
+  <Description>Osc 1: the butterfly-curve wavetable fluttering at random; Osc 2: the space drone scattered spectrally; a ring modulator over the bus. Wheel: deeper ring.</Description>
+  <MODER osc1_s1_wavetable_path="@presets/Wavetables/Moder/Geometry/Butterfly.wav"
+         osc2_s1_spectral_path="@presets/Multisamples/Fx/SpaceDrone.sfz"
+         mod1_dst="osc1_s1_index" patch_name="Butterfly Effect" patch_category="FX">
+    <PARAM id="env1_attack" value="600.0001220703125"/>
+    <PARAM id="env1_decay" value="1499.999877929688"/>
+    <PARAM id="env1_release" value="2500.0"/>
+    <PARAM id="env1_sustain" value="1.0"/>
+    <PARAM id="lfo1_rate" value="0.7999999523162842"/>
+    <PARAM id="lfo1_shape" value="6.0"/>
+    <PARAM id="mod1_amt" value="0.6000000238418579"/>
+    <PARAM id="mod1_bipolar" value="1.0"/>
+    <PARAM id="mod1_src" value="4.0"/>
+    <PARAM id="osc1_s1_detune" value="15.00000381469727"/>
+    <PARAM id="osc1_s1_index" value="0.300000011920929"/>
+    <PARAM id="osc1_s1_send1" value="1.0"/>
+    <PARAM id="osc1_s1_type" value="3.0"/>
+    <PARAM id="osc1_s1_unison" value="3.0"/>
+    <PARAM id="osc1_s2_send1" value="1.0"/>
+    <PARAM id="osc1_s3_send1" value="1.0"/>
+    <PARAM id="osc1_s4_send1" value="1.0"/>
+    <PARAM id="osc1_s5_send1" value="1.0"/>
+    <PARAM id="osc2_s1_level" value="0.5"/>
+    <PARAM id="osc2_s1_send1" value="1.0"/>
+    <PARAM id="osc2_s1_type" value="8.0"/>
+    <PARAM id="osc2_s2_send1" value="1.0"/>
+    <PARAM id="osc2_s3_send1" value="1.0"/>
+    <PARAM id="osc2_s4_send1" value="1.0"/>
+    <PARAM id="osc2_s5_send1" value="1.0"/>
+    <PARAM id="voice_lane1_volume" value="0.2700000107288361"/>
+    <PARAM id="voice_lane2_volume" value="0.135000005364418"/>
+    <PARAM id="voice_lane3_volume" value="0.135000005364418"/>
+    <PARAM id="voice_lane4_volume" value="0.135000005364418"/>
+    <BUSFX>
+      <SLOT pool="0" bus="3" order="0" type="6.0" on="1.0" mode="0.0" mix="0.2000000029802322"
+            p1="0.4342863857746124" p2="0.300000011920929" p3="0.2990520000457764"
+            p4="0.4000000059604645" p5="0.0" p6="0.0" p7="0.0" p8="0.0" p9="0.0"
+            p10="0.0" p11="0.0"/>
+      <SLOT pool="1" bus="3" order="1" type="1.0" on="1.0" mode="3.0" mix="0.4000000059604645"
+            p1="0.699999988079071" p2="0.6000000238418579" p3="0.2000000029802322"
+            p4="1.0" p5="0.800000011920929" p6="0.0" p7="0.0" p8="0.0" p9="0.0"
+            p10="0.0" p11="0.0"/>
+    </BUSFX>
+    <SPECTRAL>
+      <SLOT speed="0.300000011920929" stereo="1.0" lens1_type="9.0" lens1_t0="0.0"
+            lens1_t1="1.0" lens1_f0="0.0" lens1_f1="1.0" lens1_amount="0.5"
+            lens1_param="0.4000000059604645" key="8"/>
+    </SPECTRAL>
+  </MODER>
+</ModerPatch>

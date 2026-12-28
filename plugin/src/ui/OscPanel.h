@@ -77,10 +77,12 @@ private:
     Selector vcoArp;   // VCO64Arp's arpeggiator (in the unison well): Off / Up / Down / Ping-Pong, and its Speed
     Knob vcoArpSpeed;
     Vco64Table vcoTable;           // VCO64Arp's table: the left of the bottom band, unison + arp on the right
-    // Physical: exciter (header), resonator (above the status), the five macros in one well over the bottom band
+    // Physical: exciter (header), resonator and bridge (above the status), the macros in one well over the bottom band
     Selector physExciter, physResonator;
     Knob physDecay, physTone, physPosition, physMaterial, physForce;
-    juce::Rectangle<int> physArea, physTitle, physResLabel;
+    Selector physBridge;
+    Knob physBody, physTension, physCourses, physSpread;
+    juce::Rectangle<int> physArea, physTitle, physResLabel, physBridgeLabel;
     juce::Rectangle<int> vcoArpLabel, vcoUnisonArea, vcoUnisonTitle;
     bool shownVcoArp = false;
     bool shownRingFixed = false;

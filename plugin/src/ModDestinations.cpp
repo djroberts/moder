@@ -59,6 +59,9 @@ Registry build() {
             add(slotId(o, s, "phys_position"), menu, group, "Phys Position", P::SlotPhysPosition, a, s);
             add(slotId(o, s, "phys_material"), menu, group, "Phys Material", P::SlotPhysMaterial, a, s);
             add(slotId(o, s, "phys_force"), menu, group, "Phys Force", P::SlotPhysForce, a, s);
+            add(slotId(o, s, "phys_body"), menu, group, "Phys Body", P::SlotPhysBody, a, s);
+            add(slotId(o, s, "phys_tension"), menu, group, "Phys Tension", P::SlotPhysTension, a, s);
+            add(slotId(o, s, "phys_spread"), menu, group, "Phys Spread", P::SlotPhysSpread, a, s);
             for (int k = 0; k < kNumFmOps; ++k)
                 add(fmOpId(slotKey(o, s), k, "level"), menu, group, "FM Op " + juce::String(k + 1) + " Level",
                     static_cast<P>(static_cast<int>(P::SlotFmLevel1) + k), a, s);

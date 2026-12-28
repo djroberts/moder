@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<ModerPatch name="Oud Courses" category="Plucks" version="1">
+  <Description>Paired physical strings, a little detuned, on a large wooden body; plucked mid-string, dark and round. Wheel: wider pairs.</Description>
+  <MODER mod1_dst="osc1_s1_phys_force" mod2_dst="osc1_s1_phys_spread"
+         patch_name="Oud Courses" patch_category="Plucks">
+    <PARAM id="env1_attack" value="0.4999997019767761"/>
+    <PARAM id="env1_decay" value="3999.999755859375"/>
+    <PARAM id="env1_release" value="600.0001220703125"/>
+    <PARAM id="env1_sustain" value="1.0"/>
+    <PARAM id="mod1_amt" value="0.2999999523162842"/>
+    <PARAM id="mod1_src" value="7.0"/>
+    <PARAM id="mod2_amt" value="0.5"/>
+    <PARAM id="mod2_src" value="9.0"/>
+    <PARAM id="osc1_s1_phys_body" value="0.6200000047683716"/>
+    <PARAM id="osc1_s1_phys_courses" value="2.0"/>
+    <PARAM id="osc1_s1_phys_force" value="0.6499999761581421"/>
+    <PARAM id="osc1_s1_phys_position" value="0.1800000071525574"/>
+    <PARAM id="osc1_s1_phys_spread" value="0.25"/>
+    <PARAM id="osc1_s1_phys_tension" value="0.1500000059604645"/>
+    <PARAM id="osc1_s1_phys_tone" value="0.449999988079071"/>
+    <PARAM id="osc1_s1_send1" value="1.0"/>
+    <PARAM id="osc1_s1_type" value="12.0"/>
+    <PARAM id="osc1_s2_send1" value="1.0"/>
+    <PARAM id="osc1_s3_send1" value="1.0"/>
+    <PARAM id="osc1_s4_send1" value="1.0"/>
+    <PARAM id="osc1_s5_send1" value="1.0"/>
+    <PARAM id="osc2_s1_send1" value="1.0"/>
+    <PARAM id="osc2_s2_send1" value="1.0"/>
+    <PARAM id="osc2_s3_send1" value="1.0"/>
+    <PARAM id="osc2_s4_send1" value="1.0"/>
+    <PARAM id="osc2_s5_send1" value="1.0"/>
+    <PARAM id="voice_lane1_volume" value="1.0"/>
+    <PARAM id="voice_lane2_volume" value="0.7559999823570251"/>
+    <PARAM id="voice_lane3_volume" value="0.7559999823570251"/>
+    <PARAM id="voice_lane4_volume" value="0.7559999823570251"/>
+    <BUSFX>
+      <SLOT pool="0" bus="3" order="0" type="1.0" on="1.0" mode="2.0" mix="0.2000000029802322"
+            p1="0.449999988079071" p2="0.6000000238418579" p3="0.2000000029802322"
+            p4="1.0" p5="0.800000011920929" p6="0.0" p7="0.0" p8="0.0" p9="0.0"
+            p10="0.0" p11="0.0"/>
+    </BUSFX>
+  </MODER>
+</ModerPatch>

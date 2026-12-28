@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<ModerPatch name="Gamelan Pluck" category="Plucks" version="1">
+  <Description>Osc 1: the gamelan wavetable, octave-stretched by velocity; Osc 2: a struck modal resonator. Ping-pong echoes. Wheel: brighter bronze.</Description>
+  <MODER osc1_s1_wavetable_path="@presets/Wavetables/Moder/Metallic/Gamelan.wav"
+         mod1_dst="osc1_s1_index" mod2_dst="osc1_s1_index" patch_name="Gamelan Pluck"
+         patch_category="Plucks">
+    <PARAM id="env1_attack" value="0.4999997019767761"/>
+    <PARAM id="env1_decay" value="1399.999755859375"/>
+    <PARAM id="env1_release" value="600.0001220703125"/>
+    <PARAM id="env1_sustain" value="0.0"/>
+    <PARAM id="mod1_amt" value="0.3999999761581421"/>
+    <PARAM id="mod1_src" value="7.0"/>
+    <PARAM id="mod2_amt" value="0.3999999761581421"/>
+    <PARAM id="mod2_src" value="9.0"/>
+    <PARAM id="osc1_s1_index" value="0.300000011920929"/>
+    <PARAM id="osc1_s1_send1" value="1.0"/>
+    <PARAM id="osc1_s1_type" value="3.0"/>
+    <PARAM id="osc1_s2_send1" value="1.0"/>
+    <PARAM id="osc1_s3_send1" value="1.0"/>
+    <PARAM id="osc1_s4_send1" value="1.0"/>
+    <PARAM id="osc1_s5_send1" value="1.0"/>
+    <PARAM id="osc2_s1_level" value="0.449999988079071"/>
+    <PARAM id="osc2_s1_phys_exciter" value="1.0"/>
+    <PARAM id="osc2_s1_phys_material" value="0.5"/>
+    <PARAM id="osc2_s1_phys_position" value="0.25"/>
+    <PARAM id="osc2_s1_phys_resonator" value="2.0"/>
+    <PARAM id="osc2_s1_send1" value="1.0"/>
+    <PARAM id="osc2_s1_type" value="12.0"/>
+    <PARAM id="osc2_s2_send1" value="1.0"/>
+    <PARAM id="osc2_s3_send1" value="1.0"/>
+    <PARAM id="osc2_s4_send1" value="1.0"/>
+    <PARAM id="osc2_s5_send1" value="1.0"/>
+    <PARAM id="voice_lane1_volume" value="0.4269999861717224"/>
+    <PARAM id="voice_lane2_volume" value="0.2129999995231628"/>
+    <PARAM id="voice_lane3_volume" value="0.2129999995231628"/>
+    <PARAM id="voice_lane4_volume" value="0.2129999995231628"/>
+    <BUSFX>
+      <SLOT pool="0" bus="3" order="0" type="3.0" on="1.0" mode="1.0" mix="0.25"
+            p1="0.5" p2="0.4000000059604645" p3="0.5" p4="0.4000000059604645"
+            p5="0.2000000029802322" p6="0.0" p7="0.0" p8="0.0" p9="0.0" p10="0.0"
+            p11="0.0"/>
+      <SLOT pool="1" bus="3" order="1" type="1.0" on="1.0" mode="1.0" mix="0.2000000029802322"
+            p1="0.449999988079071" p2="0.6000000238418579" p3="0.2000000029802322"
+            p4="1.0" p5="0.800000011920929" p6="0.0" p7="0.0" p8="0.0" p9="0.0"
+            p10="0.0" p11="0.0"/>
+    </BUSFX>
+  </MODER>
+</ModerPatch>

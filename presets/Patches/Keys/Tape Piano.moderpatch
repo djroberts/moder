@@ -2,7 +2,7 @@
 
 <ModerPatch name="Tape Piano" category="Keys" version="1">
   <Description>The reel-to-reel tape piano, a little room. Honest piano for sketches.</Description>
-  <MODER osc1_s1_multisample_path="@presets/Multisamples/Reel to Reel Tape Piano/Reel to Reel Tape Piano Stable.sfz"
+  <MODER osc1_s1_multisample_path="@presets/Multisamples/Keys/Reel to Reel Tape Piano Stable.sfz"
          patch_name="Tape Piano" patch_category="Keys">
     <PARAM id="env1_attack" value="0.9999998807907104"/>
     <PARAM id="env1_decay" value="3000.00048828125"/>
@@ -24,21 +24,21 @@
     <PARAM id="voice_lane3_volume" value="0.5569999814033508"/>
     <PARAM id="voice_lane4_volume" value="0.5569999814033508"/>
     <ZONEMAP slot="0" name="Reel to Reel Tape Piano Stable" warnings="ignored: ampeg_attack&#10;ignored: ampeg_release">
-      <SAMPLE path="@presets/Multisamples/Reel to Reel Tape Piano/PianoTk2Stable-21.flac"
+      <SAMPLE path="@presets/Multisamples/Keys/PianoTk2Stable-21.flac"
               start="0" end="-1" loop="0" loopStart="0" loopEnd="-1" crossfade="0.0"/>
-      <SAMPLE path="@presets/Multisamples/Reel to Reel Tape Piano/PianoTk2Stable-33.flac"
+      <SAMPLE path="@presets/Multisamples/Keys/PianoTk2Stable-33.flac"
               start="0" end="-1" loop="0" loopStart="0" loopEnd="-1" crossfade="0.0"/>
-      <SAMPLE path="@presets/Multisamples/Reel to Reel Tape Piano/PianoTk2Stable-45.flac"
+      <SAMPLE path="@presets/Multisamples/Keys/PianoTk2Stable-45.flac"
               start="0" end="-1" loop="0" loopStart="0" loopEnd="-1" crossfade="0.0"/>
-      <SAMPLE path="@presets/Multisamples/Reel to Reel Tape Piano/PianoTk2Stable-57.flac"
+      <SAMPLE path="@presets/Multisamples/Keys/PianoTk2Stable-57.flac"
               start="0" end="-1" loop="0" loopStart="0" loopEnd="-1" crossfade="0.0"/>
-      <SAMPLE path="@presets/Multisamples/Reel to Reel Tape Piano/PianoTk2Stable-69.flac"
+      <SAMPLE path="@presets/Multisamples/Keys/PianoTk2Stable-69.flac"
               start="0" end="-1" loop="0" loopStart="0" loopEnd="-1" crossfade="0.0"/>
-      <SAMPLE path="@presets/Multisamples/Reel to Reel Tape Piano/PianoTk2Stable-77.flac"
+      <SAMPLE path="@presets/Multisamples/Keys/PianoTk2Stable-77.flac"
               start="0" end="-1" loop="0" loopStart="0" loopEnd="-1" crossfade="0.0"/>
-      <SAMPLE path="@presets/Multisamples/Reel to Reel Tape Piano/PianoTk2Stable-89.flac"
+      <SAMPLE path="@presets/Multisamples/Keys/PianoTk2Stable-89.flac"
               start="0" end="-1" loop="0" loopStart="0" loopEnd="-1" crossfade="0.0"/>
-      <SAMPLE path="@presets/Multisamples/Reel to Reel Tape Piano/PianoTk2Stable-96.flac"
+      <SAMPLE path="@presets/Multisamples/Keys/PianoTk2Stable-96.flac"
               start="0" end="-1" loop="0" loopStart="0" loopEnd="-1" crossfade="0.0"/>
       <ZONE sample="0" keyLo="21" keyHi="21" velLo="1" velHi="127" root="21"
             keyTrack="1.0" tune="0.0" gain="12.04100036621094" pan="0.4000000059604645"

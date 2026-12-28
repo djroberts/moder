@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<ModerPatch name="Organ Cycles" category="Keys" version="1">
+  <Description>Three oscillators of generated single cycles: organ, hollow an octave up, glass two up. A tonewheel-style registration. Macro 1: the glass bar. Wheel: more hollow.</Description>
+  <MODER osc1_s1_waveform_path="@presets/Wavetables/Moder/Cycles/Organ.wav"
+         osc2_s1_waveform_path="@presets/Wavetables/Moder/Cycles/Hollow.wav"
+         osc3_s1_waveform_path="@presets/Wavetables/Moder/Cycles/Glass.wav"
+         mod1_dst="osc3_s1_level" mod2_dst="osc2_s1_level" patch_name="Organ Cycles"
+         patch_category="Keys">
+    <PARAM id="env1_attack" value="3.000000953674316"/>
+    <PARAM id="env1_decay" value="100.0"/>
+    <PARAM id="env1_release" value="100.0"/>
+    <PARAM id="env1_sustain" value="1.0"/>
+    <PARAM id="mod1_amt" value="0.5"/>
+    <PARAM id="mod1_src" value="34.0"/>
+    <PARAM id="mod2_amt" value="0.3999999761581421"/>
+    <PARAM id="mod2_src" value="9.0"/>
+    <PARAM id="osc1_s1_send1" value="1.0"/>
+    <PARAM id="osc1_s1_type" value="2.0"/>
+    <PARAM id="osc1_s2_send1" value="1.0"/>
+    <PARAM id="osc1_s3_send1" value="1.0"/>
+    <PARAM id="osc1_s4_send1" value="1.0"/>
+    <PARAM id="osc1_s5_send1" value="1.0"/>
+    <PARAM id="osc2_octave" value="1.0"/>
+    <PARAM id="osc2_s1_level" value="0.5"/>
+    <PARAM id="osc2_s1_send1" value="1.0"/>
+    <PARAM id="osc2_s1_type" value="2.0"/>
+    <PARAM id="osc2_s2_send1" value="1.0"/>
+    <PARAM id="osc2_s3_send1" value="1.0"/>
+    <PARAM id="osc2_s4_send1" value="1.0"/>
+    <PARAM id="osc2_s5_send1" value="1.0"/>
+    <PARAM id="osc3_octave" value="2.0"/>
+    <PARAM id="osc3_s1_level" value="0.1000000014901161"/>
+    <PARAM id="osc3_s1_type" value="2.0"/>
+    <PARAM id="voice_lane1_volume" value="0.09799999743700027"/>
+    <PARAM id="voice_lane2_volume" value="0.04800000041723251"/>
+    <PARAM id="voice_lane3_volume" value="0.04800000041723251"/>
+    <PARAM id="voice_lane4_volume" value="0.04800000041723251"/>
+    <BUSFX>
+      <SLOT pool="0" bus="3" order="0" type="7.0" on="1.0" mode="0.0" mix="0.449999988079071"
+            p1="0.449999988079071" p2="0.25" p3="1.0" p4="0.0" p5="0.0" p6="0.0"
+            p7="0.0" p8="0.0" p9="0.0" p10="0.0" p11="0.0"/>
+      <SLOT pool="1" bus="3" order="1" type="2.0" on="1.0" mode="2.0" mix="0.3499999940395355"
+            p1="1.0" p2="0.0" p3="0.0" p4="0.0" p5="0.0" p6="0.0" p7="0.0"
+            p8="0.0" p9="0.0" p10="0.0" p11="0.0"/>
+      <SLOT pool="2" bus="3" order="2" type="1.0" on="1.0" mode="2.0" mix="0.2000000029802322"
+            p1="0.449999988079071" p2="0.6000000238418579" p3="0.2000000029802322"
+            p4="1.0" p5="0.800000011920929" p6="0.0" p7="0.0" p8="0.0" p9="0.0"
+            p10="0.0" p11="0.0"/>
+    </BUSFX>
+  </MODER>
+</ModerPatch>

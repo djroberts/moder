@@ -219,6 +219,9 @@ void Voice::applyTarget(int t, const ModTarget& target, float offset, const Voic
         case ModParam::SlotPhysPosition: r.phys.position = mod(r.phys.position); break;
         case ModParam::SlotPhysMaterial: r.phys.material = mod(r.phys.material); break;
         case ModParam::SlotPhysForce: r.phys.force = mod(r.phys.force); break;
+        case ModParam::SlotPhysBody: r.phys.body = mod(r.phys.body); break;
+        case ModParam::SlotPhysTension: r.phys.tension = mod(r.phys.tension); break;
+        case ModParam::SlotPhysSpread: r.phys.spread = mod(r.phys.spread); break;
         case ModParam::SlotFmLevel1:
         case ModParam::SlotFmLevel2:
         case ModParam::SlotFmLevel3:
@@ -1124,8 +1127,7 @@ void Synth::render(float* const* channels, int numChannels, int startSample, int
                 r.vcoRingSemis = slot.vco64Settings.ringSemis;
                 r.vcoRingHz = slot.vco64Settings.ringHz;
                 r.physical = slot.physical ? &slot.physicalSettings : nullptr;
-                r.phys = {slot.physicalSettings.decay, slot.physicalSettings.tone, slot.physicalSettings.position,
-                          slot.physicalSettings.material, slot.physicalSettings.force};
+                r.phys = slot.physicalSettings.macros();
                 r.multisample = slot.multisample;
                 r.playheads = slot.playheads;
                 r.spectral = slot.spectral;

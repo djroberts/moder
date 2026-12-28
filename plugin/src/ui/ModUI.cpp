@@ -486,7 +486,7 @@ static bool slotDestApplies (ModerProcessor& processor, const params::ModDest& d
     const bool slotParam = p == P::SlotLevel || p == P::SlotPan || p == P::SlotIndex || p == P::SlotPhase || p == P::SlotWidth
                            || p == P::SlotDetune || p == P::SlotBlend || p == P::SlotSpread || p == P::SlotNoiseTone
                            || p == P::SlotFmAmount || p == P::SlotFmFeedback || p == P::SlotVcoRing || p == P::SlotVcoRingHz
-                           || (pi >= (int) P::SlotPhysDecay && pi <= (int) P::SlotPhysForce)
+                           || (pi >= (int) P::SlotPhysDecay && pi <= (int) P::SlotPhysSpread)
                            || (pi >= (int) P::SlotWarp1 && pi < (int) P::SlotWarp1 + moder::kNumWarpStages)
                            || (pi >= (int) P::SlotFmLevel1 && pi < (int) P::SlotFmLevel1 + params::kNumFmOps);
     if (! slotParam)
@@ -499,8 +499,17 @@ static bool slotDestApplies (ModerProcessor& processor, const params::ModDest& d
         return false;   // an unused slot has no sub-menu at all
     const bool noise = t == params::TypeNoise, fm = t == params::TypeFm, vco = t == params::TypeVco64;
     const bool phys = t == params::TypePhysical;
-    if (pi >= (int) P::SlotPhysDecay && pi <= (int) P::SlotPhysForce)
-        return phys;
+    if (pi >= (int) P::SlotPhysDecay && pi <= (int) P::SlotPhysSpread)
+    {
+        if (! phys)
+            return false;
+        const bool modalRes = juce::roundToInt (raw (params::keyId (key, "phys_resonator"))) == 2;
+        if (p == P::SlotPhysTension)
+            return ! modalRes;   // the waveguides only
+        if (p == P::SlotPhysSpread)
+            return ! modalRes && juce::roundToInt (raw (params::keyId (key, "phys_courses"))) > 1;
+        return true;
+    }
     const bool sampleLayout = t == params::TypeMultisample || t == params::TypeSpectral || t == params::TypeWaveChain || t == params::TypeGranular;
 
     if (pi >= (int) P::SlotWarp1 && pi < (int) P::SlotWarp1 + moder::kNumWarpStages)
