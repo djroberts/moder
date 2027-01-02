@@ -20,6 +20,7 @@ target_sources(Moder PRIVATE
     src/LibraryIndex.cpp
     src/ModDestinations.cpp
     src/DxLibrary.cpp
+    src/PdLibrary.cpp
     src/ui/DxBrowser.cpp
     src/ui/ModerLookAndFeel.cpp
     src/ui/Knob.cpp
@@ -35,6 +36,7 @@ target_sources(Moder PRIVATE
     src/ui/SculptEditor.cpp
     src/ui/OscPanel.cpp
     src/ui/Vco64Table.cpp
+    src/ui/PdEditor.cpp
     src/ui/FmPanel.cpp
     src/ui/CurveEditor.cpp
     src/ui/LanePanel.cpp

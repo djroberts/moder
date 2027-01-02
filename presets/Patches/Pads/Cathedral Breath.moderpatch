@@ -1,0 +1,111 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<ModerPatch name="Cathedral Breath" category="Pads" version="1">
+  <Description>Osc 1: the cathedral pad; Osc 2: a granular cloud of the humming choir. Into a shimmer an octave and a twelfth up. Wheel: more breath.</Description>
+  <MODER osc1_s1_multisample_path="@presets/Multisamples/Pads/Cathedral.sfz"
+         osc2_s1_granular_path="@presets/Multisamples/Voice/ChoirMmm.sfz"
+         mod1_dst="osc2_s1_level" mod2_dst="voice_fx1_cutoff" mod3_dst="voice_fx1_cutoff"
+         patch_name="Cathedral Breath" patch_category="Pads">
+    <PARAM id="env1_attack" value="1200.000244140625"/>
+    <PARAM id="env1_decay" value="1499.999877929688"/>
+    <PARAM id="env1_release" value="3500.000244140625"/>
+    <PARAM id="env1_sustain" value="1.0"/>
+    <PARAM id="mod1_amt" value="0.5"/>
+    <PARAM id="mod1_src" value="9.0"/>
+    <PARAM id="mod2_amt" value="0.1200000047683716"/>
+    <PARAM id="mod2_src" value="7.0"/>
+    <PARAM id="mod3_amt" value="0.2999999523162842"/>
+    <PARAM id="mod3_src" value="9.0"/>
+    <PARAM id="osc1_s1_send1" value="1.0"/>
+    <PARAM id="osc1_s1_type" value="7.0"/>
+    <PARAM id="osc1_s2_send1" value="1.0"/>
+    <PARAM id="osc1_s3_send1" value="1.0"/>
+    <PARAM id="osc1_s4_send1" value="1.0"/>
+    <PARAM id="osc1_s5_send1" value="1.0"/>
+    <PARAM id="osc2_s1_level" value="0.4000000059604645"/>
+    <PARAM id="osc2_s1_send1" value="1.0"/>
+    <PARAM id="osc2_s1_type" value="10.0"/>
+    <PARAM id="osc2_s2_send1" value="1.0"/>
+    <PARAM id="osc2_s3_send1" value="1.0"/>
+    <PARAM id="osc2_s4_send1" value="1.0"/>
+    <PARAM id="osc2_s5_send1" value="1.0"/>
+    <PARAM id="voice_lane1_volume" value="0.5149999856948853"/>
+    <PARAM id="voice_lane2_volume" value="0.2569999992847443"/>
+    <PARAM id="voice_lane3_volume" value="0.2569999992847443"/>
+    <PARAM id="voice_lane4_volume" value="0.2569999992847443"/>
+    <ZONEMAP slot="0" name="Cathedral" warnings="">
+      <SAMPLE path="@presets/Multisamples/Pads/Cathedral_S1.flac" start="0"
+              end="479999" loop="2" loopStart="96000" loopEnd="479999" crossfade="0.0"/>
+      <SAMPLE path="@presets/Multisamples/Pads/Cathedral_S2.flac" start="0"
+              end="479999" loop="2" loopStart="96000" loopEnd="479999" crossfade="0.0"/>
+      <SAMPLE path="@presets/Multisamples/Pads/Cathedral_S3.flac" start="0"
+              end="479999" loop="2" loopStart="96000" loopEnd="479999" crossfade="0.0"/>
+      <SAMPLE path="@presets/Multisamples/Pads/Cathedral_S4.flac" start="0"
+              end="479999" loop="2" loopStart="96000" loopEnd="479999" crossfade="0.0"/>
+      <SAMPLE path="@presets/Multisamples/Pads/Cathedral_S5.flac" start="0"
+              end="479999" loop="2" loopStart="96000" loopEnd="479999" crossfade="0.0"/>
+      <SAMPLE path="@presets/Multisamples/Pads/Cathedral_S6.flac" start="0"
+              end="479999" loop="2" loopStart="96000" loopEnd="479999" crossfade="0.0"/>
+      <SAMPLE path="@presets/Multisamples/Pads/Cathedral_S7.flac" start="0"
+              end="479999" loop="2" loopStart="96000" loopEnd="479999" crossfade="0.0"/>
+      <SAMPLE path="@presets/Multisamples/Pads/Cathedral_S8.flac" start="0"
+              end="479999" loop="2" loopStart="96000" loopEnd="479999" crossfade="0.0"/>
+      <SAMPLE path="@presets/Multisamples/Pads/Cathedral_S9.flac" start="0"
+              end="479999" loop="2" loopStart="96000" loopEnd="479999" crossfade="0.0"/>
+      <SAMPLE path="@presets/Multisamples/Pads/Cathedral_S10.flac" start="0"
+              end="479999" loop="2" loopStart="96000" loopEnd="479999" crossfade="0.0"/>
+      <SAMPLE path="@presets/Multisamples/Pads/Cathedral_S11.flac" start="0"
+              end="479999" loop="2" loopStart="96000" loopEnd="479999" crossfade="0.0"/>
+      <SAMPLE path="@presets/Multisamples/Pads/Cathedral_S12.flac" start="0"
+              end="479999" loop="2" loopStart="96000" loopEnd="479999" crossfade="0.0"/>
+      <SAMPLE path="@presets/Multisamples/Pads/Cathedral_S13.flac" start="0"
+              end="479999" loop="2" loopStart="96000" loopEnd="479999" crossfade="0.0"/>
+      <ZONE sample="0" keyLo="0" keyHi="26" velLo="1" velHi="127" root="24"
+            keyTrack="1.0" tune="0.0" gain="0.0" pan="0.0" velTrack="0.0"/>
+      <ZONE sample="1" keyLo="27" keyHi="32" velLo="1" velHi="127" root="30"
+            keyTrack="1.0" tune="0.0" gain="0.0" pan="0.0" velTrack="0.0"/>
+      <ZONE sample="2" keyLo="33" keyHi="38" velLo="1" velHi="127" root="36"
+            keyTrack="1.0" tune="0.0" gain="0.0" pan="0.0" velTrack="0.0"/>
+      <ZONE sample="3" keyLo="39" keyHi="44" velLo="1" velHi="127" root="42"
+            keyTrack="1.0" tune="0.0" gain="0.0" pan="0.0" velTrack="0.0"/>
+      <ZONE sample="4" keyLo="45" keyHi="50" velLo="1" velHi="127" root="48"
+            keyTrack="1.0" tune="0.0" gain="0.0" pan="0.0" velTrack="0.0"/>
+      <ZONE sample="5" keyLo="51" keyHi="56" velLo="1" velHi="127" root="54"
+            keyTrack="1.0" tune="0.0" gain="0.0" pan="0.0" velTrack="0.0"/>
+      <ZONE sample="6" keyLo="57" keyHi="62" velLo="1" velHi="127" root="60"
+            keyTrack="1.0" tune="0.0" gain="0.0" pan="0.0" velTrack="0.0"/>
+      <ZONE sample="7" keyLo="63" keyHi="68" velLo="1" velHi="127" root="66"
+            keyTrack="1.0" tune="0.0" gain="0.0" pan="0.0" velTrack="0.0"/>
+      <ZONE sample="8" keyLo="69" keyHi="74" velLo="1" velHi="127" root="72"
+            keyTrack="1.0" tune="0.0" gain="0.0" pan="0.0" velTrack="0.0"/>
+      <ZONE sample="9" keyLo="75" keyHi="80" velLo="1" velHi="127" root="78"
+            keyTrack="1.0" tune="0.0" gain="0.0" pan="0.0" velTrack="0.0"/>
+      <ZONE sample="10" keyLo="81" keyHi="86" velLo="1" velHi="127" root="84"
+            keyTrack="1.0" tune="0.0" gain="0.0" pan="0.0" velTrack="0.0"/>
+      <ZONE sample="11" keyLo="87" keyHi="92" velLo="1" velHi="127" root="90"
+            keyTrack="1.0" tune="0.0" gain="0.0" pan="0.0" velTrack="0.0"/>
+      <ZONE sample="12" keyLo="93" keyHi="127" velLo="1" velHi="127" root="96"
+            keyTrack="1.0" tune="0.0" gain="0.0" pan="0.0" velTrack="0.0"/>
+    </ZONEMAP>
+    <FX>
+      <INSERT path="0" slot="0" lane="0" order="0" kind="1.0" mix="1.0" filter="17.0"
+              cutoff="3499.999755859375" res="0.1000000014901161" drive="0.0"
+              keytrack="0.5" shaper_mode="0.0" smooth="0.0" floor="-54.0" pre="3.576278686523438e-7"
+              post="3.576278686523438e-7" dist_mode="0.0" dist_drive="12.0"
+              dist_shape="0.0" dist_out="3.576278686523438e-7" ring_mode="0.0"
+              ring_track="0.0" ring_ratio="1.0" ring_hz="100.0000076293945"
+              rs_mode="0.0" rs_tune="0.0" rs_decay="400.0" rs_bright="0.5"
+              fl_rate="0.300000011920929" fl_depth="0.6000000238418579" fl_delay="2.0"
+              fl_feedback="0.5" fm_vowel="0.0" fm_shift="0.0" fm_sharp="0.3499999940395355"/>
+    </FX>
+    <BUSFX>
+      <SLOT pool="0" bus="3" order="0" type="12.0" on="1.0" mode="0.0" mix="0.3499999940395355"
+            p1="0.6037340760231018" p2="0.449999988079071" p3="0.75" p4="0.8958333134651184"
+            p5="0.5" p6="0.0" p7="0.0" p8="0.0" p9="0.0" p10="0.0" p11="0.0"/>
+    </BUSFX>
+    <GRANULAR>
+      <SLOT size="300.0" density="8.0" spray="0.5" pan_rand="1.0" window="5.0"
+            key="8"/>
+    </GRANULAR>
+  </MODER>
+</ModerPatch>

@@ -18,8 +18,7 @@ constexpr int kHeight = 910 + kModSeqHeight + kGap;
 constexpr int kMatrixHeight = 300;
 constexpr int kModTabsHeight = 26;
 constexpr int kOscTabsX = 88;    // from the OSC card's left edge, after the title
-constexpr int kOscTabsWidth = 460; // room for the selected / hovered tab's M / S toggles
-constexpr int kAmpEnvWidth = 96;  // the amp envelope selector, right of the OSC title row
+constexpr int kOscTabsWidth = kOscWidth - kOscTabsX - 18; // the rest of the title row (amp env sits in the pitch column)
 constexpr int kVoiceTabsWidth = 190; // the voice card's Voice lanes | Buses tabs, in its title row
 constexpr int kModSeqTabsWidth = 780; // MOD 1..4, ARP 1..4, MS ENV 1..4
 constexpr int kModSeqHandleWidth = 96;
@@ -185,7 +184,7 @@ ModerEditor::ModerEditor(ModerProcessor& p)
     voiceTabs_->setSelected(uiProp(kUiVoice, 0, 0, 1));
     applyVoiceTab(voiceTabs_->getSelected());
     addAndMakeVisible(wires_);
-    settings_ = std::make_unique<moder::IconButton>(moder::IconButton::Icon::Gear, "Settings: FM library, sample folder");
+    settings_ = std::make_unique<moder::IconButton>(moder::IconButton::Icon::Gear, "Settings: FM library, sample folder, phase distortion library");
     settings_->onClick = [this] { moder::showSettings(*this); };
     addAndMakeVisible(*settings_);
     routing_ = std::make_unique<moder::IconButton>(moder::IconButton::Icon::Routing,
@@ -225,7 +224,6 @@ ModerEditor::~ModerEditor() {
     settings_.reset();
     routing_.reset();
     patchBar_.reset();
-    ampEnv_.reset();
     osc_.reset();
     oscTabs_.reset();
     envTabs_.reset();
@@ -350,18 +348,6 @@ void ModerEditor::closeOverlay() {
     });
 }
 
-juce::Rectangle<int> ModerEditor::ampEnvBounds() const {
-    return {oscArea_.getRight() - 18 - kAmpEnvWidth, oscArea_.getY() + (kTitleHeight - 24) / 2 + 2, kAmpEnvWidth, 24};
-}
-
-void ModerEditor::layoutAmpEnv() {
-    if (ampEnv_ != nullptr) {
-        ampEnv_->setBounds(ampEnvBounds());
-        ampEnv_->toFront(false);
-        wires_.toFront(false);
-    }
-}
-
 void ModerEditor::showOsc(int osc) {
     if (osc_ != nullptr && osc == shownOsc_)
         return;
@@ -374,16 +360,8 @@ void ModerEditor::showOsc(int osc) {
     addAndMakeVisible(*oscTabs_); // above the panel (it sits in the panel's title row)
     oscTabs_->toFront(false);
     wires_.toFront(false);
-    ampEnv_ = std::make_unique<moder::Selector>(processor_.state(), params::oscAmpEnvId(osc), moder::theme::env,
-                                                "Amp envelope: the envelope shaping this oscillator's volume. Its amount is the "
-                                                "volume; route velocity to it for velocity response. None: full volume while the "
-                                                "voice plays");
-    addAndMakeVisible(*ampEnv_);
-    ampEnv_->sendLookAndFeelChange();
     osc_->setBounds(oscArea_);
     osc_->setTransform(designTransform());
-    ampEnv_->setTransform(designTransform());
-    layoutAmpEnv();
     repaint();
 }
 
@@ -515,10 +493,13 @@ void ModerEditor::refreshModulation() {
     }
     for (auto& env : envs_) { // GATE sockets: the sources routed there
         std::vector<int> sources;
+        juce::StringArray names;
         for (const auto& r : routes)
-            if (r.dest == env->gate.destId)
+            if (r.dest == env->gate.destId) {
                 sources.push_back(r.source);
-        env->gate.setSources(std::move(sources));
+                names.add(processor_.modSourceName(r.source));
+            }
+        env->gate.setSources(std::move(sources), std::move(names));
     }
 }
 
@@ -537,9 +518,9 @@ void ModerEditor::showModMenu(moder::Knob& knob) {
         with.addSectionHeader("Global destination: one value for all voices");
     for (int src = 1; src < params::modSources.size(); ++src) {
         if (!globalDest || processor_.modSourceIsGlobal(src))
-            with.addItem(src, params::modSources[src]);
+            with.addItem(src, processor_.modSourceName(src));
         else if (processor_.modSourceCanBeGlobal(src))
-            with.addItem(src, params::modSources[src] + "  (" + processor_.modSourceGlobalAction(src) + ")");
+            with.addItem(src, processor_.modSourceName(src) + "  (" + processor_.modSourceGlobalAction(src) + ")");
     }
     if (globalDest)
         with.addItem(-1, "(envelopes, velocity, note and random are per voice)", false);
@@ -551,7 +532,7 @@ void ModerEditor::showModMenu(moder::Knob& knob) {
     for (int m = 0; m < params::kNumModSlots; ++m)
         if (processor_.modDest(m) == destId) {
             const int src = juce::roundToInt(processor_.state().getRawParameterValue(params::modId(m, "src"))->load());
-            remove.addItem(1000 + m, "Slot " + juce::String(m + 1) + ": " + params::modSources[src]);
+            remove.addItem(1000 + m, "Slot " + juce::String(m + 1) + ": " + processor_.modSourceName(src));
             any = true;
         }
     if (any) {
@@ -630,14 +611,14 @@ void ModerEditor::showGateMenu(moder::GateSocket& socket) {
     for (int m = 0; m < params::kNumModSlots; ++m)
         if (processor_.modDest(m) == destId) {
             const int src = juce::roundToInt(processor_.state().getRawParameterValue(params::modId(m, "src"))->load());
-            menu.addItem(1000 + m, "Remove " + params::modSources[src] + " (slot " + juce::String(m + 1) + ")");
+            menu.addItem(1000 + m, "Remove " + processor_.modSourceName(src) + " (slot " + juce::String(m + 1) + ")");
             any = true;
         }
     if (any)
         menu.addItem(999, "Show in matrix");
     juce::PopupMenu add;
     for (int src = 1; src < params::modSources.size(); ++src)
-        add.addItem(2000 + src, params::modSources[src]);
+        add.addItem(2000 + src, processor_.modSourceName(src));
     menu.addSubMenu(any ? "Add gate source" : "Gate from", add);
     if (!any)
         menu.addItem(-1, "(or drag a MOD / ARP title here)", false);
@@ -717,6 +698,16 @@ void ModerEditor::sourceDropped(int source, const juce::MouseEvent& e) {
         refreshModulation();
 }
 
+// Draws the first (longest) variant that fits the area in the current font; nothing if none fit.
+// Hints are never truncated with an ellipsis.
+static void drawFittingHint(juce::Graphics& g, std::initializer_list<juce::String> variants, juce::Rectangle<float> area) {
+    for (const auto& text : variants)
+        if (juce::GlyphArrangement::getStringWidth(g.getCurrentFont(), text) <= area.getWidth()) {
+            g.drawText(text, area, juce::Justification::centredLeft, false);
+            return;
+        }
+}
+
 void ModerEditor::drawSectionTitle(juce::Graphics& g, juce::Rectangle<int> panel, const juce::String& title,
                                    const juce::String& subtitle, juce::Colour accent, float subtitleIndent) const {
     using namespace moder;
@@ -734,7 +725,7 @@ void ModerEditor::drawSectionTitle(juce::Graphics& g, juce::Rectangle<int> panel
     row.removeFromLeft(subtitleIndent);
     g.setColour(theme::textMuted);
     g.setFont(theme::font(11.5f));
-    g.drawText(subtitle, row, juce::Justification::centredLeft);
+    drawFittingHint(g, {subtitle}, row);
 }
 
 void ModerEditor::paint(juce::Graphics& g) {
@@ -783,25 +774,32 @@ void ModerEditor::paint(juce::Graphics& g) {
     const int stepPage = modSeqTabs_->getSelected();
     const bool seqPage = stepPage >= params::kNumModSeqs && stepPage < params::kNumModSeqs + params::kNumArpSeqs;
     const bool envPage = stepPage >= params::kNumModSeqs + params::kNumArpSeqs;
-    g.drawText(envPage   ? "draw, drag points / curve handles  -  right-click for shapes"
-               : seqPage ? "drag onto an envelope gate to play  -  wheel nudges, right-click rests"
-                         : "drag onto a knob  -  draw levels, drag a step's edge for width, its dot to bend, a shape onto steps",
-               modSeqTabs_->getBounds().withX(modSeqTabs_->getRight() + 14).withRight(modSeqPatterns_[0]->getX() - 14),
-               juce::Justification::centredLeft);
-
-    // Amp envelope selector label
-    g.setColour(theme::textMuted);
-    g.setFont(theme::font(11.5f, true));
-    g.drawText("AMP", ampEnvBounds().translated(-44, 0).withWidth(38), juce::Justification::centredRight);
+    const auto stepHintArea =
+        modSeqTabs_->getBounds().withX(modSeqTabs_->getRight() + 14).withRight(modSeqPatterns_[0]->getX() - 14).toFloat();
+    if (envPage)
+        drawFittingHint(g, {"draw, drag points / curve handles  -  right-click for shapes",
+                            "drag points / handles  -  right-click for shapes", "right-click for shapes"},
+                        stepHintArea);
+    else if (seqPage)
+        drawFittingHint(g, {"drag onto an envelope gate to play  -  wheel nudges, right-click rests",
+                            "drag onto a gate to play  -  right-click rests", "drag onto a gate to play"},
+                        stepHintArea);
+    else
+        drawFittingHint(g, {"drag onto a knob  -  draw levels, drag a step's edge for width, its dot to bend, a shape onto steps",
+                            "drag onto a knob  -  draw levels, drag edges for width, dots to bend",
+                            "drag onto a knob  -  draw levels, edges, dots", "drag onto a knob"},
+                        stepHintArea);
 
     // Envelope / LFO titles: the handle draws the source name; the hint follows it
     g.setColour(theme::textMuted);
     g.setFont(theme::font(11.5f));
-    const juce::String envHint = "drag onto a knob";
-    g.drawText(envHint, envHandle_->getBounds().withX(envHandle_->getRight() + 4).withRight(envArea_.getRight() - 18),
-               juce::Justification::centredLeft);
-    g.drawText(envHint, lfoHandle_->getBounds().withX(lfoHandle_->getRight() + 4).withRight(lfoArea_.getRight() - 18 - 124 - 6),
-               juce::Justification::centredLeft); // (the VOICE / GLOBAL switch sits at the right)
+    drawFittingHint(g, {"drag onto a knob"},
+                    envHandle_->getBounds().withX(envHandle_->getRight() + 4).withRight(envArea_.getRight() - 18).toFloat());
+    drawFittingHint(g, {"drag onto a knob"},
+                    lfoHandle_->getBounds()
+                        .withX(lfoHandle_->getRight() + 4)
+                        .withRight(lfoArea_.getRight() - 18 - 124 - 6)
+                        .toFloat()); // (the VOICE / GLOBAL switch sits at the right)
 }
 
 float ModerEditor::designScale() const {
@@ -855,7 +853,6 @@ void ModerEditor::resized() {
     if (osc_ != nullptr)
         osc_->setBounds(oscArea_);
     oscTabs_->setBounds(oscArea_.getX() + kOscTabsX, oscArea_.getY() + (kTitleHeight - 24) / 2 + 2, kOscTabsWidth, 24);
-    layoutAmpEnv();
 
     auto layoutSource = [](juce::Rectangle<int> card, moder::ModSourceHandle& handle, moder::TabBar& tabs) {
         auto r = card.reduced(18, 0);

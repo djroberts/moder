@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<ModerPatch name="Line Choir" category="Pads" version="1">
+  <Description>Square and double sine alternating on two detuned phase distortion lines; the DCW rises slowly while held, a delayed vibrato. Wheel: more warp.</Description>
+  <MODER mod1_dst="osc1_s1_pd_warp" patch_name="Line Choir" patch_category="Pads">
+    <PARAM id="env1_attack" value="0.0"/>
+    <PARAM id="env1_decay" value="0.0"/>
+    <PARAM id="env1_release" value="2500.0"/>
+    <PARAM id="env1_sustain" value="1.0"/>
+    <PARAM id="mod1_amt" value="0.3999999761581421"/>
+    <PARAM id="mod1_src" value="9.0"/>
+    <PARAM id="osc1_s1_send1" value="1.0"/>
+    <PARAM id="osc1_s1_type" value="13.0"/>
+    <PARAM id="osc1_s2_send1" value="1.0"/>
+    <PARAM id="osc1_s3_send1" value="1.0"/>
+    <PARAM id="osc1_s4_send1" value="1.0"/>
+    <PARAM id="osc1_s5_send1" value="1.0"/>
+    <PARAM id="osc2_s1_send1" value="1.0"/>
+    <PARAM id="osc2_s2_send1" value="1.0"/>
+    <PARAM id="osc2_s3_send1" value="1.0"/>
+    <PARAM id="osc2_s4_send1" value="1.0"/>
+    <PARAM id="osc2_s5_send1" value="1.0"/>
+    <PARAM id="voice_lane1_volume" value="0.2049999982118607"/>
+    <PARAM id="voice_lane2_volume" value="0.1019999980926514"/>
+    <PARAM id="voice_lane3_volume" value="0.1019999980926514"/>
+    <PARAM id="voice_lane4_volume" value="0.1019999980926514"/>
+    <BUSFX>
+      <SLOT pool="0" bus="3" order="0" type="2.0" on="1.0" mode="0.0" mix="0.4000000059604645"
+            p1="1.0" p2="0.0" p3="0.0" p4="0.0" p5="0.0" p6="0.0" p7="0.0"
+            p8="0.0" p9="0.0" p10="0.0" p11="0.0"/>
+      <SLOT pool="1" bus="3" order="1" type="1.0" on="1.0" mode="3.0" mix="0.300000011920929"
+            p1="0.6000000238418579" p2="0.6000000238418579" p3="0.2000000029802322"
+            p4="1.0" p5="0.800000011920929" p6="0.0" p7="0.0" p8="0.0" p9="0.0"
+            p10="0.0" p11="0.0"/>
+    </BUSFX>
+    <PHASEDIST>
+      <SLOT line="2.0" det_fine="9.0" vib_delay="45.0" vib_rate="55.0" vib_depth="18.0"
+            l1_wave1="1.0" l1_wave2="3.0" l1_dcw_kf="2.0" l1_dcw_r0="45.0"
+            l1_dcw_r1="22.0" l1_dcw_r2="40.0" l1_dcw_v0="20.0" l1_dcw_v1="55.0"
+            l1_dca_r0="42.0" l2_dco_r0="0.0" l2_dcw_sus="-1.0" l2_dcw_end="0.0"
+            l2_dcw_r0="0.0" l2_dcw_r1="0.0" l2_dcw_r2="0.0" l2_dcw_v0="0.0"
+            l2_dcw_v1="0.0" l2_dca_sus="-1.0" l2_dca_end="0.0" l2_dca_r0="0.0"
+            l2_dca_r1="0.0" l2_dca_v0="0.0" slot="0"/>
+    </PHASEDIST>
+  </MODER>
+</ModerPatch>

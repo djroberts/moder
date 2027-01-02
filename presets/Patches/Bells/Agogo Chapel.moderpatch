@@ -1,0 +1,95 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<ModerPatch name="Agogo Chapel" category="Bells" version="1">
+  <Description>Osc 1: a WaveChain ringing a crotale, a pinned agogo and the crotale an octave up; Osc 2: the handbells. Bright and ceremonial. Wheel: longer ring.</Description>
+  <MODER osc2_s1_multisample_path="@presets/Multisamples/Bells/Handbell.sfz"
+         mod1_dst="env1_release" mod2_dst="osc1_s1_level" patch_name="Agogo Chapel"
+         patch_category="Bells">
+    <PARAM id="env1_attack" value="0.4999997019767761"/>
+    <PARAM id="env1_decay" value="3000.00048828125"/>
+    <PARAM id="env1_release" value="1800.000244140625"/>
+    <PARAM id="env1_sustain" value="0.0"/>
+    <PARAM id="mod1_amt" value="0.3999999761581421"/>
+    <PARAM id="mod1_src" value="9.0"/>
+    <PARAM id="mod2_amt" value="0.2000000476837158"/>
+    <PARAM id="mod2_src" value="7.0"/>
+    <PARAM id="osc1_s1_send1" value="1.0"/>
+    <PARAM id="osc1_s1_type" value="9.0"/>
+    <PARAM id="osc1_s2_send1" value="1.0"/>
+    <PARAM id="osc1_s3_send1" value="1.0"/>
+    <PARAM id="osc1_s4_send1" value="1.0"/>
+    <PARAM id="osc1_s5_send1" value="1.0"/>
+    <PARAM id="osc2_s1_level" value="0.5"/>
+    <PARAM id="osc2_s1_send1" value="1.0"/>
+    <PARAM id="osc2_s1_type" value="7.0"/>
+    <PARAM id="osc2_s2_send1" value="1.0"/>
+    <PARAM id="osc2_s3_send1" value="1.0"/>
+    <PARAM id="osc2_s4_send1" value="1.0"/>
+    <PARAM id="osc2_s5_send1" value="1.0"/>
+    <PARAM id="voice_lane1_volume" value="0.8140000104904175"/>
+    <PARAM id="voice_lane2_volume" value="0.4070000052452087"/>
+    <PARAM id="voice_lane3_volume" value="0.4070000052452087"/>
+    <PARAM id="voice_lane4_volume" value="0.4070000052452087"/>
+    <ZONEMAP slot="8" name="Handbell" warnings="">
+      <SAMPLE path="@presets/Multisamples/Bells/Handbell_S1.flac" start="0"
+              end="335999" loop="1" loopStart="0" loopEnd="-1" crossfade="0.0"/>
+      <SAMPLE path="@presets/Multisamples/Bells/Handbell_S2.flac" start="0"
+              end="335999" loop="1" loopStart="0" loopEnd="-1" crossfade="0.0"/>
+      <SAMPLE path="@presets/Multisamples/Bells/Handbell_S3.flac" start="0"
+              end="335999" loop="1" loopStart="0" loopEnd="-1" crossfade="0.0"/>
+      <SAMPLE path="@presets/Multisamples/Bells/Handbell_S4.flac" start="0"
+              end="335999" loop="1" loopStart="0" loopEnd="-1" crossfade="0.0"/>
+      <SAMPLE path="@presets/Multisamples/Bells/Handbell_S5.flac" start="0"
+              end="335999" loop="1" loopStart="0" loopEnd="-1" crossfade="0.0"/>
+      <SAMPLE path="@presets/Multisamples/Bells/Handbell_S6.flac" start="0"
+              end="335999" loop="1" loopStart="0" loopEnd="-1" crossfade="0.0"/>
+      <SAMPLE path="@presets/Multisamples/Bells/Handbell_S7.flac" start="0"
+              end="335999" loop="1" loopStart="0" loopEnd="-1" crossfade="0.0"/>
+      <SAMPLE path="@presets/Multisamples/Bells/Handbell_S8.flac" start="0"
+              end="335999" loop="1" loopStart="0" loopEnd="-1" crossfade="0.0"/>
+      <SAMPLE path="@presets/Multisamples/Bells/Handbell_S9.flac" start="0"
+              end="335999" loop="1" loopStart="0" loopEnd="-1" crossfade="0.0"/>
+      <SAMPLE path="@presets/Multisamples/Bells/Handbell_S10.flac" start="0"
+              end="335999" loop="1" loopStart="0" loopEnd="-1" crossfade="0.0"/>
+      <SAMPLE path="@presets/Multisamples/Bells/Handbell_S11.flac" start="0"
+              end="335999" loop="1" loopStart="0" loopEnd="-1" crossfade="0.0"/>
+      <ZONE sample="0" keyLo="0" keyHi="38" velLo="1" velHi="127" root="36"
+            keyTrack="1.0" tune="0.0" gain="0.0" pan="0.0" velTrack="0.0"/>
+      <ZONE sample="1" keyLo="39" keyHi="44" velLo="1" velHi="127" root="42"
+            keyTrack="1.0" tune="0.0" gain="0.0" pan="0.0" velTrack="0.0"/>
+      <ZONE sample="2" keyLo="45" keyHi="50" velLo="1" velHi="127" root="48"
+            keyTrack="1.0" tune="0.0" gain="0.0" pan="0.0" velTrack="0.0"/>
+      <ZONE sample="3" keyLo="51" keyHi="56" velLo="1" velHi="127" root="54"
+            keyTrack="1.0" tune="0.0" gain="0.0" pan="0.0" velTrack="0.0"/>
+      <ZONE sample="4" keyLo="57" keyHi="62" velLo="1" velHi="127" root="60"
+            keyTrack="1.0" tune="0.0" gain="0.0" pan="0.0" velTrack="0.0"/>
+      <ZONE sample="5" keyLo="63" keyHi="68" velLo="1" velHi="127" root="66"
+            keyTrack="1.0" tune="0.0" gain="0.0" pan="0.0" velTrack="0.0"/>
+      <ZONE sample="6" keyLo="69" keyHi="74" velLo="1" velHi="127" root="72"
+            keyTrack="1.0" tune="0.0" gain="0.0" pan="0.0" velTrack="0.0"/>
+      <ZONE sample="7" keyLo="75" keyHi="80" velLo="1" velHi="127" root="78"
+            keyTrack="1.0" tune="0.0" gain="0.0" pan="0.0" velTrack="0.0"/>
+      <ZONE sample="8" keyLo="81" keyHi="86" velLo="1" velHi="127" root="84"
+            keyTrack="1.0" tune="0.0" gain="0.0" pan="0.0" velTrack="0.0"/>
+      <ZONE sample="9" keyLo="87" keyHi="92" velLo="1" velHi="127" root="90"
+            keyTrack="1.0" tune="0.0" gain="0.0" pan="0.0" velTrack="0.0"/>
+      <ZONE sample="10" keyLo="93" keyHi="127" velLo="1" velHi="127" root="96"
+            keyTrack="1.0" tune="0.0" gain="0.0" pan="0.0" velTrack="0.0"/>
+    </ZONEMAP>
+    <BUSFX>
+      <SLOT pool="0" bus="3" order="0" type="1.0" on="1.0" mode="3.0" mix="0.4000000059604645"
+            p1="0.449999988079071" p2="0.6000000238418579" p3="0.2000000029802322"
+            p4="1.0" p5="0.800000011920929" p6="0.0" p7="0.0" p8="0.0" p9="0.0"
+            p10="0.0" p11="0.0"/>
+    </BUSFX>
+    <WAVECHAIN>
+      <SLOT steps="3.0" play="0.0" loop_end="2.0" s1_seconds="0.1500000059604645"
+            s2_source="1.0" s2_seconds="0.1500000059604645" s2_level="0.4000000059604645"
+            s3_seconds="2.5" s3_fade="0.300000011920929" s3_level="0.6000000238418579"
+            s3_semis="12.0" key="0">
+        <SOURCE path="@presets/OneShots/Pitched/Crotale.sfz"/>
+        <SOURCE path="@presets/OneShots/Fixed/Agogo.sfz"/>
+      </SLOT>
+    </WAVECHAIN>
+  </MODER>
+</ModerPatch>

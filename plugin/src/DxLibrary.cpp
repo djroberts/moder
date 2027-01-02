@@ -16,6 +16,7 @@ const char* const kAuditionKey = "dx7Audition";
 const char* const kFavouritesKey = "dx7Favourites";
 const char* const kRecentKey = "dx7Recent";
 const char* const kSampleFolderKey = "sampleFolder";
+const char* const kPdFolderKey = "pdFolder";
 
 juce::PropertiesFile::Options settingsOptions() {
     juce::PropertiesFile::Options o;
@@ -214,6 +215,16 @@ juce::File DxLibrary::sampleFolder() const {
 }
 void DxLibrary::setSampleFolder(const juce::File& f) {
     props_->setValue(kSampleFolderKey, f == juce::File() ? juce::String() : f.getFullPathName());
+    props_->saveIfNeeded();
+    sendChangeMessage();
+}
+
+juce::File DxLibrary::pdFolder() const {
+    const auto path = props_->getValue(kPdFolderKey);
+    return path.isEmpty() ? juce::File() : juce::File(path);
+}
+void DxLibrary::setPdFolder(const juce::File& f) {
+    props_->setValue(kPdFolderKey, f == juce::File() ? juce::String() : f.getFullPathName());
     props_->saveIfNeeded();
     sendChangeMessage();
 }

@@ -8,6 +8,7 @@
 #include "moder/Multisample.h"
 #include "moder/Noise.h"
 #include "moder/Oversample.h"
+#include "moder/PhaseDist.h"
 #include "moder/Physical.h"
 #include "moder/Spectral.h"
 #include "moder/Unison.h"
@@ -112,6 +113,12 @@ struct GeneratorSlot {
     // oscillator's PhysicalPool (setPhysicalPool).
     bool physical = false;
     PhysicalSettings physicalSettings;
+    // Phase distortion: two lines of warped cosines with their own 8-step envelopes (see PhaseDist.h) instead of
+    // `table` (which must still be non-null so the slot counts as active). Octave / semitones apply; unison, stack,
+    // phase and warps do not. pdWarp (-1..1) is added to every DCW (a modulation destination). Oversampled by pitch.
+    bool pd = false;
+    PdSettings pdSettings;
+    float pdWarp = 0.0f;
     std::uint8_t lanes = 1;     // the voice lanes this slot feeds (bit l = lane l; 0 = none)
     std::array<float, kNumLanes> laneGain{1.0f, 1.0f, 1.0f, 1.0f}; // send level into each lane it feeds
 };
@@ -160,6 +167,8 @@ struct SlotRamp {
     float vcoRingSemis = 7.0f, vcoRingHz = 261.6256f;     // ring pitches (the modulation matrix moves them)
     const PhysicalSettings* physical = nullptr;           // set: a physical slot (GeneratorSlot::physical)
     PhysicalMacros phys;                                  // its macros (the modulation matrix moves them)
+    const PdSettings* pd = nullptr;                       // set: a phase distortion slot (GeneratorSlot::pd)
+    float pdWarp = 0.0f;                                  // its DCW offset (the modulation matrix moves it)
     std::uint8_t lanes = 1; // as GeneratorSlot::lanes
     std::array<float, kNumLanes> laneGain{1.0f, 1.0f, 1.0f, 1.0f}; // as GeneratorSlot::laneGain
 
@@ -241,6 +250,11 @@ public:
             f.dxStart = true;
             f.dxReleased = false;
         }
+        for (auto& v : pd_) { // the envelopes start at the next render (a retrigger from where they are)
+            v.started = false;
+            v.keyUp = false;
+            v.released = false;
+        }
     }
     void noteOff() noexcept {
         for (auto& m : samples_)
@@ -258,6 +272,8 @@ public:
             f.dxPitch.keyUp();
             f.dxReleased = true;
         }
+        for (auto& v : pd_)
+            v.keyUp = true;
     }
     void resetEnvelopes() noexcept {
         for (auto& f : fm_) {
@@ -265,6 +281,8 @@ public:
                 e.reset();
             f.dxReady = false;
         }
+        for (auto& v : pd_)
+            v.fresh = true;
     }
 
     void setFrequency(double hz) noexcept { increment_ = hz / sampleRate_; }
@@ -357,6 +375,8 @@ public:
         }
         for (auto& r : physRestart_)
             r = 2; // full restart: silence and excite
+        for (auto& v : pd_)
+            v.fresh = true;
         for (auto& v : vco_) {
             v.voices = 0;
             v.arpPhase = 0.0;
@@ -369,6 +389,8 @@ public:
             v.tableDone = false;
         }
     }
+    // The phase distortion state of slot `si`, for tests and displays.
+    const PdVoiceState& pdVoice(size_t si) const noexcept { return pd_[si]; }
     // A new note on a sounding voice (mono retrigger): the VCO64 tables back to their first row, nothing else.
     void restartTables() noexcept {
         for (auto& r : physRestart_)
@@ -502,6 +524,12 @@ public:
 
             if (s.vco64 != nullptr) {
                 renderVco64(si, s, left, right, n, isSource[si]);
+                spread();
+                continue;
+            }
+
+            if (s.pd != nullptr) {
+                renderPd(si, s, left, right, n, isSource[si]);
                 spread();
                 continue;
             }
@@ -1735,6 +1763,208 @@ private:
         }
     }
 
+    // Adds a phase distortion slot's output (see GeneratorSlot::pd) to left / right; with `source`, its unpanned output to mono_.
+    void renderPd(size_t si, const SlotRamp& s, float* left, float* right, int n, bool source) noexcept {
+        const PdSettings& ps = *s.pd;
+        auto& st = pd_[si];
+        const int octave = std::clamp(s.octave, kMinSlotOctave, kMaxSlotOctave);
+        const int semitone = std::clamp(s.semitones, 0, kNumSlotSemitones - 1);
+        const double slotInc = increment_ * std::exp2(static_cast<double>(octave + std::clamp(ps.octave, -1, 1)))
+                               * kJustRatios[static_cast<size_t>(semitone)];
+        const int mode = std::clamp(ps.lineMode, 0, kNumPdLineModes - 1);
+        const bool two = mode >= kPdLine11;
+        // The sounding lines: what settings each plays (1+1': line 1 twice), and whose envelopes it follows
+        const std::array<int, 2> lineOf{mode == kPdLine2 ? 1 : 0, mode == kPdLine11 ? 0 : 1};
+        const int sounds = two ? 2 : 1;
+
+        if (!st.started) {
+            const bool fresh = st.fresh;
+            st.note = 69.0 + 12.0 * std::log2(std::max(slotInc * sampleRate_, 1.0) / 440.0);
+            for (auto& line : st.env)
+                for (auto& e : line)
+                    e.start(!fresh);
+            if (fresh) { // the lines start at the slot's place in the shared phase
+                double startPh = base_[0] * std::exp2(static_cast<double>(octave)) * kJustRatios[static_cast<size_t>(semitone)];
+                startPh -= std::floor(startPh);
+                st.phase = {startPh, startPh};
+                st.cycle = {0, 0};
+                st.dcX = st.dcY = 0.0f;
+                st.lastWarp = s.pdWarp;
+            }
+            st.vibTime = 0.0;
+            st.started = true;
+            st.fresh = false;
+        }
+        if (st.keyUp && !st.released) {
+            for (int l = 0; l < 2; ++l) {
+                const auto& line = ps.lines[static_cast<size_t>(l)];
+                st.env[static_cast<size_t>(l)][0].release(line.dco);
+                st.env[static_cast<size_t>(l)][1].release(line.dcw);
+                st.env[static_cast<size_t>(l)][2].release(line.dca);
+            }
+            st.released = true;
+        }
+
+        // Key follow: DCW less warp up the keyboard, DCA faster up the keyboard
+        const double above = st.note - 60.0;
+        std::array<double, 2> dcwScale{}, dcaRate{};
+        for (int l = 0; l < 2; ++l) {
+            const auto& line = ps.lines[static_cast<size_t>(l)];
+            dcwScale[static_cast<size_t>(l)] = 1.0 - std::clamp(line.dcwKeyFollow, 0, 9) / 9.0 * 0.85 * std::clamp((st.note - 36.0) / 60.0, 0.0, 1.0);
+            dcaRate[static_cast<size_t>(l)] = std::exp2(std::clamp(line.dcaKeyFollow, 0, 9) / 9.0 * above / 24.0);
+        }
+
+        // Oversampling: from the top pitch the lines can reach (the DCO envelope's highest level, the detune, the
+        // vibrato), with more for the resonant waves (their cosine runs at up to 16x the pitch). Locked for the note.
+        int os = 1;
+        bool reso = false;
+        double topSemis = 0.0;
+        for (int k = 0; k < sounds; ++k) {
+            const auto& line = ps.lines[static_cast<size_t>(lineOf[static_cast<size_t>(k)])];
+            reso = reso || pd::resonant(line.wave1) || (line.wave2 >= 0 && pd::resonant(line.wave2));
+            int top = 0;
+            for (int i = 0; i < kPdSteps; ++i)
+                top = std::max(top, static_cast<int>(line.dco.level[static_cast<size_t>(i)]));
+            topSemis = std::max(topSemis, pd::dcoSemis(static_cast<float>(top)) + (k == 1 ? std::max(0.0, pd::detuneSemis(ps)) : 0.0));
+        }
+        topSemis += pd::vibratoSemis(ps.vibDepth);
+        if (s.oversample > 0) {
+            os = std::clamp(s.oversample, 1, kMaxOversample);
+        } else {
+            const double topHz = slotInc * sampleRate_ * std::exp2(topSemis / 12.0) * (reso ? 6.0 : 2.0);
+            autoOs_[si] = std::max({autoOs_[si], 2, autoOversample(topHz, 2)});
+            os = autoOs_[si];
+        }
+        const double osInv = 1.0 / os;
+        float* outL = left;
+        float* outR = right;
+        if (os > 1) {
+            for (auto& c : dec_[si]) {
+                if (!wasOversampled_[si])
+                    c.reset();
+                c.setFactor(os);
+            }
+            std::fill_n(osBuf_[0].begin(), n * os, 0.0f);
+            std::fill_n(osBuf_[1].begin(), n * os, 0.0f);
+            outL = osBuf_[0].data();
+            outR = osBuf_[1].data();
+        }
+        wasOversampled_[si] = os > 1;
+
+        const double dt = 1.0 / sampleRate_;
+        const double detune = pd::detuneSemis(ps);
+        const double vibHz = pd::vibratoHz(ps.vibRate), vibDelay = pd::vibratoDelay(ps.vibDelay), vibDepth = pd::vibratoSemis(ps.vibDepth);
+        const float dcR = static_cast<float>(std::exp(-2.0 * 3.14159265358979 * 8.0 / (sampleRate_ * os)));
+        const float invN = 1.0f / static_cast<float>(n);
+        const float dLevel = (s.levelEnd - s.levelStart) * invN;
+        const float dPan = (s.panEnd - s.panStart) * invN;
+        const float warp0 = st.lastWarp, dWarp = (s.pdWarp - st.lastWarp) * invN;
+        st.lastWarp = s.pdWarp;
+        const float mix = two ? 0.6f : 1.0f;
+        const bool ring = two && ps.ring, noisy = two && ps.noise;
+
+        for (int i = 0; i < n; ++i) {
+            const float fi = static_cast<float>(i);
+            // Envelopes (at the 1x rate): each line's own; 1+1' runs line 1's for both
+            std::array<double, 2> dco{}, dcw{};
+            std::array<float, 2> gain{};
+            for (int l = 0; l < 2; ++l) {
+                const auto& line = ps.lines[static_cast<size_t>(l)];
+                auto& e = st.env[static_cast<size_t>(l)];
+                const bool used = lineOf[0] == l || (two && lineOf[1] == l);
+                if (!used)
+                    continue;
+                dco[static_cast<size_t>(l)] = pd::dcoSemis(static_cast<float>(e[0].advance(line.dco, dt, 1.0)));
+                dcw[static_cast<size_t>(l)] = std::clamp(e[1].advance(line.dcw, dt, 1.0) / 99.0 * dcwScale[static_cast<size_t>(l)]
+                                                             + static_cast<double>(warp0 + dWarp * fi), 0.0, 1.0);
+                gain[static_cast<size_t>(l)] = pd::dcaGain(static_cast<float>(e[2].advance(line.dca, dt, dcaRate[static_cast<size_t>(l)])));
+            }
+            // Vibrato (after its delay, faded in over 0.3 s)
+            double vib = 0.0;
+            if (vibDepth > 0.0) {
+                st.vibTime += dt;
+                if (st.vibTime > vibDelay) {
+                    st.vibPhase += vibHz * dt;
+                    st.vibPhase -= std::floor(st.vibPhase);
+                    const double p = st.vibPhase;
+                    double w;
+                    switch (std::clamp(ps.vibWave, 0, kNumPdVibWaves - 1)) {
+                    case 1: w = 2.0 * p - 1.0; break;          // saw up
+                    case 2: w = 1.0 - 2.0 * p; break;          // saw down
+                    case 3: w = p < 0.5 ? 1.0 : -1.0; break;   // square
+                    default: w = 1.0 - 4.0 * std::abs(p - 0.5); break; // triangle
+                    }
+                    vib = w * vibDepth * std::min(1.0, (st.vibTime - vibDelay) / 0.3);
+                }
+            }
+            std::array<double, 2> inc{};
+            for (int k = 0; k < sounds; ++k) {
+                const int l = lineOf[static_cast<size_t>(k)];
+                const double semis = dco[static_cast<size_t>(l)] + vib + (k == 1 ? detune : 0.0);
+                inc[static_cast<size_t>(k)] = std::min(slotInc * std::exp2(semis / 12.0) * osInv, 0.45);
+            }
+            const float level = s.levelStart + dLevel * fi;
+            const float pan = std::clamp(s.panStart + dPan * fi, -1.0f, 1.0f);
+            const float panL = level * std::sqrt(1.0f - pan), panR = level * std::sqrt(1.0f + pan);
+            float monoAcc = 0.0f;
+            float x1 = st.dcX, y1 = st.dcY;
+            for (int j = 0; j < os; ++j) {
+                double out = 0.0, first = 1.0;
+                for (int k = 0; k < sounds; ++k) {
+                    const auto ku = static_cast<size_t>(k);
+                    const int l = lineOf[ku];
+                    const auto& line = ps.lines[static_cast<size_t>(l)];
+                    double x = st.phase[ku];
+                    if (k == 1 && noisy) { // noise modulation: the phase shaken by a held random value, renewed 8x per cycle
+                        st.noisePhase += inc[ku] * 8.0;
+                        if (st.noisePhase >= 1.0) {
+                            st.noisePhase -= std::floor(st.noisePhase);
+                            st.noise ^= st.noise << 13;
+                            st.noise ^= st.noise >> 17;
+                            st.noise ^= st.noise << 5;
+                            st.noiseValue = static_cast<double>(st.noise >> 8) / 16777216.0 - 0.5;
+                        }
+                        x += st.noiseValue * 0.5;
+                        x -= std::floor(x);
+                    }
+                    const int wave = line.wave2 >= 0 && (st.cycle[ku] & 1) != 0 ? line.wave2 : line.wave1;
+                    double y = pd::sample(std::clamp(wave, 0, kNumPdWaves - 1), x, dcw[static_cast<size_t>(l)]) * gain[static_cast<size_t>(l)];
+                    if (k == 0)
+                        first = y;
+                    else if (ring)
+                        y *= first * 2.0;
+                    out += y;
+                    st.phase[ku] += inc[ku];
+                    if (st.phase[ku] >= 1.0) {
+                        st.phase[ku] -= std::floor(st.phase[ku]);
+                        ++st.cycle[ku];
+                    }
+                }
+                const float xs = static_cast<float>(out) * mix;
+                const float y = xs - x1 + dcR * y1;
+                x1 = xs;
+                y1 = y;
+                outL[i * os + j] += y * panL;
+                outR[i * os + j] += y * panR;
+                monoAcc += y;
+            }
+            st.dcX = x1;
+            st.dcY = y1;
+            if (source)
+                mono_[si][static_cast<size_t>(i)] += monoAcc * static_cast<float>(osInv);
+        }
+
+        if (os > 1) {
+            auto& d = dec_[si];
+            d[0].process(osBuf_[0].data(), decOut_.data(), n, scratch_);
+            for (int i = 0; i < n; ++i)
+                left[i] += decOut_[static_cast<size_t>(i)];
+            d[1].process(osBuf_[1].data(), decOut_.data(), n, scratch_);
+            for (int i = 0; i < n; ++i)
+                right[i] += decOut_[static_cast<size_t>(i)];
+        }
+    }
+
     std::vector<double> base_, voicePhase_;
     std::vector<float> panL_, panR_, decOut_, noiseBuf_;
     std::vector<float> slotL_, slotR_; // a slot feeding several lanes (or none) renders here first
@@ -1750,6 +1980,7 @@ private:
     std::array<UnisonState, kNumGeneratorSlots> unison_{};
     std::array<FmState, kNumGeneratorSlots> fm_{};
     std::array<Vco64State, kNumGeneratorSlots> vco_{};
+    std::array<PdVoiceState, kNumGeneratorSlots> pd_{};
     std::array<float, kMaxArpNotes> chord_{}; // see setArpChord
     int chordCount_ = 0;
     bool arpOwner_ = true;

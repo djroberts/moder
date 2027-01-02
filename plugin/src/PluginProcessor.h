@@ -159,6 +159,20 @@ public:
     void readVco64Table(int slot, moder::Vco64Settings& into) const;
     void resetVco64Table(int slot);
 
+    // Phase distortion slots: the voice (params::PdField, in the voice's own units). Not host parameters (Warp is);
+    // saved in the state. Reads from any thread, writes from the message thread.
+    float pdValue(int slot, int field) const;
+    void setPdValue(int slot, int field, float value);
+    moder::PdSettings pdSettings(int slot) const;
+    void setPdSettings(int slot, const moder::PdSettings&); // every field (the name stays)
+    void resetPd(int slot);                                 // the init voice, no name
+    // Loads an imported voice (message thread): its settings and name; with `fitAmpEnvelope` the oscillator's amp
+    // envelope is opened up (no attack, full sustain, a release as long as the voice's DCA release) so the voice's own
+    // DCA shapes the sound.
+    void loadPdVoice(int slot, const moder::PdSettings&, const juce::String& name, bool fitAmpEnvelope);
+    juce::String pdVoiceName(int slot) const { return pdNames_[static_cast<size_t>(slot)]; }
+    void setPdVoiceName(int slot, const juce::String& name) { pdNames_[static_cast<size_t>(slot)] = name; }
+
     // Multisample slots: the zone map the slot plays, saved in the state (an .sfz is only read into one). Sample paths
     // are as stored ("@presets/..." or absolute; see storedPath / resolveStoredPath). nullopt: the slot has none.
     std::optional<moder::SampleMap> zoneMap(int slot) const;
@@ -303,6 +317,14 @@ public:
     bool modRouteWorks(int slot) const;                    // false: a per-voice source on a global destination
     juce::String modSourceGlobalAction(int source) const;  // what makeModSourceGlobal does, for menus / hints
 
+    // Macro names (macro 0..kNumMacros-1, message thread): a state property per macro ("macro1_name"; absent =
+    // "Macro N"), saved with the patch. Host parameter names stay "Macro N".
+    juce::String macroName(int macro) const;
+    bool macroHasName(int macro) const;
+    void setMacroName(int macro, const juce::String& name); // empty: back to "Macro N"
+    // A source's display name (params::modSources index): params::modSources, with the macros' own names.
+    juce::String modSourceName(int source) const;
+
     // An LFO's pull curve (moder::LfoSettings::pull), saved in the state; lfo 0..
     using LfoPull = std::array<float, moder::kLfoPullPoints>;
     LfoPull lfoPull(int lfo) const;
@@ -349,6 +371,10 @@ public:
         std::array<std::array<std::atomic<float>, kVoices>, moder::kNumEnvelopes> envPos{}; // -1 idle (Voice::envelopePosition)
         std::array<std::array<std::atomic<float>, kVoices>, moder::kNumLfos> lfoPhase{};   // -1 idle
         std::array<std::atomic<std::uint64_t>, kVoices> age{};                              // note-on order
+        // The phase distortion slot an editor watches (-1 none; see watchPd) and its running envelopes per voice:
+        // [line * 3 + dco / dcw / dca] the step (+100 once released; -1 idle), [6 + same] the level (0..99)
+        std::atomic<int> pdWatch{-1};
+        std::array<std::array<std::atomic<float>, 12>, kVoices> pdLive{};
         std::array<std::atomic<float>, moder::kNumLfos> lfoValue{};     // the newest voice's LFO output
         std::array<std::atomic<float>, moder::kNumLfos> newestLfoPhase{}; // -1 no voice
         std::array<std::atomic<float>, moder::kNumModSeqs> modSeqPhase{};       // pattern phase for the playhead, -1 none
@@ -367,6 +393,7 @@ public:
         void newestLfo(std::array<float, kVoices>& phases, int count, int lfo) const;
     };
     const UiVoices& uiVoices() const noexcept { return uiVoices_; }
+    void watchPd(int slot) noexcept { uiVoices_.pdWatch.store(slot, std::memory_order_relaxed); } // -1: none
 
 private:
     struct SlotParams {
@@ -421,6 +448,7 @@ private:
         std::atomic<float>* physSpread = nullptr;
         std::atomic<float>* physBridge = nullptr;  // params::physBridges index
         std::atomic<float>* physCourses = nullptr; // 1..3
+        std::atomic<float>* pdWarp = nullptr;      // Phase distortion: DCW offset -1..1
     };
 
     // The FM slots' own store (see fmValue), by slot key.
@@ -468,6 +496,12 @@ private:
     void clearVco64Tables();
     void saveVco64TablesToState();
     void loadVco64TablesFromState();
+    using PdStore = std::array<std::array<std::atomic<float>, params::kNumPdFields>, SourceManager::kNumSlots>;
+    std::unique_ptr<PdStore> pd_ = std::make_unique<PdStore>();
+    std::array<juce::String, SourceManager::kNumSlots> pdNames_{}; // message thread
+    void clearPd();
+    void savePdToState();
+    void loadPdFromState();
     void clearGranular();
     void saveGranularToState();
     void loadGranularFromState();

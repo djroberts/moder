@@ -29,12 +29,13 @@ public:
     const juce::String destId; // the mod destination (params::envGateId)
     std::function<void (GateSocket&)> onMenu;
 
-    // The params::modSources indices routed here (on routes only).
-    void setSources (std::vector<int> s)
+    // The params::modSources indices routed here (on routes only), with their display names.
+    void setSources (std::vector<int> s, juce::StringArray sourceNames)
     {
-        if (s != sources)
+        if (s != sources || sourceNames != names)
         {
             sources = std::move (s);
+            names = std::move (sourceNames);
             repaint();
         }
     }
@@ -65,11 +66,8 @@ public:
         const float lw = juce::GlyphArrangement::getStringWidth (g.getCurrentFont(), label) + 6.0f;
         g.drawText (label, row.removeFromLeft (lw), juce::Justification::centredLeft);
 
-        juce::StringArray names;
-        for (int s : sources)
-            names.add (params::modSources[s].toUpperCase());
         g.setColour (routed ? colour : theme::textMuted);
-        g.drawText (routed ? names.joinIntoString (" + ") : juce::String ("KEY"), row, juce::Justification::centredLeft, true);
+        g.drawText (routed ? names.joinIntoString (" + ").toUpperCase() : juce::String ("KEY"), row, juce::Justification::centredLeft, true);
     }
 
     void mouseEnter (const juce::MouseEvent&) override { repaint(); }
@@ -83,6 +81,7 @@ public:
 
 private:
     std::vector<int> sources;
+    juce::StringArray names;
 };
 
 } // namespace moder

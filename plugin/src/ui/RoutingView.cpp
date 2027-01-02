@@ -155,7 +155,7 @@ juce::String RoutingGraph::signature() const
     juce::String s;
     for (const auto& n : nodes)
     {
-        s << (int) n.kind << ':' << n.osc << ':' << n.index << ':' << n.detail << ':' << (int) n.silenced
+        s << (int) n.kind << ':' << n.title << ':' << n.osc << ':' << n.index << ':' << n.detail << ':' << (int) n.silenced
           << ':' << n.warnings.joinIntoString (",") << ':' << n.mods.joinIntoString (",") << ':';
         for (const auto& it : n.items)
             s << it.text << (int) it.off << ',';
@@ -331,7 +331,7 @@ RoutingGraph buildRoutingGraph (ModerProcessor& p)
         RoutingNode n;
         n.kind = Kind::ModSource;
         n.index = src;
-        n.title = params::modSources[juce::jlimit (0, params::modSources.size() - 1, src)];
+        n.title = p.modSourceName (src);
         n.colour = modSourceColour (src);
         const auto prefix = sourcePrefix (src);
         if (prefix.isNotEmpty())
@@ -360,7 +360,7 @@ RoutingGraph buildRoutingGraph (ModerProcessor& p)
         ++numMods;
         const auto destName = p.modDestName (dest);
         const auto amountText = (amt > 0 ? "+" : "") + pct (amt);
-        const auto text = params::modSources[juce::jlimit (0, params::modSources.size() - 1, src)] + " > " + destName + "  " + amountText;
+        const auto text = p.modSourceName (src) + " > " + destName + "  " + amountText;
         int best = -1;
         int bestLen = 0;
         for (int i = 0; i < numAudio; ++i)

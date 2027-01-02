@@ -769,8 +769,10 @@ void FilterSlot::process(const FilterSettings& p, float* l, float* r, int numSam
     const double targetRes = std::clamp(static_cast<double>(p.res), 0.0, 1.0);
     const double keyOct = static_cast<double>(p.keyTrack) * (static_cast<double>(midiNote) - 60.0) / 12.0;
     const float targetDrive = std::clamp(p.drive, 0.0f, 1.0f);
+    const double targetModOct = static_cast<double>(p.cutoffModOct);
 
     if (!primed_) {
+        modOct_ = targetModOct;
         smoothedLog2Hz_ = targetLog2;
         smoothedRes_ = targetRes;
         smoothedDrive_ = targetDrive;
@@ -787,15 +789,21 @@ void FilterSlot::process(const FilterSettings& p, float* l, float* r, int numSam
         controlCountdown_ = 0; // recompute coefficients for the new rate right away
     }
 
+    // Modulation (envelopes, LFOs) steps once per block: ramp it straight across the block, in octaves,
+    // instead of through the knob glide, so a snappy envelope opens the filter as fast as it moves
+    const double modFrom = modOct_;
+    const double modSpan = targetModOct - modFrom;
+    const double invN = numSamples > 0 ? 1.0 / numSamples : 0.0;
     for (int i = 0; i < numSamples; ++i) {
         if (--controlCountdown_ < 0) {
             controlCountdown_ = kControlInterval - 1;
+            const double modOct = modFrom + modSpan * std::min(1.0, static_cast<double>(i + kControlInterval) * invN);
             smoothedLog2Hz_ += (targetLog2 - smoothedLog2Hz_) * cutoffCoeff_;
             smoothedRes_ += (targetRes - smoothedRes_) * smoothCoeff_;
             smoothedDrive_ += (targetDrive - smoothedDrive_) * static_cast<float>(smoothCoeff_);
             driveGain_ = 1.0f + 9.0f * smoothedDrive_;
             makeup_ = 1.0f / std::sqrt(driveGain_); // small signals gain sqrt(driveGain): up to +10 dB
-            updateCoefficients(type, std::exp2(smoothedLog2Hz_ + keyOct), smoothedRes_);
+            updateCoefficients(type, std::exp2(smoothedLog2Hz_ + modOct + keyOct), smoothedRes_);
         }
 
         if (oversampling_) {
@@ -808,6 +816,7 @@ void FilterSlot::process(const FilterSettings& p, float* l, float* r, int numSam
                 r[i] = static_cast<float>(tick(chans_[1], 1, driveSample(r[i], driveGain_, makeup_), type));
         }
     }
+    modOct_ = targetModOct;
 }
 
 void FilterSlot::impulseResponse(const FilterSettings& p, double sampleRate, float* out, int numSamples) {

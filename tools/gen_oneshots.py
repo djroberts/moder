@@ -828,16 +828,386 @@ def pitch_drop():
     return out
 
 
+# ---------------------------------------------------------------- pitched, set 4
+
+def glide_osc(length, f_fn, shape=math.sin):
+    """An oscillator whose frequency follows f_fn(t) (Hz), shape takes the phase in radians."""
+    out, ph = [], 0.0
+    for i in range(length):
+        ph += TAU * f_fn(i / SR) / SR
+        out.append(shape(ph))
+    return out
+
+
+def pulse_wave(length, f, duty_fn, seed=0):
+    ph = random.Random(seed).random()
+    out = []
+    for i in range(length):
+        out.append(1.0 if ph < duty_fn(i / SR) else -1.0)
+        ph = (ph + f / SR) % 1.0
+    return out
+
+
+def sustain_env(length, attack, release):
+    """Attack, hold, then a linear release over the last `release` seconds."""
+    rel = n(release)
+    return [min(1.0, i / max(1, n(attack))) * min(1.0, (length - i) / rel) for i in range(length)]
+
+
+def mbira():
+    body = additive(n(1.8), [(1.0, 1.0, 0.8), (5.9, 0.2, 0.06), (12.1, 0.08, 0.02)], 0.0008)
+    follow = onepole_lp([abs(s) for s in body], 30)
+    rattle = biquad(noise(len(body), 201), "bp", 3200, 2.0)    # bottle caps buzzing on the board
+    return mix((body, 1.0), ([r * f for r, f in zip(rattle, follow)], 1.2))
+
+
+def zither():
+    a = karplus(n(2.8), 0.9994, 0.75, 202)
+    b = karplus(n(2.8), 0.9993, 0.7, 203)
+    return mix((a, 0.6), (b, 0.5), (biquad(a, "bp", 1800, 1.5), 0.4))
+
+
+def hang_drum():
+    ding = additive(n(3.0), [(1.0, 1.0, 1.6), (2.0, 0.45, 1.1), (3.0, 0.3, 0.7), (4.98, 0.06, 0.3)], 0.004)
+    thump = decay(onepole_lp(noise(n(0.05), 204), 300), 0.012)
+    return mix((ding, 1.0), (thump, 0.8))
+
+
+def ocarina():
+    length = n(1.3)
+    tone = glide_osc(length, lambda t: F0 * (1 + 0.004 * math.sin(TAU * 5.5 * t) * min(1, t / 0.3)))
+    tone = [s + 0.05 * math.sin(3 * math.asin(max(-1, min(1, s)))) for s in tone]
+    air = biquad(noise(length, 205), "bp", 2 * F0, 5.0)
+    e = sustain_env(length, 0.05, 0.3)
+    return [(t + 0.5 * a) * v for t, a, v in zip(tone, air, e)]
+
+
+def accordion():
+    length = n(1.4)
+    reeds = mix((saw(length, F0, -6, 206), 0.4), (saw(length, F0, 6, 207), 0.4), (saw(length, 2 * F0, 2, 208), 0.25))
+    x = mix((onepole_lp(reeds, 3000), 1.0), (biquad(reeds, "bp", 1500, 1.0), 0.5))
+    e = sustain_env(length, 0.05, 0.25)
+    return [s * v for s, v in zip(x, e)]
+
+
+def harmonica():
+    length = n(1.2)
+    raw = glide_osc(length, lambda t: F0 * 2 ** (-30 * math.exp(-t / 0.06) / 1200),
+                    shape=lambda p: 1.0 if (p / TAU) % 1.0 < 0.3 else -0.43)   # a scooped-in reed
+    x = mix((biquad(raw, "bp", 1000, 1.5), 1.0), (onepole_lp(raw, 2500), 0.4))
+    e = sustain_env(length, 0.03, 0.25)
+    return [s * v * (1 - 0.2 * (0.5 + 0.5 * math.sin(TAU * 6.0 * i / SR))) for i, (s, v) in enumerate(zip(x, e))]
+
+
+def clarinet():
+    length = n(1.3)
+    parts = ((1, 1.0), (3, 0.55), (5, 0.3), (7, 0.15), (9, 0.08), (2, 0.04))
+    out = []
+    for i in range(length):
+        t = i / SR
+        vib = 1 + 0.002 * math.sin(TAU * 5.0 * t) * min(1, t / 0.5)
+        out.append(sum(a * math.sin(TAU * F0 * h * vib * t) for h, a in parts))
+    breath = biquad(noise(length, 209), "bp", 3 * F0, 2.0)
+    e = sustain_env(length, 0.04, 0.25)
+    return [(s + 0.15 * b) * v for s, b, v in zip(out, breath, e)]
+
+
+def muted_guitar():
+    x = onepole_lp(karplus(n(0.5), 0.99, 0.5, 210), 2200)
+    return decay(x, 0.12)
+
+
+def ep_bark():
+    body = fm(n(2.2), 1.0, 3.0, 0.25, 1.0)
+    tine = fm(n(0.3), 14.0, 1.5, 0.02, 0.06)
+    return [math.tanh(2.5 * s) for s in mix((body, 1.0), (tine, 0.5))]
+
+
+def reed_piano():
+    body = fm(n(2.2), 1.0, 2.5, 0.25, 1.0)
+    bias = math.tanh(0.3)
+    x = [math.tanh(2 * s + 0.3) - bias for s in body]   # asymmetric reed: even harmonics
+    return [s * (1 - 0.15 * (0.5 + 0.5 * math.sin(TAU * 5.5 * i / SR))) for i, s in enumerate(x)]
+
+
+def crystal_pluck():
+    return mix((fm(n(1.5), 7.0, 3.0, 0.05, 0.6, attack=0.0005), 0.7), (fm(n(1.5), 2.0, 0.5, 0.3, 0.8), 0.6))
+
+
+def fm_brass():
+    length = n(1.0)
+    kc = TAU * F0 / SR
+    out = []
+    for i in range(length):
+        t = i / SR
+        idx = 0.5 + 3.0 * (1 - math.exp(-t / 0.05)) * (0.6 + 0.4 * math.exp(-t / 0.4))
+        env = min(1.0, t / 0.04) * (0.75 + 0.25 * math.exp(-t / 0.2))
+        out.append(env * math.sin(kc * i + idx * math.sin(kc * i)))
+    e = sustain_env(length, 0.001, 0.2)
+    return [s * v for s, v in zip(out, e)]
+
+
+def saw_stab():
+    length = n(0.8)
+    raw = mix(*[(saw(length, F0, c, 211 + k), 0.3) for k, c in enumerate((-15, -7, 0, 7, 15))])
+    f = svf_lp_env(raw, lambda t: 1200 + 7000 * math.exp(-t / 0.1), q=1.0)
+    return [s * min(1, i / n(0.003)) * math.exp(-i / n(0.35)) for i, s in enumerate(f)]
+
+
+def pwm_swell():
+    length = n(2.0)
+    raw = mix((pulse_wave(length, F0, lambda t: 0.5 + 0.38 * math.sin(TAU * 0.8 * t), 216), 0.5),
+              (pulse_wave(length, F0 * 2 ** (8 / 1200), lambda t: 0.5 + 0.38 * math.sin(TAU * 0.6 * t + 1.0), 217), 0.5))
+    f = svf_lp_env(raw, lambda t: 800 + 2000 * min(1.0, t / 0.9), q=0.9)
+    e = sustain_env(length, 0.6, 0.4)
+    return [s * v for s, v in zip(f, e)]
+
+
+def chip_pluck():
+    length = n(0.5)
+    duties = (0.125, 0.25, 0.5)
+    raw = pulse_wave(length, F0, lambda t: duties[min(2, int(t / 0.03))], 218)
+    out = []
+    for i, s in enumerate(raw):
+        vol = math.floor(15 * math.exp(-i / n(0.18))) / 15   # 4-bit volume steps
+        out.append(s * vol)
+    return out
+
+
+def toy_piano():
+    rods = additive(n(1.6), [(1.0, 1.0, 0.7), (6.27, 0.35, 0.12), (17.55, 0.1, 0.03)], 0.0003)
+    knock = decay(biquad(noise(n(0.01), 219), "bp", 1800, 2.0), 0.003)
+    return mix((rods, 1.0), (knock, 0.4))
+
+
+def crotale():
+    return additive(n(4.0), [(1.0, 1.0, 3.0), (4.1, 0.4, 1.2), (8.3, 0.2, 0.5), (12.6, 0.06, 0.2)], 0.0002)
+
+
+def vocal_hum():
+    x = vowel(n(1.6), [(250, 5, 1.0), (900, 6, 0.08), (2200, 10, 0.04)], 220)
+    x = onepole_lp(x, 1400)
+    return [s * min(1, i / n(0.1)) * math.exp(-i / n(1.1)) for i, s in enumerate(x)]
+
+
+def harmonium():
+    length = n(1.5)
+    reeds = mix((saw(length, F0, -3, 221), 0.4), (saw(length, F0, 4, 222), 0.4), (saw(length, 2 * F0, 0, 223), 0.3),
+                (saw(length, F0 / 2, 0, 224), 0.2))
+    x = onepole_lp(onepole_lp(reeds, 2500), 4000)
+    e = sustain_env(length, 0.08, 0.3)
+    return [s * v * (1 + 0.06 * math.sin(TAU * 0.7 * i / SR)) for i, (s, v) in enumerate(zip(x, e))]   # bellows
+
+
+def balafon():
+    body = modal(n(1.4), [(F0, 1.0, 0.35), (F0 * 3.9, 0.3, 0.08), (F0 * 9.2, 0.1, 0.02)], strike=0.001)
+    buzz = biquad([math.tanh(6 * s) for s in biquad(body, "bp", F0, 2.0)], "hp", 1500, 0.7)   # the gourd's membrane
+    return mix((body, 1.0), (buzz, 0.25))
+
+
+# ---------------------------------------------------------------- fixed, set 4
+
+def svf_bp_env(x, cutoff_fn, q=2.0):
+    lo = bp = 0.0
+    damp = 1 / q
+    out = []
+    for i, s in enumerate(x):
+        f = 2 * math.sin(math.pi * min(cutoff_fn(i / SR), SR / 6) / SR)
+        lo += f * bp
+        hi = s - lo - damp * bp
+        bp += f * hi
+        out.append(bp)
+    return out
+
+
+def impulses(length, times, amps):
+    x = [0.0] * length
+    for t, a in zip(times, amps):
+        i = n(t)
+        if i < length:
+            x[i] += a
+    return x
+
+
+def cajon():
+    bass = sweep(n(0.5), 75, 45, 0.02, 0.14)
+    wires = decay(biquad(noise(n(0.5), 230), "bp", 2600, 1.2), 0.07)
+    return mix((bass, 1.0), (wires, 0.5))
+
+
+def djembe():
+    slap = modal(n(0.4), [(420, 1.0, 0.08), (700, 0.6, 0.05), (1100, 0.4, 0.03)], strike=0.0002)
+    crack = decay(biquad(noise(n(0.03), 231), "hp", 2000, 0.7), 0.008)
+    low = sweep(n(0.4), 90, 40, 0.02, 0.1)
+    return mix((slap, 1.0), (crack, 0.6), (low, 0.5))
+
+
+def udu():
+    bloop = sweep(n(0.6), 170, -50, 0.06, 0.22)   # the pitch rises as the air settles
+    return mix((onepole_lp(bloop, 1200), 1.0), (decay(onepole_lp(noise(n(0.02), 232), 600), 0.006), 0.6))
+
+
+def agogo():
+    return modal(n(1.0), [(900 * r, a, d) for r, a, d in ((1.0, 1.0, 0.35), (2.7, 0.5, 0.2), (5.1, 0.25, 0.1))], strike=0.0001)
+
+
+def castanets():
+    x = impulses(n(0.15), (0.0, 0.016), (1.0, 0.8))
+    return mix((biquad(x, "bp", 2800, 10), 1.0), (biquad(x, "bp", 4500, 12), 0.6))
+
+
+def cuica():
+    length = n(0.35)
+    tone = glide_osc(length, lambda t: 450 + 500 * math.sin(math.pi * min(1.0, t / 0.3)))
+    rough = [s * (1 + 0.3 * r) for s, r in zip(tone, onepole_lp(noise(length, 233), 400))]
+    return [s * math.sin(math.pi * i / length) ** 0.7 for i, s in enumerate(rough)]
+
+
+def vibraslap():
+    r = random.Random(234)
+    times, amps, t = [], [], 0.0
+    while t < 0.9:
+        times.append(t)
+        amps.append(math.exp(-t / 0.3) * r.uniform(0.6, 1.0))
+        t += 0.022 + 0.035 * t
+    x = impulses(n(1.0), times, amps)
+    return mix((biquad(x, "bp", 2500, 8), 1.0), (biquad(x, "bp", 4100, 10), 0.7), (biquad(x, "bp", 1300, 6), 0.4))
+
+
+def sleigh_bells():
+    r = random.Random(235)
+    length = n(0.6)
+    times = sorted(r.uniform(0, 0.4) ** 1.5 for _ in range(60))
+    x = impulses(length, times, [r.uniform(0.3, 1.0) for _ in times])
+    bells = mix((biquad(x, "bp", 6000, 15), 1.0), (biquad(x, "bp", 7100, 12), 0.8), (biquad(x, "bp", 8200, 15), 0.7))
+    return mix((bells, 1.0), (decay(metallic_noise(length, 236), 0.12), 0.4))
+
+
+def mark_tree():
+    length = n(1.8)
+    out = [0.0] * length
+    for k in range(12):
+        f = 6000 * 2 ** (-k / 12)
+        start = n(0.04 * k)
+        tone = modal(length - start, [(f, 1.0, 0.5), (f * 2.4, 0.2, 0.2)], strike=0.0001)
+        for i, s in enumerate(tone):
+            out[start + i] += s * (0.6 + 0.4 * k / 11)
+    return out
+
+
+def splash():
+    x = mix((metallic_noise(n(1.2), 237), 1.0), (biquad(noise(n(1.2), 238), "hp", 6000, 0.7), 0.8))
+    return decay(x, 0.3)
+
+
+def china():
+    x = mix((metallic_noise(n(2.0), 239), 1.0), (biquad(noise(n(2.0), 240), "bp", 3500, 0.7), 0.8))
+    return decay([math.tanh(3 * s) for s in x], 0.6)
+
+
+def brush_snare():
+    length = n(0.5)
+    swish = biquad(noise(length, 241), "bp", 4000, 0.8)
+    swish = [s * (math.sin(math.pi * i / n(0.09)) if i < n(0.09) else 0.0) for i, s in enumerate(swish)]
+    hit_at = n(0.07)
+    body = modal(length - hit_at, [(190, 1.0, 0.05), (340, 0.4, 0.04)], strike=0.001)
+    wires = decay(biquad(noise(length - hit_at, 242), "hp", 2500, 0.7), 0.12)
+    hit = [0.0] * hit_at + mix((body, 0.4), (wires, 0.7))
+    return mix((swish, 0.5), (hit, 1.0))
+
+
+def stomp():
+    thud = sweep(n(0.6), 45, 40, 0.03, 0.12)
+    board = modal(n(0.6), [(180, 1.0, 0.06), (410, 0.5, 0.03)], strike=0.001)
+    dry = mix((thud, 1.0), (board, 0.5), (decay(onepole_lp(noise(n(0.05), 243), 300), 0.01), 0.6))
+    room = [0.0] * len(dry)   # a few early reflections
+    for d, g in ((0.023, 0.35), (0.041, 0.25), (0.067, 0.18)):
+        o = n(d)
+        for i in range(len(dry) - o):
+            room[i + o] += g * dry[i]
+    return mix((dry, 1.0), (onepole_lp(room, 2000), 1.0))
+
+
+def thunder():
+    length = n(3.5)
+    rumble = onepole_lp(onepole_lp(noise(length, 244), 250), 400)
+    r = random.Random(245)
+    bumps = [(r.uniform(0.1, 2.5), r.uniform(0.3, 1.0), r.uniform(0.1, 0.4)) for _ in range(8)]
+    env = []
+    for i in range(length):
+        t = i / SR
+        e = 1.5 * math.exp(-t / 0.08)   # the crack
+        for c, a, w in bumps:
+            e += a * math.exp(-((t - c) / w) ** 2)
+        env.append(e * math.exp(-t / 1.5))
+    crack = decay(biquad(noise(length, 246), "hp", 1500, 0.7), 0.05)
+    return mix(([s * e for s, e in zip(rumble, env)], 3.0), (crack, 0.4))
+
+
+def whoosh():
+    length = n(1.2)
+    x = svf_bp_env(noise(length, 247), lambda t: 300 * 2 ** (3.7 * math.sin(math.pi * t / 1.2)), q=2.0)
+    return [s * math.sin(math.pi * i / length) ** 2 for i, s in enumerate(x)]
+
+
+def sonar():
+    ping = [math.sin(TAU * 1500 * i / SR) * math.exp(-i / n(0.12)) for i in range(n(0.5))]
+    out = [0.0] * n(1.4)
+    for d, g, lp in ((0.0, 1.0, 20000), (0.35, 0.4, 4000), (0.7, 0.18, 2500)):
+        o = n(d)
+        echo = onepole_lp(ping, lp) if lp < 20000 else ping
+        for i, s in enumerate(echo):
+            if o + i < len(out):
+                out[o + i] += g * s
+    return out
+
+
+def coin_blip():
+    length = n(0.4)
+    out = []
+    for i in range(length):
+        t = i / SR
+        f = 988 if t < 0.07 else 1319
+        sq = 1.0 if (f * t) % 1.0 < 0.5 else -1.0
+        out.append(sq * (1.0 if t < 0.07 else math.exp(-(t - 0.07) / 0.1)))
+    return onepole_lp(out, 8000)
+
+
+def ratchet():
+    r = random.Random(248)
+    times = [k / 38 + r.uniform(-0.002, 0.002) for k in range(19)]
+    x = impulses(n(0.55), [max(0.0, t) for t in times], [r.uniform(0.6, 1.0) for _ in times])
+    return mix((biquad(x, "bp", 1500, 6), 1.0), (biquad(x, "bp", 3300, 8), 0.6))
+
+
+def kick909():
+    body = sweep(n(0.5), 55, 200, 0.03, 0.25, shape=lambda p: math.tanh(1.5 * math.sin(p)))
+    click_ = decay(biquad(noise(n(0.01), 249), "hp", 2000, 0.7), 0.004)
+    return mix((body, 1.0), (click_, 0.5))
+
+
+def siren():
+    length = n(1.4)
+    x = glide_osc(length, lambda t: 500 + 700 * (0.5 - 0.5 * math.cos(TAU * 1.4 * t)),
+                  shape=lambda p: 1.0 if math.sin(p) >= 0 else -1.0)
+    e = sustain_env(length, 0.02, 0.2)
+    return [s * v for s, v in zip(onepole_lp(x, 3000), e)]
+
+
 PITCHED = [piano, pluck_bright, pluck_soft, fm_bell, fm_epiano, marimba, glass, organ_perc, brass_stab, formant_ah,
            harp, koto, buzz_string, steel_pan, kalimba, vibes, celesta, tubular, xylo, music_box, clavi, harpsi,
            pluck_bass, acid_blip, sub_drop, square_stab, sync_stab, choir_oo, formant_ee, organ_full, fm_tine,
            fm_glock, fm_bass, pizz, chime_cluster, pad_swell, bowl,
-           banjo, sitar, dulcimer, gamelan, bottle, pipe_flute, choir_aa, reed_horn, fm_metal, wobble_pluck]
+           banjo, sitar, dulcimer, gamelan, bottle, pipe_flute, choir_aa, reed_horn, fm_metal, wobble_pluck,
+           mbira, zither, hang_drum, ocarina, accordion, harmonica, clarinet, muted_guitar, ep_bark, reed_piano,
+           crystal_pluck, fm_brass, saw_stab, pwm_swell, chip_pluck, toy_piano, crotale, vocal_hum, harmonium, balafon]
 FIXED = [click, wood_tick, kick, tom, snare, hat_closed, hat_open, metal_hit, noise_breath, zap,
          kick_tight, kick_boom, kick_drive, snare_tight, snare_fat, rim, clap, snap, tom_low, tom_high, conga,
          bongo, cowbell, clave, shaker, tambourine, crash, ride, hat_pedal, bit_glitch, laser, riser_blip, impact,
          reverse_swell, water_drop, tick_hi, gong,
-         woodblock, triangle_hit, cabasa, guiro, timbale, tabla, taiko, spring_boing, static_burst, pitch_drop]
+         woodblock, triangle_hit, cabasa, guiro, timbale, tabla, taiko, spring_boing, static_burst, pitch_drop,
+         cajon, djembe, udu, agogo, castanets, cuica, vibraslap, sleigh_bells, mark_tree, splash, china, brush_snare,
+         stomp, thunder, whoosh, sonar, coin_blip, ratchet, kick909, siren]
 
 
 def name_of(fn):

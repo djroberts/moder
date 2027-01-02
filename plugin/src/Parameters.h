@@ -11,8 +11,8 @@
 // Parameter IDs. Choice orders are saved in state: append only.
 namespace params {
 
-inline const juce::StringArray generatorTypes{"Off", "Basic", "Waveform", "Wavetable", "Custom", "Noise", "FM", "Multisample", "Spectral", "WaveChain", "Granular", "SID", "Physical"};
-enum GeneratorType { TypeOff = 0, TypeBasic, TypeWaveform, TypeWavetable, TypeCustom, TypeNoise, TypeFm, TypeMultisample, TypeSpectral, TypeWaveChain, TypeGranular, TypeVco64, TypePhysical };
+inline const juce::StringArray generatorTypes{"Off", "Basic", "Waveform", "Wavetable", "Custom", "Noise", "FM", "Multisample", "Spectral", "WaveChain", "Granular", "SID", "Physical", "Phase Dist"};
+enum GeneratorType { TypeOff = 0, TypeBasic, TypeWaveform, TypeWavetable, TypeCustom, TypeNoise, TypeFm, TypeMultisample, TypeSpectral, TypeWaveChain, TypeGranular, TypeVco64, TypePhysical, TypePhaseDist };
 
 // Physical slots: what excites the resonator, and the resonator (moder::PhysExciter / PhysResonator order).
 inline const juce::StringArray physExciters{"Pluck", "Strike", "Bow", "Blow", "Noise"};
@@ -100,6 +100,9 @@ inline juce::Identifier slotFramesProperty(int osc, int slot) { return slotId(os
 // Macro knobs macro1 .. macro8 (0..1): mod sources "Macro 1" .. "Macro 8".
 inline constexpr int kNumMacros = 8;
 inline juce::String macroId(int macro) { return "macro" + juce::String(macro + 1); } // macro 0..
+// A macro's name: a state property (absent = "Macro N"), see ModerProcessor::macroName
+inline juce::Identifier macroNameProperty(int macro) { return macroId(macro) + "_name"; }
+inline constexpr int kMacroNameMaxLength = 24;
 // Voicing (global): Poly / Mono / Legato, glide time (ms), glide on every note
 inline const juce::String voiceMode{"voice_mode"};
 inline const juce::String glideTime{"voice_glide"};
@@ -552,6 +555,54 @@ inline const juce::StringArray vco64TableModes{"One-Shot", "Loop", "Ping-Pong"};
 // The wave column (VCO64Arp's order): 0 = the slot's wave; labels and the chip's waveform bits (NO: its noise).
 inline constexpr const char* vco64TableWaveLabels[8] = {"--", "SA", "PL", "TR", "SP", "ST", "PT", "NO"};
 inline constexpr int vco64TableWaveBits[8] = {0, 0x02, 0x04, 0x01, 0x06, 0x03, 0x05, 0x08};
+
+// Phase distortion slots: the voice lives in the processor's PD store (a PHASEDIST child in the state), not in host
+// parameters (only Warp is). Values in the voice's own units (see moder::PdSettings). Saved by name: append only.
+//   global fields, then per line (PdLineBase + line * kNumPdLineFields): wave1, wave2 (-1 = off), DCW / DCA key follow,
+//   then the DCO, DCW and DCA envelopes (PdEnvelopes + env * kNumPdEnvFields): sustain (-1 = none), end, 8 rates, 8 levels.
+enum PdField { PdLine = 0, PdRing, PdNoise, PdOctave, PdDetDown, PdDetOct, PdDetNote, PdDetFine, PdVibWave, PdVibDelay, PdVibRate,
+               PdVibDepth, PdLineBase };
+enum PdLineField { PdWave1 = 0, PdWave2, PdDcwKf, PdDcaKf, PdEnvelopes };
+enum PdEnvKind { PdDco = 0, PdDcw, PdDca };
+enum PdEnvField { PdSus = 0, PdEnd, PdRate, PdLevel = PdRate + 8, kNumPdEnvFields = PdLevel + 8 };
+inline constexpr int kNumPdLineFields = PdEnvelopes + 3 * kNumPdEnvFields;
+inline constexpr int kNumPdFields = PdLineBase + 2 * kNumPdLineFields;
+inline constexpr int pdLineField(int line, int field) { return PdLineBase + line * kNumPdLineFields + field; }
+inline constexpr int pdEnvField(int line, int env, int field) { return pdLineField(line, PdEnvelopes + env * kNumPdEnvFields + field); }
+inline constexpr StoreField pdFields[kNumPdFields] = {
+    {"line", 0, 3, 0}, {"ring", 0, 1, 0}, {"noise", 0, 1, 0}, {"octave", -1, 1, 0}, {"det_down", 0, 1, 0}, {"det_oct", 0,
+    3, 0}, {"det_note", 0, 11, 0}, {"det_fine", 0, 60, 0}, {"vib_wave", 0, 3, 0}, {"vib_delay", 0, 99, 0}, {"vib_rate", 0,
+    99, 0}, {"vib_depth", 0, 99, 0}, {"l1_wave1", 0, 7, 0}, {"l1_wave2", -1, 7, -1}, {"l1_dcw_kf", 0, 9, 0}, {"l1_dca_kf",
+    0, 9, 0}, {"l1_dco_sus", -1, 7, -1}, {"l1_dco_end", 0, 7, 0}, {"l1_dco_r0", 0, 99, 99}, {"l1_dco_r1", 0, 99, 0},
+    {"l1_dco_r2", 0, 99, 0}, {"l1_dco_r3", 0, 99, 0}, {"l1_dco_r4", 0, 99, 0}, {"l1_dco_r5", 0, 99, 0}, {"l1_dco_r6", 0,
+    99, 0}, {"l1_dco_r7", 0, 99, 0}, {"l1_dco_v0", 0, 63, 0}, {"l1_dco_v1", 0, 63, 0}, {"l1_dco_v2", 0, 63, 0},
+    {"l1_dco_v3", 0, 63, 0}, {"l1_dco_v4", 0, 63, 0}, {"l1_dco_v5", 0, 63, 0}, {"l1_dco_v6", 0, 63, 0}, {"l1_dco_v7", 0,
+    63, 0}, {"l1_dcw_sus", -1, 7, 1}, {"l1_dcw_end", 0, 7, 2}, {"l1_dcw_r0", 0, 99, 99}, {"l1_dcw_r1", 0, 99, 40},
+    {"l1_dcw_r2", 0, 99, 50}, {"l1_dcw_r3", 0, 99, 0}, {"l1_dcw_r4", 0, 99, 0}, {"l1_dcw_r5", 0, 99, 0}, {"l1_dcw_r6", 0,
+    99, 0}, {"l1_dcw_r7", 0, 99, 0}, {"l1_dcw_v0", 0, 99, 70}, {"l1_dcw_v1", 0, 99, 20}, {"l1_dcw_v2", 0, 99, 0},
+    {"l1_dcw_v3", 0, 99, 0}, {"l1_dcw_v4", 0, 99, 0}, {"l1_dcw_v5", 0, 99, 0}, {"l1_dcw_v6", 0, 99, 0}, {"l1_dcw_v7", 0,
+    99, 0}, {"l1_dca_sus", -1, 7, 0}, {"l1_dca_end", 0, 7, 1}, {"l1_dca_r0", 0, 99, 99}, {"l1_dca_r1", 0, 99, 50},
+    {"l1_dca_r2", 0, 99, 0}, {"l1_dca_r3", 0, 99, 0}, {"l1_dca_r4", 0, 99, 0}, {"l1_dca_r5", 0, 99, 0}, {"l1_dca_r6", 0,
+    99, 0}, {"l1_dca_r7", 0, 99, 0}, {"l1_dca_v0", 0, 99, 99}, {"l1_dca_v1", 0, 99, 0}, {"l1_dca_v2", 0, 99, 0},
+    {"l1_dca_v3", 0, 99, 0}, {"l1_dca_v4", 0, 99, 0}, {"l1_dca_v5", 0, 99, 0}, {"l1_dca_v6", 0, 99, 0}, {"l1_dca_v7", 0,
+    99, 0}, {"l2_wave1", 0, 7, 0}, {"l2_wave2", -1, 7, -1}, {"l2_dcw_kf", 0, 9, 0}, {"l2_dca_kf", 0, 9, 0}, {"l2_dco_sus",
+    -1, 7, -1}, {"l2_dco_end", 0, 7, 0}, {"l2_dco_r0", 0, 99, 99}, {"l2_dco_r1", 0, 99, 0}, {"l2_dco_r2", 0, 99, 0},
+    {"l2_dco_r3", 0, 99, 0}, {"l2_dco_r4", 0, 99, 0}, {"l2_dco_r5", 0, 99, 0}, {"l2_dco_r6", 0, 99, 0}, {"l2_dco_r7", 0,
+    99, 0}, {"l2_dco_v0", 0, 63, 0}, {"l2_dco_v1", 0, 63, 0}, {"l2_dco_v2", 0, 63, 0}, {"l2_dco_v3", 0, 63, 0},
+    {"l2_dco_v4", 0, 63, 0}, {"l2_dco_v5", 0, 63, 0}, {"l2_dco_v6", 0, 63, 0}, {"l2_dco_v7", 0, 63, 0}, {"l2_dcw_sus", -1,
+    7, 1}, {"l2_dcw_end", 0, 7, 2}, {"l2_dcw_r0", 0, 99, 99}, {"l2_dcw_r1", 0, 99, 40}, {"l2_dcw_r2", 0, 99, 50},
+    {"l2_dcw_r3", 0, 99, 0}, {"l2_dcw_r4", 0, 99, 0}, {"l2_dcw_r5", 0, 99, 0}, {"l2_dcw_r6", 0, 99, 0}, {"l2_dcw_r7", 0,
+    99, 0}, {"l2_dcw_v0", 0, 99, 70}, {"l2_dcw_v1", 0, 99, 20}, {"l2_dcw_v2", 0, 99, 0}, {"l2_dcw_v3", 0, 99, 0},
+    {"l2_dcw_v4", 0, 99, 0}, {"l2_dcw_v5", 0, 99, 0}, {"l2_dcw_v6", 0, 99, 0}, {"l2_dcw_v7", 0, 99, 0}, {"l2_dca_sus", -1,
+    7, 0}, {"l2_dca_end", 0, 7, 1}, {"l2_dca_r0", 0, 99, 99}, {"l2_dca_r1", 0, 99, 50}, {"l2_dca_r2", 0, 99, 0},
+    {"l2_dca_r3", 0, 99, 0}, {"l2_dca_r4", 0, 99, 0}, {"l2_dca_r5", 0, 99, 0}, {"l2_dca_r6", 0, 99, 0}, {"l2_dca_r7", 0,
+    99, 0}, {"l2_dca_v0", 0, 99, 99}, {"l2_dca_v1", 0, 99, 0}, {"l2_dca_v2", 0, 99, 0}, {"l2_dca_v3", 0, 99, 0},
+    {"l2_dca_v4", 0, 99, 0}, {"l2_dca_v5", 0, 99, 0}, {"l2_dca_v6", 0, 99, 0}, {"l2_dca_v7", 0, 99, 0}};
+static_assert(kNumPdFields == 128);
+inline const juce::StringArray pdWaves{"Saw", "Square", "Pulse", "Double Sine", "Saw-Pulse", "Reso Saw", "Reso Tri", "Reso Trap"}; // moder order
+inline const juce::StringArray pdLineModes{"1", "2", "1+1'", "1+2'"};
+inline const juce::StringArray pdVibWaves{"Triangle", "Saw Up", "Saw Down", "Square"};
+inline const juce::StringArray pdEnvNames{"DCO", "DCW", "DCA"};
 
 inline const juce::StringArray granularScanModes{"Loop", "Once", "Ping-Pong", "Freeze"};   // moder::GrainScan order
 inline const juce::StringArray granularEmitModes{"Density", "Sync", "Pitch"};              // moder::GrainEmit order

@@ -7,6 +7,7 @@
 #include "LanePanel.h"
 #include "ModUI.h"
 #include "NoiseView.h"
+#include "PdEditor.h"
 #include "SculptEditor.h"
 #include "TabBar.h"
 #include "Vco64Table.h"
@@ -49,7 +50,8 @@ private:
     bool isWaveChainSlot() const { return shownType == params::TypeWaveChain; }
     bool isGranularSlot() const { return shownType == params::TypeGranular; }
     bool isVco64Slot() const { return shownType == params::TypeVco64; }   // no warp: the bottom band is the unison page alone
-    bool isPhysicalSlot() const { return shownType == params::TypePhysical; }   // no warp or unison: the bottom band is its macros
+    bool isPhysicalSlot() const { return shownType == params::TypePhysical; }
+    bool isPdSlot() const { return shownType == params::TypePhaseDist; }   // no warp or unison: the bottom band shows its envelopes   // no warp or unison: the bottom band is its macros
     bool isSampleLayout() const { return isMultisampleSlot() || isSpectralSlot() || isWaveChainSlot() || isGranularSlot(); }   // loader in the header, big preview
     void ensureFm();   // the FM views are made the first time the slot is FM
 
@@ -83,6 +85,10 @@ private:
     Selector physBridge;
     Knob physBody, physTension, physCourses, physSpread;
     juce::Rectangle<int> physArea, physTitle, physResLabel, physBridgeLabel;
+    // Phase distortion: LOAD (header), EDIT (above the status), Warp (knob row, in Phase's place), the envelopes over the band
+    Knob pdWarp;
+    juce::TextButton pdLoad { "LOAD..." }, pdEdit { "EDIT VOICE" };
+    PdOverview pdOverview;
     juce::Rectangle<int> vcoArpLabel, vcoUnisonArea, vcoUnisonTitle;
     bool shownVcoArp = false;
     bool shownRingFixed = false;
@@ -147,6 +153,7 @@ public:
     OscPanel (ModerProcessor&, int osc);
     ~OscPanel() override { stopTimer(); }
 
+    void paint (juce::Graphics&) override;
     void resized() override;
 
     /** True when any slot of the oscillator is switched on (for badges). */
@@ -166,17 +173,29 @@ private:
     SculptStage stage;   // replaces the display while a slot is being sculpted
     TabBar tabs;
     std::vector<std::unique_ptr<SlotCard>> cards;
-    Knob octave, semi, fine;
+    Selector ampEnv;           // the oscillator's amp envelope, atop the pitch column
+    Knob octave, semi, fine;   // a column beside the display (hidden while sculpting: the stage takes the row)
+    std::array<juce::Rectangle<int>, 4> pitchLabels;   // AMP, OCTAVE, STEP, FINE
 
-    /** The macro knobs (global mod sources, not oscillator settings): their own card, eight small knobs in a row,
-        each under a handle that drags the macro onto any knob (like the ENV / LFO titles). */
-    struct MacroCard final : public juce::Component
+    /** The macro knobs (global mod sources, not oscillator settings): their own card across the bottom, a 2 x 4
+        grid. Each cell: a small knob, the macro's name (a handle that drags the macro onto any knob, like the
+        ENV / LFO titles; double-click or right-click to rename) and its value. */
+    struct MacroCard final : public juce::Component, private juce::Timer
     {
         explicit MacroCard (ModerProcessor&);
+        ~MacroCard() override { stopTimer(); }
         void paint (juce::Graphics&) override;
         void resized() override;
+        void timerCallback() override;   // names changed elsewhere (another OSC page, a patch)
+        void startRename (int macro);
+        void showMenu (int macro);
+
+        ModerProcessor& processor;
         std::vector<std::unique_ptr<ModSourceHandle>> handles;
         std::vector<std::unique_ptr<Knob>> knobs;
+        std::vector<juce::Rectangle<int>> valueAreas;
+        juce::TextEditor editor;   // the rename field, over the macro's name
+        int renaming = -1;
     };
     MacroCard macroCard;
 

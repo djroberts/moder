@@ -200,6 +200,8 @@ SlotCard::SlotCard (ModerProcessor& p, int s)
       physTension (p.state(), params::keyId (s, "phys_tension"), "Tension", ui::slotAccent (s)),
       physCourses (p.state(), params::keyId (s, "phys_courses"), "Courses", ui::slotAccent (s)),
       physSpread (p.state(), params::keyId (s, "phys_spread"), "Spread", ui::slotAccent (s)),
+      pdWarp (p.state(), params::keyId (s, "pd_warp"), "Warp", ui::slotAccent (s)),
+      pdOverview (p, s, ui::slotAccent (s)),
       fmTabs (juce::StringArray { "OPERATOR", "UNISON" }, { ui::slotAccent (s), theme::unison }),
       groupTabs (juce::StringArray { "UNISON", "WARP" }, { theme::unison, ui::slotAccent (s) }),
       noiseTabs (juce::StringArray { "SPECTRUM", "WARP" }, { ui::slotAccent (s), ui::slotAccent (s) }),
@@ -213,7 +215,7 @@ SlotCard::SlotCard (ModerProcessor& p, int s)
     library->prefetch (ModerProcessor::oneShotRoot());
 
     type.setOrder ({ params::TypeOff, params::TypeBasic, params::TypeWaveform, params::TypeWavetable, params::TypeFm,
-                     params::TypeMultisample, params::TypeVco64, params::TypePhysical, params::TypeNoise, params::TypeWaveChain,
+                     params::TypeMultisample, params::TypeVco64, params::TypePhysical, params::TypePhaseDist, params::TypeNoise, params::TypeWaveChain,
                      params::TypeGranular, params::TypeSpectral, params::TypeCustom });
     addAndMakeVisible (groupTabs);
     addChildComponent (noiseTabs);
@@ -310,6 +312,13 @@ SlotCard::SlotCard (ModerProcessor& p, int s)
     physCourses.slider.setTooltip ("Courses (String / Tube): strings per note, 1 to 3, detuned by Spread (mandolin and 12-string pairs, "
                                    "santur choirs)");
     physSpread.slider.setTooltip ("Spread: the detune between courses (0 .. 25 cents). Slow beating at a few cents, a chorus further up");
+    for (auto* c : std::initializer_list<juce::Component*> { &pdWarp, &pdLoad, &pdEdit, &pdOverview })
+        addChildComponent (c);
+    pdWarp.slider.setTooltip ("Warp: added to every DCW of the voice (-100 .. +100 %). Mod matrix destination: velocity or an envelope for timbre sweeps");
+    pdLoad.setTooltip ("Load a voice: browse the phase distortion library (its folder is set in Settings) or pick a sysex file (.syx)");
+    pdEdit.setTooltip ("Open the voice editor: line mode, waves, detune, vibrato and the 8-step DCO / DCW / DCA envelopes");
+    pdLoad.onClick = [this] { pdui::openLoad (pdLoad, processor, slot, [] {}); };
+    pdEdit.onClick = [this] { showPdEditor (*this, processor, slot); };
     vcoArpSpeed.slider.setTooltip ("Arp speed: notes per second (0.5 .. 128 Hz; the fast end is the classic C64 chord shimmer)");
     vcoVoices.slider.setTooltip ("Unison as on SID: 1 = the voice alone, 2 = plus a copy detuned up, 3 = plus one detuned down");
     vcoDetune.slider.setTooltip ("Unison detune: how far the copies sit above / below the voice (0 .. 100 cents)");
@@ -495,7 +504,10 @@ void SlotCard::refresh()
                                                                   &physPosition, &physMaterial, &physForce, &physBody,
                                                                   &physTension, &physCourses, &physSpread })
             c->setVisible (isPhys);
-        phase.setVisible (! isNoise && ! isFm && ! isMs && ! isSpec && ! isChain && ! isGrain && ! isVco && ! isPhys);
+        const bool isPd = t == params::TypePhaseDist;
+        for (auto* c : std::initializer_list<juce::Component*> { &pdWarp, &pdLoad, &pdEdit, &pdOverview })
+            c->setVisible (isPd);
+        phase.setVisible (! isNoise && ! isFm && ! isMs && ! isSpec && ! isChain && ! isGrain && ! isVco && ! isPhys && ! isPd);
         octave.slider.setTooltip (isNoise ? "Noise rate in octaves, on top of Key Track (plain steps, no phase lock: noise has its own clock)"
                                   : isFm  ? "Octave of the FM slot: every operator's ratio is relative to this pitch"
                                   : isMs  ? "Multisample octave: transposes the samples, and picks the regions for the transposed note"
@@ -503,6 +515,7 @@ void SlotCard::refresh()
                                   : isChain ? "WaveChain octave: transposes the key-tracked steps (fixed-pitch steps stay where they are)"
                                   : isGrain ? "Granular octave: transposes the grains (with Key Trk) and, in Pitch mode, their emission rate"
                                   : isPhys ? "Physical octave: the resonator's pitch (the exciter follows it)"
+                                  : isPd ? "Phase distortion octave: both lines follow it (with the voice's own octave on top)"
                                   : isVco ? "SID octave: locked to the shared phase like the other slots (the arp, table semitone steps and detuned voices run free)"
                                           : "Slot octave: plays at 2^octave times the oscillator pitch, locked to the shared phase");
         semitones.slider.setTooltip (isNoise ? "Noise rate in semitones, on top of the octave"
@@ -548,6 +561,9 @@ void SlotCard::refresh()
         for (int l = 0; l < kNumLanes; ++l)
             laneSends[(size_t) l]->setAlpha ((lanesOn >> l & 1) != 0 && t != params::TypeOff ? 1.0f : theme::disabledAlpha);
     }
+
+    if (t == params::TypePhaseDist)
+        pdOverview.refresh();
 
     if (t == params::TypeVco64)   // Ring pitch only does something with the ring on
     {
@@ -665,6 +681,15 @@ void SlotCard::refresh()
                + (ex <= 1 ? ": fires at the note start, rings for Decay." : ": plays while the note is held.")
                + " Velocity hits harder.";
     }
+    else if (t == params::TypePhaseDist)
+    {
+        const auto name = processor.pdVoiceName (slot);
+        const auto ps = processor.pdSettings (slot);
+        const int mode = juce::jlimit (0, kNumPdLineModes - 1, ps.lineMode);
+        text = (name.isNotEmpty() ? name + ": " : juce::String ("Phase distortion: ")) + "line " + params::pdLineModes[mode] + ", "
+               + params::pdWaves[juce::jlimit (0, kNumPdWaves - 1, ps.lines[mode == kPdLine2 ? 1 : 0].wave1)].toLowerCase()
+               + ". The DCW envelope warps a sine into the wave; click the preview to edit, LOAD browses the library / sysex files.";
+    }
     else if (t == params::TypeVco64)
         text = "C64-style chip oscillator (6581 DAC and combined waveforms), oversampled 2x..16x by pitch. "
                "Width is the pulse width; up to 3 unison voices.";
@@ -757,12 +782,12 @@ void SlotCard::paint (juce::Graphics& g)
     g.setFont (theme::font (13.0f, true));
     g.drawText ("SLOT " + juce::String (params::keySlot (slot) + 1), header, juce::Justification::centredLeft);
 
-    if (model.isVisible() || noiseKind.isVisible() || fmPreset.isVisible() || vcoWave.isVisible() || physExciter.isVisible())
+    if (model.isVisible() || noiseKind.isVisible() || fmPreset.isVisible() || vcoWave.isVisible() || physExciter.isVisible() || pdLoad.isVisible())
     {
         g.setColour (theme::textMuted);
         g.setFont (theme::font (11.0f, true));
         g.drawText (noiseKind.isVisible() ? "NOISE" : fmPreset.isVisible() ? "ROUTING" : vcoWave.isVisible() ? "WAVE"
-                    : physExciter.isVisible() ? "EXCITER" : "MODEL",
+                    : physExciter.isVisible() ? "EXCITER" : pdLoad.isVisible() ? "VOICE" : "MODEL",
                     modelLabelArea, juce::Justification::centredRight);
     }
     if (physResonator.isVisible())
@@ -827,6 +852,8 @@ void SlotCard::paint (juce::Graphics& g)
         return;
     }
 
+    if (isPdSlot())   // the envelopes paint their own well
+        return;
     if (isPhysicalSlot())   // its macros: one well over the band
     {
         const auto f = physArea.toFloat();
@@ -880,6 +907,7 @@ void SlotCard::resized()
     fmPreset.setBounds (model.getBounds());
     vcoWave.setBounds (model.getBounds().withLeft (model.getX() - 34));   // ("Tri + Saw + Pulse" is long)
     physExciter.setBounds (model.getBounds());
+    pdLoad.setBounds (model.getBounds());
     header.removeFromRight (isVco64Slot() ? 40 : 6);
     modelLabelArea = header.removeFromRight (isFmSlot() ? 60 : 50);
     b.removeFromBottom (10);
@@ -939,6 +967,7 @@ void SlotCard::resized()
         vcoArpLabel = arpCol.removeFromTop (arpCol.getHeight() / 2).withTrimmedLeft (4);
         vcoArp.setBounds (arpCol.removeFromTop (26).withSizeKeepingCentre (arpCol.getWidth(), 24));
     }
+    pdOverview.setBounds (unisonArea.getUnion (stackArea));
     {
         // Physical: the macros across the whole band (the string ones after a small gap)
         physArea = unisonArea.getUnion (stackArea);
@@ -1038,6 +1067,7 @@ void SlotCard::resized()
     fmAmount.setBounds (phase.getBounds());
     vcoRingSemis.setBounds (phase.getBounds());
     vcoRingHz.setBounds (phase.getBounds());
+    pdWarp.setBounds (phase.getBounds());
     const auto fifth = knobs.removeFromLeft (knobW);
     width.setBounds (fifth);
     index.setBounds (fifth);
@@ -1068,6 +1098,11 @@ void SlotCard::resized()
         row = left.removeFromTop (26);
         physBridgeLabel = row.removeFromLeft (76);
         physBridge.setBounds (row.removeFromLeft (110).withSizeKeepingCentre (110, 24));
+        left.removeFromTop (6);
+    }
+    else if (pdEdit.isVisible())
+    {
+        pdEdit.setBounds (left.removeFromTop (28).withWidth (120));
         left.removeFromTop (6);
     }
     else if (vcoRing.isVisible())
@@ -1148,7 +1183,7 @@ void SlotCard::showPage (bool warp)
 // A multisample slot has no warp either: its bottom band is the unison page alone, the preview shows its key map.
 bool SlotCard::unisonShown() const
 {
-    return ! isNoiseSlot() && ! isVco64Slot() && ! isPhysicalSlot() && (isFmSlot() ? fmUnisonPage : ! warpPage);   // (VCO64: its own unison knobs)
+    return ! isNoiseSlot() && ! isVco64Slot() && ! isPhysicalSlot() && ! isPdSlot() && (isFmSlot() ? fmUnisonPage : ! warpPage);   // (VCO64: its own unison knobs)
 }
 
 void SlotCard::showFmPage (bool unison)
@@ -1164,7 +1199,7 @@ void SlotCard::applyNoiseLayout()
 {
     const bool noise = isNoiseSlot();
     const bool fm = isFmSlot();
-    const bool ms = isSampleLayout() || isVco64Slot() || isPhysicalSlot();   // (VCO64: no warp either, the unison page alone)
+    const bool ms = isSampleLayout() || isVco64Slot() || isPhysicalSlot() || isPdSlot();   // (VCO64: no warp either, the unison page alone)
     if ((fm || ms) && warpPage)
     {
         warpPage = false;   // no warp page for FM, multisamples or VCO64 (switching back shows the unison page)
@@ -1311,6 +1346,9 @@ OscPanel::OscPanel (ModerProcessor& p, int o)
       stage(),
       tabs ([] { juce::StringArray l; for (int s = 1; s <= kNumGeneratorSlots; ++s) l.add (juce::String (s)); return l; }(),
             [] { std::vector<juce::Colour> c; for (int s = 0; s < kNumGeneratorSlots; ++s) c.push_back (ui::slotAccent (s)); return c; }()),
+      ampEnv (p.state(), params::oscAmpEnvId (o), theme::env,
+              "Amp envelope: the envelope shaping this oscillator's volume. Its amount is the volume; route velocity "
+              "to it for velocity response. None: full volume while the voice plays"),
       octave (p.state(), params::oscId (o, "octave"), "Octave", theme::pitch),
       semi   (p.state(), params::oscId (o, "semi"),   "Step",   theme::pitch),
       fine   (p.state(), params::oscId (o, "fine"),   "Fine",   theme::pitch),
@@ -1332,12 +1370,22 @@ OscPanel::OscPanel (ModerProcessor& p, int o)
             tabs.setAlpha (on ? 0.4f : 1.0f);
             display.setVisible (! on);
             stage.setVisible (on);
+            for (auto* k : { &octave, &semi, &fine })
+                k->setVisible (! on);
+            ampEnv.setVisible (! on);
             stage.attach (on ? &cards[(size_t) s]->sculptEditor() : nullptr);
             resized();
         };
     }
     for (auto* k : { &octave, &semi, &fine })
+    {
+        // Inline knobs (like Glide): the name is painted on the left, the value sits right of the dial
+        k->label.setVisible (false);
+        k->slider.setTextBoxStyle (juce::Slider::TextBoxRight, false, 54, 16);
         addAndMakeVisible (k);
+    }
+
+    addAndMakeVisible (ampEnv);
 
     tabs.onChange = [this] (int i) { showSlot (i); };
     tabs.monitorCount = kNumGeneratorSlots;
@@ -1391,57 +1439,157 @@ bool OscPanel::anySlotOn (ModerProcessor& p, int osc)
     return false;
 }
 
+void OscPanel::paint (juce::Graphics& g)
+{
+    if (sculpting)
+        return;
+    g.setColour (theme::textMuted);
+    g.setFont (theme::font (10.5f, true));
+    const char* names[] = { "AMP", "OCTAVE", "STEP", "FINE" };
+    for (size_t i = 0; i < pitchLabels.size(); ++i)
+        g.drawText (names[i], pitchLabels[i], juce::Justification::centredRight);
+}
+
 void OscPanel::resized()
 {
     auto b = getLocalBounds().reduced (18, 0);
     b.removeFromTop (titleHeight);
     b.removeFromBottom (14);
 
-    auto knobRow = b.removeFromBottom (112);
+    macroCard.setBounds (b.removeFromBottom (112));
     b.removeFromBottom (14);
 
     // While sculpting, the stage takes the room the (covered) slot card does not need
     const int cardNeeds = 262;
     const int baseH = juce::jlimit (90, 130, b.getHeight() - 412);
     const int extra = sculpting ? juce::jlimit (0, 200, b.getHeight() - baseH - 12 - 30 - 10 - cardNeeds) : 0;
-    const auto displayArea = b.removeFromTop (baseH + extra);
+    auto displayArea = b.removeFromTop (baseH + extra);
+    stage.setBounds (displayArea);   // the full row: the pitch column is hidden while sculpting
+
+    // The oscillator's amp envelope and pitch: a column right of the display (selector, then inline knobs)
+    auto pitch = displayArea.removeFromRight (140);
+    displayArea.removeFromRight (10);
     display.setBounds (displayArea);
-    stage.setBounds (displayArea);
+    {
+        auto row = pitch.removeFromTop (24);
+        pitchLabels[0] = row.removeFromLeft (50);
+        row.removeFromLeft (8);
+        ampEnv.setBounds (row);
+        pitch.removeFromTop (2);
+    }
+    const int rowH = pitch.getHeight() / 3;
+    Knob* knobs[] = { &octave, &semi, &fine };
+    for (size_t i = 0; i < 3; ++i)
+    {
+        auto row = pitch.removeFromTop (rowH);
+        pitchLabels[i + 1] = row.removeFromLeft (50);
+        row.removeFromLeft (4);
+        const int dial = juce::jmin (36, rowH - 4);
+        knobs[i]->setBounds (row.withWidth (dial + 54).withSizeKeepingCentre (dial + 54, dial).withTrimmedTop (-14));
+    }
+
     b.removeFromTop (12);
     tabs.setBounds (b.removeFromTop (30));
     b.removeFromTop (10);
     for (auto& c : cards)
         c->setBounds (b);
-
-    // Knobs grow with the panel width
-    const int knobW = juce::jlimit (78, 104, (knobRow.getWidth() - 24) / 9);
-    for (auto* k : { &octave, &semi, &fine })
-        k->setBounds (knobRow.removeFromLeft (knobW).reduced (2, 0));
-
-    // Macros: their own card in the rest of the row (a gap keeps it apart from the pitch knobs)
-    knobRow.removeFromLeft (16);
-    macroCard.setBounds (knobRow.removeFromRight (juce::jmin (knobRow.getWidth(), params::kNumMacros * 64 + 20)));
 }
 
 //==============================================================================
-OscPanel::MacroCard::MacroCard (ModerProcessor& p)
+OscPanel::MacroCard::MacroCard (ModerProcessor& p) : processor (p)
 {
     for (int m = 0; m < params::kNumMacros; ++m)
     {
         auto k = std::make_unique<Knob> (p.state(), params::macroId (m), juce::String(), theme::macro);
-        k->slider.setTextBoxStyle (juce::Slider::TextBoxBelow, false, 56, 16);
+        k->label.setVisible (false);
+        k->slider.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
+        k->slider.onValueChange = [this, m]
+        {
+            if ((size_t) m < valueAreas.size())
+                repaint (valueAreas[(size_t) m]);
+        };
         addAndMakeVisible (*k);
         knobs.push_back (std::move (k));
 
-        // The handle names the macro and drags it onto a knob (added after the knob: it sits over the knob's
-        // empty name row)
+        // The name: a handle that drags the macro onto a knob, and renames it
         auto h = std::make_unique<ModSourceHandle>();
-        h->setSource (static_cast<int> (moder::macroModSource (m)), juce::String (m + 1));
+        h->setSource (static_cast<int> (moder::macroModSource (m)), p.macroName (m));
         h->setCompact (true);
-        h->setTooltip ("Macro " + juce::String (m + 1) + ": drag onto a knob");
+        h->setLeftAligned (true);
+        h->setTooltip ("Macro " + juce::String (m + 1) + ": drag onto a knob to modulate it. Double-click or right-click to rename.");
+        h->onDoubleClick = [this, m] { startRename (m); };
+        h->onMenu = [this, m] { showMenu (m); };
         addAndMakeVisible (*h);
         handles.push_back (std::move (h));
     }
+    valueAreas.resize (knobs.size());
+
+    editor.setFont (theme::font (12.5f, true));
+    editor.setInputRestrictions (params::kMacroNameMaxLength);
+    editor.setJustification (juce::Justification::centredLeft);
+    editor.setIndents (4, 0);
+    editor.setColour (juce::TextEditor::backgroundColourId, theme::panel);
+    editor.setColour (juce::TextEditor::textColourId, theme::textStrong);
+    editor.setColour (juce::TextEditor::outlineColourId, theme::macro.withAlpha (0.6f));
+    editor.setColour (juce::TextEditor::focusedOutlineColourId, theme::macro);
+    editor.setColour (juce::TextEditor::highlightColourId, theme::macro.withAlpha (0.25f));
+    auto finish = [this] (bool commit)
+    {
+        if (renaming < 0)
+            return;
+        const int m = std::exchange (renaming, -1);
+        editor.setVisible (false);
+        if (commit)
+            processor.setMacroName (m, editor.getText());
+        timerCallback();
+    };
+    editor.onReturnKey = [finish] { finish (true); };
+    editor.onFocusLost = [finish] { finish (true); };
+    editor.onEscapeKey = [finish] { finish (false); };
+    addChildComponent (editor);
+
+    startTimerHz (4);
+}
+
+void OscPanel::MacroCard::timerCallback()
+{
+    for (size_t m = 0; m < handles.size(); ++m)
+        handles[m]->setText (processor.macroName ((int) m));
+}
+
+void OscPanel::MacroCard::startRename (int m)
+{
+    if (m < 0 || m >= (int) handles.size())
+        return;
+    renaming = m;
+    editor.setText (processor.macroHasName (m) ? processor.macroName (m) : juce::String(), juce::dontSendNotification);
+    editor.setTextToShowWhenEmpty ("Macro " + juce::String (m + 1), theme::textMuted);
+    editor.setBounds (handles[(size_t) m]->getBounds().withSizeKeepingCentre (handles[(size_t) m]->getWidth(), 22));
+    editor.setVisible (true);
+    editor.toFront (false);
+    editor.grabKeyboardFocus();
+    editor.selectAll();
+}
+
+void OscPanel::MacroCard::showMenu (int m)
+{
+    juce::PopupMenu menu;
+    menu.addSectionHeader (processor.macroName (m));
+    menu.addItem (1, "Rename...");
+    menu.addItem (2, "Reset name", processor.macroHasName (m));
+    juce::Component::SafePointer<MacroCard> safe (this);
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (handles[(size_t) m].get()), [safe, m] (int id)
+    {
+        if (safe == nullptr)
+            return;
+        if (id == 1)
+            safe->startRename (m);
+        else if (id == 2)
+        {
+            safe->processor.setMacroName (m, {});
+            safe->timerCallback();
+        }
+    });
 }
 
 void OscPanel::MacroCard::paint (juce::Graphics& g)
@@ -1454,20 +1602,37 @@ void OscPanel::MacroCard::paint (juce::Graphics& g)
     g.setColour (theme::textMuted);
     g.setFont (theme::font (10.5f, true));
     g.drawText ("MACROS", getLocalBounds().reduced (12, 0).removeFromTop (22), juce::Justification::centredLeft);
+
+    g.setFont (theme::font (10.5f));
+    for (size_t m = 0; m < knobs.size(); ++m)
+    {
+        auto& s = knobs[m]->slider;
+        g.drawText (s.getTextFromValue (s.getValue()), valueAreas[m], juce::Justification::centredLeft);
+    }
 }
 
 void OscPanel::MacroCard::resized()
 {
-    auto b = getLocalBounds().reduced (8, 0);
-    b.removeFromTop (20);   // title
-    b.removeFromBottom (4);
-    const int w = b.getWidth() / (int) knobs.size();
+    // 2 rows x 4 cells: knob | name over value
+    auto b = getLocalBounds().reduced (10, 0);
+    b.removeFromTop (22);   // title
+    b.removeFromBottom (6);
+    constexpr int cols = 4;
+    const int rowH = b.getHeight() / 2, colW = b.getWidth() / cols;
     for (size_t m = 0; m < knobs.size(); ++m)
     {
-        auto col = b.removeFromLeft (w);
-        handles[m]->setBounds (col.removeFromTop (24));
-        knobs[m]->setBounds (col.withTrimmedTop (-12).reduced (2, 0)); // (over the knob's empty name row)
+        auto cell = juce::Rectangle<int> (b.getX() + (int) (m % cols) * colW, b.getY() + (int) (m / cols) * rowH, colW, rowH);
+        const int dial = juce::jmin (36, rowH - 2);
+        auto dialArea = cell.removeFromLeft (dial).withSizeKeepingCentre (dial, dial);
+        knobs[m]->setBounds (dialArea.withTrimmedTop (-14));   // (its hidden name row sits above)
+        cell.removeFromLeft (8);
+        cell.removeFromRight (6);
+        auto text = cell.withSizeKeepingCentre (cell.getWidth(), 36);
+        handles[m]->setBounds (text.removeFromTop (20));
+        valueAreas[m] = text.withTrimmedLeft (13);   // under the name, past the socket dot
     }
+    if (renaming >= 0)
+        editor.setBounds (handles[(size_t) renaming]->getBounds().withSizeKeepingCentre (handles[(size_t) renaming]->getWidth(), 22));
 }
 
 } // namespace moder

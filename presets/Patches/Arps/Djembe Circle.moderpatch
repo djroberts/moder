@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<ModerPatch name="Djembe Circle" category="Arps" version="1">
+  <Description>Hold a chord: an up-down arpeggio in sixteenths, each step a WaveChain of a djembe slap and a balafon pinned to C; Osc 2: a sine body that follows. Wheel: more balafon.</Description>
+  <MODER mod1_dst="osc1_s1_level" mod2_dst="env1_gate" patch_name="Djembe Circle"
+         patch_category="Arps">
+    <PARAM id="arpseq1_arp" value="5.0"/>
+    <PARAM id="arpseq1_length" value="1.0"/>
+    <PARAM id="arpseq1_octaves" value="2.0"/>
+    <PARAM id="arpseq1_swing" value="0.2000000029802322"/>
+    <PARAM id="env1_attack" value="0.4999997019767761"/>
+    <PARAM id="env1_decay" value="219.9999389648438"/>
+    <PARAM id="env1_release" value="119.9999923706055"/>
+    <PARAM id="env1_sustain" value="0.0"/>
+    <PARAM id="mod1_amt" value="0.2000000476837158"/>
+    <PARAM id="mod1_src" value="9.0"/>
+    <PARAM id="mod2_amt" value="1.0"/>
+    <PARAM id="mod2_src" value="25.0"/>
+    <PARAM id="osc1_s1_send1" value="1.0"/>
+    <PARAM id="osc1_s1_type" value="9.0"/>
+    <PARAM id="osc1_s2_send1" value="1.0"/>
+    <PARAM id="osc1_s3_send1" value="1.0"/>
+    <PARAM id="osc1_s4_send1" value="1.0"/>
+    <PARAM id="osc1_s5_send1" value="1.0"/>
+    <PARAM id="osc2_s1_level" value="0.3499999940395355"/>
+    <PARAM id="osc2_s1_send1" value="1.0"/>
+    <PARAM id="osc2_s1_shape" value="0.0"/>
+    <PARAM id="osc2_s1_type" value="1.0"/>
+    <PARAM id="osc2_s2_send1" value="1.0"/>
+    <PARAM id="osc2_s3_send1" value="1.0"/>
+    <PARAM id="osc2_s4_send1" value="1.0"/>
+    <PARAM id="osc2_s5_send1" value="1.0"/>
+    <PARAM id="voice_lane1_volume" value="1.0"/>
+    <PARAM id="voice_lane2_volume" value="0.5109999775886536"/>
+    <PARAM id="voice_lane3_volume" value="0.5109999775886536"/>
+    <PARAM id="voice_lane4_volume" value="0.5109999775886536"/>
+    <BUSFX>
+      <SLOT pool="0" bus="3" order="0" type="3.0" on="1.0" mode="1.0" mix="0.2000000029802322"
+            p1="0.5" p2="0.300000011920929" p3="0.5" p4="0.4000000059604645"
+            p5="0.2000000029802322" p6="0.0" p7="0.0" p8="0.0" p9="0.0" p10="0.0"
+            p11="0.0"/>
+      <SLOT pool="1" bus="3" order="1" type="1.0" on="1.0" mode="2.0" mix="0.2000000029802322"
+            p1="0.449999988079071" p2="0.6000000238418579" p3="0.2000000029802322"
+            p4="1.0" p5="0.800000011920929" p6="0.0" p7="0.0" p8="0.0" p9="0.0"
+            p10="0.0" p11="0.0"/>
+    </BUSFX>
+    <WAVECHAIN>
+      <SLOT steps="3.0" play="0.0" loop_end="2.0" s1_seconds="0.03999999910593033"
+            s1_level="0.6000000238418579" s2_source="1.0" s2_seconds="0.05000000074505806"
+            s2_level="0.4000000059604645" s2_keytrack="0.0" s3_source="2.0"
+            s3_seconds="0.5" key="0">
+        <SOURCE path="@presets/OneShots/Fixed/Djembe.sfz"/>
+        <SOURCE path="@presets/OneShots/Pitched/Balafon.sfz"/>
+        <SOURCE path="@presets/OneShots/Pitched/Marimba.sfz"/>
+      </SLOT>
+    </WAVECHAIN>
+  </MODER>
+</ModerPatch>

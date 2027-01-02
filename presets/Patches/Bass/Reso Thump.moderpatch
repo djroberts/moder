@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<ModerPatch name="Reso Thump" category="Bass" version="1">
+  <Description>Phase distortion resonant saw: the DCW sweeps the resonance down from the top on every note, no filter. Velocity and the wheel open it.</Description>
+  <MODER mod1_dst="osc1_s1_pd_warp" mod2_dst="osc1_s1_pd_warp" patch_name="Reso Thump"
+         patch_category="Bass">
+    <PARAM id="env1_attack" value="0.0"/>
+    <PARAM id="env1_decay" value="0.0"/>
+    <PARAM id="env1_release" value="139.9999694824219"/>
+    <PARAM id="env1_sustain" value="1.0"/>
+    <PARAM id="mod1_amt" value="0.2000000476837158"/>
+    <PARAM id="mod1_src" value="7.0"/>
+    <PARAM id="mod2_amt" value="0.3500000238418579"/>
+    <PARAM id="mod2_src" value="9.0"/>
+    <PARAM id="osc1_octave" value="-1.0"/>
+    <PARAM id="osc1_s1_send1" value="1.0"/>
+    <PARAM id="osc1_s1_type" value="13.0"/>
+    <PARAM id="osc1_s2_level" value="0.449999988079071"/>
+    <PARAM id="osc1_s2_octave" value="-1.0"/>
+    <PARAM id="osc1_s2_send1" value="1.0"/>
+    <PARAM id="osc1_s2_shape" value="0.0"/>
+    <PARAM id="osc1_s2_type" value="1.0"/>
+    <PARAM id="osc1_s3_send1" value="1.0"/>
+    <PARAM id="osc1_s4_send1" value="1.0"/>
+    <PARAM id="osc1_s5_send1" value="1.0"/>
+    <PARAM id="osc2_s1_send1" value="1.0"/>
+    <PARAM id="osc2_s2_send1" value="1.0"/>
+    <PARAM id="osc2_s3_send1" value="1.0"/>
+    <PARAM id="osc2_s4_send1" value="1.0"/>
+    <PARAM id="osc2_s5_send1" value="1.0"/>
+    <PARAM id="voice_glide" value="30.0000114440918"/>
+    <PARAM id="voice_lane1_volume" value="0.3370000123977661"/>
+    <PARAM id="voice_lane2_volume" value="0.1679999977350235"/>
+    <PARAM id="voice_lane3_volume" value="0.1679999977350235"/>
+    <PARAM id="voice_lane4_volume" value="0.1679999977350235"/>
+    <PARAM id="voice_mode" value="1.0"/>
+    <PHASEDIST>
+      <SLOT l1_wave1="5.0" l1_dcw_kf="3.0" l1_dca_kf="2.0" l1_dcw_r1="62.0"
+            l1_dcw_v0="92.0" l1_dcw_v1="30.0" l1_dca_r1="75.0" l2_dco_r0="0.0"
+            l2_dcw_sus="-1.0" l2_dcw_end="0.0" l2_dcw_r0="0.0" l2_dcw_r1="0.0"
+            l2_dcw_r2="0.0" l2_dcw_v0="0.0" l2_dcw_v1="0.0" l2_dca_sus="-1.0"
+            l2_dca_end="0.0" l2_dca_r0="0.0" l2_dca_r1="0.0" l2_dca_v0="0.0"
+            slot="0"/>
+    </PHASEDIST>
+  </MODER>
+</ModerPatch>

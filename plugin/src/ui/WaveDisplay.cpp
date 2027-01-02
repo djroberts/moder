@@ -1,4 +1,5 @@
 #include "WaveDisplay.h"
+#include "PdEditor.h"
 #include "Theme.h"
 #include "Widgets.h"
 #include "SpectralEditor.h"
@@ -182,6 +183,19 @@ SlotView readSlot (ModerProcessor& p, int slot)
         v.stack = 0;
         v.warp = {};
     }
+    if (v.type == params::TypePhaseDist)
+    {
+        v.pd = true;
+        v.pdSet = p.pdSettings (slot);
+        v.pdWarp = raw (p, params::keyId (slot, "pd_warp"));
+        v.table = nullptr;
+        v.analog = nullptr;
+        v.pulseWidth = 0.0f;
+        v.phase = 0.0f;
+        v.unison = 1;
+        v.stack = 0;
+        v.warp = {};
+    }
     return v;
 }
 
@@ -227,6 +241,8 @@ float SlotView::valueAtIndex (float idx, double t, double extraPhase) const
     }
     if (vco)
         return vco64::valueAt (vcoSet, t * std::exp2 ((double) octave) + extraPhase, vcoWidth, displayHz());
+    if (pd)
+        return (float) pd::displayValue (pdSet, t * std::exp2 ((double) octave) + extraPhase, pdWarp);
     if (table == nullptr)
         return 0.0f;
     double ph = t * std::exp2 ((double) octave) + (double) phase + extraPhase;
@@ -454,11 +470,13 @@ void SlotPreview::mouseDown (const juce::MouseEvent& e)
         showWaveChainEditor (*this, processor, slot);
     else if (isGranular())
         showGranularEditor (*this, processor, slot);
+    else if (isPd())
+        showPdEditor (*this, processor, slot);
 }
 
 void SlotPreview::mouseMove (const juce::MouseEvent& e)
 {
-    setMouseCursor ((hasSculpt() && sculptButton().contains (e.position)) || isMultisample() || isSpectral() || isWaveChain() || isGranular() ? juce::MouseCursor::PointingHandCursor
+    setMouseCursor ((hasSculpt() && sculptButton().contains (e.position)) || isMultisample() || isSpectral() || isWaveChain() || isGranular() || isPd() ? juce::MouseCursor::PointingHandCursor
                                                                                             : juce::MouseCursor::NormalCursor);
 }
 
@@ -484,7 +502,7 @@ void SlotPreview::paint (juce::Graphics& g)
         paintPhysical (g);
         return;
     }
-    if (view.vco)   // the chip waveform, no sculpting
+    if (view.vco || view.pd)   // the chip waveform / the phase distortion cycle, no sculpting
     {
         paintContent (g);
         return;
@@ -741,7 +759,7 @@ void SlotPreview::paintContent (juce::Graphics& g)
     auto plot = area.reduced (12.0f, 12.0f);
     drawBackground (g, area, plot, 4);
 
-    if (view.table == nullptr && ! view.vco)
+    if (view.table == nullptr && ! view.vco && ! view.pd)
     {
         g.setColour (theme::textMuted);
         g.setFont (theme::font (12.0f, true));
@@ -779,6 +797,8 @@ void SlotPreview::paintContent (juce::Graphics& g)
     {
         if (view.vco)
             return vco64::valueAt (view.vcoSet, t + extra, view.vcoWidth, view.displayHz());
+        if (view.pd)
+            return (float) pd::displayValue (view.pdSet, t + extra, view.pdWarp);
         double ph = t + (double) view.phase + extra;
         return ui::sampleSlot (table, idx, ph - std::floor (ph), view.pulseWidth, view.analog, view.displayHz(), view.warp.active() ? &view.warp : nullptr) * view.displayScale();
     };

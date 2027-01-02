@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<ModerPatch name="Crystal Ladder" category="Bells" version="1">
+  <Description>Osc 1: a four-op FM bell on inharmonic ratios (1, 3.5, 7.1, 11.3); Osc 2: the crystal wavetable. Shimmer climbs two octaves. Wheel: more crystal.</Description>
+  <MODER osc2_s1_wavetable_path="@presets/Wavetables/Moder/Evolving/Crystal.wav"
+         mod1_dst="osc2_s1_level" mod2_dst="osc2_s1_index" patch_name="Crystal Ladder"
+         patch_category="Bells">
+    <PARAM id="env1_attack" value="0.4999997019767761"/>
+    <PARAM id="env1_decay" value="3500.000244140625"/>
+    <PARAM id="env1_release" value="2500.0"/>
+    <PARAM id="env1_sustain" value="0.0"/>
+    <PARAM id="mod1_amt" value="0.3999999761581421"/>
+    <PARAM id="mod1_src" value="9.0"/>
+    <PARAM id="mod2_amt" value="0.3999999761581421"/>
+    <PARAM id="mod2_src" value="9.0"/>
+    <PARAM id="osc1_s1_fm_feedback" value="0.0"/>
+    <PARAM id="osc1_s1_send1" value="1.0"/>
+    <PARAM id="osc1_s1_type" value="6.0"/>
+    <PARAM id="osc1_s2_send1" value="1.0"/>
+    <PARAM id="osc1_s3_send1" value="1.0"/>
+    <PARAM id="osc1_s4_send1" value="1.0"/>
+    <PARAM id="osc1_s5_send1" value="1.0"/>
+    <PARAM id="osc2_s1_index" value="0.300000011920929"/>
+    <PARAM id="osc2_s1_level" value="0.300000011920929"/>
+    <PARAM id="osc2_s1_send1" value="1.0"/>
+    <PARAM id="osc2_s1_type" value="3.0"/>
+    <PARAM id="osc2_s2_send1" value="1.0"/>
+    <PARAM id="osc2_s3_send1" value="1.0"/>
+    <PARAM id="osc2_s4_send1" value="1.0"/>
+    <PARAM id="osc2_s5_send1" value="1.0"/>
+    <PARAM id="voice_lane1_volume" value="0.3630000054836273"/>
+    <PARAM id="voice_lane2_volume" value="0.1809999942779541"/>
+    <PARAM id="voice_lane3_volume" value="0.1809999942779541"/>
+    <PARAM id="voice_lane4_volume" value="0.1809999942779541"/>
+    <BUSFX>
+      <SLOT pool="0" bus="3" order="0" type="12.0" on="1.0" mode="0.0" mix="0.300000011920929"
+            p1="0.551240086555481" p2="0.4000000059604645" p3="0.75" p4="1.0"
+            p5="0.550000011920929" p6="0.0" p7="0.0" p8="0.0" p9="0.0" p10="0.0"
+            p11="0.0"/>
+    </BUSFX>
+    <FM>
+      <SLOT r1_2="1.0" r1_4="0.4000000059604645" r2_3="0.6000000238418579"
+            fmop1_decay="3000.00048828125" fmop1_sustain="0.0" fmop1_release="2500.0"
+            fmop2_coarse="3.0" fmop2_fine="0.1700000017881393" fmop2_level="0.449999988079071"
+            fmop2_velocity="0.5" fmop2_decay="1499.999877929688" fmop2_sustain="0.0"
+            fmop2_release="1200.000244140625" fmop3_coarse="7.0" fmop3_fine="0.009999999776482582"
+            fmop3_detune="3.000000715255737" fmop3_level="0.300000011920929"
+            fmop3_decay="799.999755859375" fmop3_sustain="0.0" fmop3_release="799.999755859375"
+            fmop4_coarse="11.0" fmop4_fine="0.02999999932944775" fmop4_level="0.2000000029802322"
+            fmop4_decay="400.0" fmop4_sustain="0.0" fmop4_release="400.0"
+            fmop5_level="0.0" fmop6_level="0.0" key="0"/>
+    </FM>
+  </MODER>
+</ModerPatch>

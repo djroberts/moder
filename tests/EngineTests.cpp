@@ -4770,6 +4770,40 @@ void testFilterImpulseResponse() {
     }
 }
 
+// Cutoff modulation (a snappy envelope opening a closed filter) follows within the block; only knob
+// moves glide. A 5 kHz sine through an LP24 at 20 Hz, opened 10 octaves after the first block.
+void testFilterModulationIsFast() {
+    std::puts("filter: modulation bypasses the knob glide");
+    constexpr double rate = 48000.0;
+    constexpr int block = 32, n = 48 * 12;
+    auto run = [&](bool viaMod) {
+        moder::FilterSlot f;
+        f.prepare(rate);
+        moder::FilterSettings s;
+        s.type = moder::FilterLp24;
+        s.cutoff = 20.0f;
+        std::vector<float> x(n);
+        for (int i = 0; i < n; ++i)
+            x[static_cast<size_t>(i)] = static_cast<float>(std::sin(2.0 * M_PI * 5000.0 * i / rate));
+        for (int at = 0; at < n; at += block) {
+            if (at > 0) {
+                if (viaMod)
+                    s.cutoffModOct = 10.0f;
+                else
+                    s.cutoff = 20000.0f;
+            }
+            f.process(s, x.data() + at, nullptr, block, 60.0f);
+        }
+        double sum = 0.0; // 2..12 ms
+        for (int i = 96; i < n; ++i)
+            sum += static_cast<double>(x[static_cast<size_t>(i)]) * x[static_cast<size_t>(i)];
+        return std::sqrt(2.0 * sum / (n - 96)); // 1 = the sine at full level
+    };
+    const double mod = run(true), knob = run(false);
+    CHECK(mod > 0.85, "modulated cutoff opened slowly: level %f over 2..12 ms\n", mod);
+    CHECK(knob < 0.5, "knob moves should still glide: level %f over 2..12 ms\n", knob);
+}
+
 void testPhysical() {
     std::puts("physical: tuning, odd harmonics, decay, held exciters, stability, slot integration");
     using moder::PhysExciter;
@@ -4985,13 +5019,147 @@ void testPhysical() {
     }
 }
 
+void testPhaseDist() {
+    std::puts("Phase distortion slot");
+    namespace pd = moder::pd;
+    // No warp: every non-resonant wave is the plain cosine
+    for (int w = 0; w < 5; ++w) {
+        double err = 0.0;
+        for (int i = 0; i < 64; ++i) {
+            const double x = i / 64.0;
+            err = std::max(err, std::abs(pd::sample(w, x, 0.0) - std::cos(pd::kTwoPi * x)));
+        }
+        CHECK(err < 1e-9, "wave %d at DCW 0 is a cosine (err %.2e)", w, err);
+    }
+    for (int w : {0, 1, 2, 3, 4, 5, 6, 7}) // continuous across the cycle reset (the resonant windows included)
+        CHECK(std::abs(pd::sample(w, 0.0, 0.8) - pd::sample(w, 0.999999, 0.8)) < 0.02, "wave %d wraps (%.3f / %.3f)", w,
+              pd::sample(w, 0.0, 0.8), pd::sample(w, 0.999999, 0.8));
+
+    // Envelope: rises to step 0, holds at the sustain step, released goes on to the end
+    moder::PdEnvelope e;
+    e.rate = {99, 99, 99, 0, 0, 0, 0, 0};
+    e.level = {99, 50, 0, 0, 0, 0, 0, 0};
+    e.sustain = 1;
+    e.end = 2;
+    pd::EnvState es;
+    es.start(false);
+    double v = es.advance(e, 0.5, 1.0);
+    CHECK(std::abs(v - 50.0) < 1e-6, "env holds at the sustain level (%.2f)", v);
+    v = es.advance(e, 2.0, 1.0);
+    CHECK(std::abs(v - 50.0) < 1e-6 && !es.finished(), "env still held");
+    es.release(e);
+    v = es.advance(e, 0.5, 1.0);
+    CHECK(v < 1e-6 && es.finished(), "env released to the end (%.2f)", v);
+    { // released before the sustain: skips to the step after it
+        pd::EnvState early;
+        early.start(false);
+        e.rate[0] = 0; // slow attack
+        early.advance(e, 0.1, 1.0);
+        early.release(e);
+        CHECK(early.step == 2, "early release goes to the step after the sustain (%d)", early.step);
+    }
+
+    const double fs = 48000.0, hz = 220.0;
+    const int n = 1 << 14;
+    const auto* sine = &moder::builtinWavetable(moder::Waveform::Sine);
+    auto voice = [](int wave, int dcw) {
+        moder::PdSettings s = moder::PdSettings::init();
+        auto& l = s.lines[0];
+        l.wave1 = wave;
+        l.dcw.rate = {99, 0, 0, 0, 0, 0, 0, 0};
+        l.dcw.level = {static_cast<std::uint8_t>(dcw), 0, 0, 0, 0, 0, 0, 0};
+        l.dcw.sustain = 0;
+        l.dcw.end = 1;
+        return s;
+    };
+    auto play = [&](const moder::PdSettings& ps, float warp = 0.0f) {
+        moder::SlotRamps slots{};
+        auto& r = slots[0];
+        r.table = sine;
+        r.pd = &ps;
+        r.pdWarp = warp;
+        r.levelStart = r.levelEnd = 1.0f;
+        return renderStereo(slots, fs, hz, n);
+    };
+    const size_t settle = 8192;
+    const auto sineOut = play(voice(0, 0)), sawOut = play(voice(0, 99));
+    const double s1 = partialAmp(sineOut.l, fs, hz, settle), s2 = partialAmp(sineOut.l, fs, 2.0 * hz, settle, hz);
+    const double w1 = partialAmp(sawOut.l, fs, hz, settle), w2 = partialAmp(sawOut.l, fs, 2.0 * hz, settle, hz);
+    CHECK(s1 > 0.3 && s2 < 0.01 * s1, "DCW 0: a sine (1st %.3f, 2nd %.4f)", s1, s2);
+    CHECK(w2 > 0.25 * w1, "DCW 99 saw: harmonics (1st %.3f, 2nd %.3f)", w1, w2);
+    const auto warped = play(voice(0, 0), 1.0f);
+    CHECK(partialAmp(warped.l, fs, 2.0 * hz, settle, hz) > 0.25 * w1, "the Warp offset adds to the DCW");
+    { // resonant: energy moves up to the resonance as the DCW rises
+        const auto lo = play(voice(5, 0)), hi = play(voice(5, 99));
+        const double lo8 = partialAmp(lo.l, fs, 8.0 * hz, settle, hz), hi8 = partialAmp(hi.l, fs, 8.0 * hz, settle, hz);
+        CHECK(hi8 > 4.0 * lo8 + 0.01, "reso: the 8th partial grows with the DCW (%.4f -> %.4f)", lo8, hi8);
+    }
+    { // 1+1' with a detune: a second, detuned line
+        auto two = voice(0, 0);
+        two.lineMode = moder::kPdLine11;
+        two.detuneNote = 7;
+        const auto t = play(two);
+        const double fifth = partialAmp(t.l, fs, hz * std::exp2(7.0 / 12.0), settle, hz * 0.5);
+        CHECK(fifth > 0.2, "1+1': the detuned line sounds a fifth up (%.3f)", fifth);
+        CHECK(std::abs(moder::pd::detuneSemis(two) - 7.0) < 1e-9, "detune semis");
+    }
+    { // alternating waves: the second wave on every other cycle (a sub-octave appears)
+        auto alt = voice(0, 99);
+        alt.lines[0].wave2 = 1;
+        const auto a = play(alt);
+        CHECK(partialAmp(a.l, fs, 0.5 * hz, settle, hz * 0.25) > 0.02, "wave 1 + wave 2 alternate: a sub-harmonic");
+    }
+
+    // Sysex: a tone dump with known values decodes
+    {
+        std::array<std::uint8_t, 128> b{};
+        b[0] = 0x03 | (1 << 2);                          // line 1+2', octave +1
+        b[3] = 12 + 5;                                   // detune 1 octave 5 notes
+        b[4] = 0x20;                                     // vibrato saw down
+        b[5] = 10; b[8] = 40; b[11] = 30;                // delay, rate, depth
+        b[14] = static_cast<std::uint8_t>((6 << 5) | (1 << 2) | 0x02); // reso + square (second wave on)
+        b[15] = static_cast<std::uint8_t>((2 << 6) | 0x20);            // reso 2 window, ring on
+        b[16] = 3; b[18] = 7;                            // key follow DCA 3, DCW 7
+        b[20] = 3;                                       // DCA end step 3
+        b[21] = 119; b[22] = static_cast<std::uint8_t>(99 + 28); // DCA step 1: rate 99, level 99
+        b[23] = 60;  b[24] = static_cast<std::uint8_t>(0x80 | (50 + 28)); // step 2: sustain, level 50
+        b[71] = static_cast<std::uint8_t>(5 << 5);       // line 2: saw-pulse
+        std::vector<std::uint8_t> msg{0xF0, 0x44, 0x00, 0x00, 0x70, 0x20, 0x60};
+        for (auto x : b) {
+            msg.push_back(x & 0x0F);
+            msg.push_back(x >> 4);
+        }
+        msg.push_back(0xF7);
+        std::vector<std::uint8_t> file{0x00, 0x12}; // junk first, then the dump twice (a bank)
+        file.insert(file.end(), msg.begin(), msg.end());
+        file.insert(file.end(), msg.begin(), msg.end());
+        const auto vs = pd::parseSysex(file.data(), file.size());
+        CHECK(vs.size() == 2, "sysex: two voices (%zu)", vs.size());
+        if (!vs.empty()) {
+            const auto& t = vs[0].settings;
+            CHECK(t.lineMode == moder::kPdLine12 && t.octave == 1, "sysex: line mode / octave");
+            CHECK(t.detuneOctave == 1 && t.detuneNote == 5 && !t.detuneDown, "sysex: detune");
+            CHECK(t.vibWave == 2 && t.vibDelay == 10 && t.vibRate == 40 && t.vibDepth == 30, "sysex: vibrato");
+            CHECK(t.lines[0].wave1 == 6 && t.lines[0].wave2 == 1 && t.ring && !t.noise, "sysex: waves %d / %d, ring", t.lines[0].wave1, t.lines[0].wave2);
+            CHECK(t.lines[0].dcaKeyFollow == 3 && t.lines[0].dcwKeyFollow == 7, "sysex: key follow");
+            CHECK(t.lines[0].dca.end == 3 && t.lines[0].dca.sustain == 1 && t.lines[0].dca.rate[0] == 99 && t.lines[0].dca.level[0] == 99
+                      && t.lines[0].dca.level[1] == 50,
+                  "sysex: DCA envelope");
+            CHECK(t.lines[1].wave1 == 4 && t.lines[1].wave2 == moder::kPdWaveNone, "sysex: line 2 wave");
+            CHECK(vs[0].program == 0x60, "sysex: program byte");
+        }
+    }
+}
+
 int main() {
     testFilterImpulseResponse();
+    testFilterModulationIsFast();
     testGranular();
     testWaveChain();
     testMultisample();
     testFm();
     testVco64();
+    testPhaseDist();
     testDx7();
     testFmImport();
     testFmChip();

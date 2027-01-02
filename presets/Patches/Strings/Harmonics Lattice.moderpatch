@@ -1,0 +1,102 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<ModerPatch name="Harmonics Lattice" category="Strings" version="1">
+  <Description>Osc 1: string harmonics; Osc 2: the glass-bow wavetable an octave up, scanned slowly; shimmer above. Flageolet heaven. Wheel: more glass.</Description>
+  <MODER osc1_s1_multisample_path="@presets/Multisamples/Strings/Harmonics.sfz"
+         osc2_s1_wavetable_path="@presets/Wavetables/Moder/Acoustic/GlassBow.wav"
+         mod1_dst="osc2_s1_index" mod2_dst="osc2_s1_level" mod3_dst="osc2_s1_index"
+         patch_name="Harmonics Lattice" patch_category="Strings">
+    <PARAM id="env1_attack" value="400.0"/>
+    <PARAM id="env1_decay" value="999.9999389648438"/>
+    <PARAM id="env1_release" value="1999.999755859375"/>
+    <PARAM id="env1_sustain" value="1.0"/>
+    <PARAM id="lfo1_rate" value="0.09999999403953552"/>
+    <PARAM id="mod1_amt" value="0.2999999523162842"/>
+    <PARAM id="mod1_bipolar" value="1.0"/>
+    <PARAM id="mod1_src" value="4.0"/>
+    <PARAM id="mod2_amt" value="0.2999999523162842"/>
+    <PARAM id="mod2_src" value="9.0"/>
+    <PARAM id="mod3_amt" value="0.2000000476837158"/>
+    <PARAM id="mod3_src" value="7.0"/>
+    <PARAM id="osc1_s1_send1" value="1.0"/>
+    <PARAM id="osc1_s1_type" value="7.0"/>
+    <PARAM id="osc1_s2_send1" value="1.0"/>
+    <PARAM id="osc1_s3_send1" value="1.0"/>
+    <PARAM id="osc1_s4_send1" value="1.0"/>
+    <PARAM id="osc1_s5_send1" value="1.0"/>
+    <PARAM id="osc2_octave" value="1.0"/>
+    <PARAM id="osc2_s1_detune" value="8.0"/>
+    <PARAM id="osc2_s1_index" value="0.2000000029802322"/>
+    <PARAM id="osc2_s1_level" value="0.2000000029802322"/>
+    <PARAM id="osc2_s1_send1" value="1.0"/>
+    <PARAM id="osc2_s1_type" value="3.0"/>
+    <PARAM id="osc2_s1_unison" value="3.0"/>
+    <PARAM id="osc2_s2_send1" value="1.0"/>
+    <PARAM id="osc2_s3_send1" value="1.0"/>
+    <PARAM id="osc2_s4_send1" value="1.0"/>
+    <PARAM id="osc2_s5_send1" value="1.0"/>
+    <PARAM id="voice_lane1_volume" value="0.4830000102519989"/>
+    <PARAM id="voice_lane2_volume" value="0.2409999966621399"/>
+    <PARAM id="voice_lane3_volume" value="0.2409999966621399"/>
+    <PARAM id="voice_lane4_volume" value="0.2409999966621399"/>
+    <ZONEMAP slot="0" name="Harmonics" warnings="">
+      <SAMPLE path="@presets/Multisamples/Strings/Harmonics_S1.flac" start="0"
+              end="408033" loop="2" loopStart="120000" loopEnd="408033" crossfade="0.0"/>
+      <SAMPLE path="@presets/Multisamples/Strings/Harmonics_S2.flac" start="0"
+              end="408019" loop="2" loopStart="120000" loopEnd="408019" crossfade="0.0"/>
+      <SAMPLE path="@presets/Multisamples/Strings/Harmonics_S3.flac" start="0"
+              end="408044" loop="2" loopStart="120000" loopEnd="408044" crossfade="0.0"/>
+      <SAMPLE path="@presets/Multisamples/Strings/Harmonics_S4.flac" start="0"
+              end="408033" loop="2" loopStart="120000" loopEnd="408033" crossfade="0.0"/>
+      <SAMPLE path="@presets/Multisamples/Strings/Harmonics_S5.flac" start="0"
+              end="408019" loop="2" loopStart="120000" loopEnd="408019" crossfade="0.0"/>
+      <SAMPLE path="@presets/Multisamples/Strings/Harmonics_S6.flac" start="0"
+              end="408044" loop="2" loopStart="120000" loopEnd="408044" crossfade="0.0"/>
+      <SAMPLE path="@presets/Multisamples/Strings/Harmonics_S7.flac" start="0"
+              end="408033" loop="2" loopStart="120000" loopEnd="408033" crossfade="0.0"/>
+      <SAMPLE path="@presets/Multisamples/Strings/Harmonics_S8.flac" start="0"
+              end="408019" loop="2" loopStart="120000" loopEnd="408019" crossfade="0.0"/>
+      <SAMPLE path="@presets/Multisamples/Strings/Harmonics_S9.flac" start="0"
+              end="407998" loop="2" loopStart="120000" loopEnd="407998" crossfade="0.0"/>
+      <SAMPLE path="@presets/Multisamples/Strings/Harmonics_S10.flac" start="0"
+              end="407997" loop="2" loopStart="120000" loopEnd="407997" crossfade="0.0"/>
+      <SAMPLE path="@presets/Multisamples/Strings/Harmonics_S11.flac" start="0"
+              end="407990" loop="2" loopStart="120000" loopEnd="407990" crossfade="0.0"/>
+      <SAMPLE path="@presets/Multisamples/Strings/Harmonics_S12.flac" start="0"
+              end="407998" loop="2" loopStart="120000" loopEnd="407998" crossfade="0.0"/>
+      <SAMPLE path="@presets/Multisamples/Strings/Harmonics_S13.flac" start="0"
+              end="407997" loop="2" loopStart="120000" loopEnd="407997" crossfade="0.0"/>
+      <ZONE sample="0" keyLo="0" keyHi="53" velLo="1" velHi="127" root="52"
+            keyTrack="1.0" tune="0.0" gain="0.0" pan="0.0" velTrack="0.0"/>
+      <ZONE sample="1" keyLo="54" keyHi="57" velLo="1" velHi="127" root="56"
+            keyTrack="1.0" tune="0.0" gain="0.0" pan="0.0" velTrack="0.0"/>
+      <ZONE sample="2" keyLo="58" keyHi="61" velLo="1" velHi="127" root="60"
+            keyTrack="1.0" tune="0.0" gain="0.0" pan="0.0" velTrack="0.0"/>
+      <ZONE sample="3" keyLo="62" keyHi="65" velLo="1" velHi="127" root="64"
+            keyTrack="1.0" tune="0.0" gain="0.0" pan="0.0" velTrack="0.0"/>
+      <ZONE sample="4" keyLo="66" keyHi="69" velLo="1" velHi="127" root="68"
+            keyTrack="1.0" tune="0.0" gain="0.0" pan="0.0" velTrack="0.0"/>
+      <ZONE sample="5" keyLo="70" keyHi="73" velLo="1" velHi="127" root="72"
+            keyTrack="1.0" tune="0.0" gain="0.0" pan="0.0" velTrack="0.0"/>
+      <ZONE sample="6" keyLo="74" keyHi="77" velLo="1" velHi="127" root="76"
+            keyTrack="1.0" tune="0.0" gain="0.0" pan="0.0" velTrack="0.0"/>
+      <ZONE sample="7" keyLo="78" keyHi="81" velLo="1" velHi="127" root="80"
+            keyTrack="1.0" tune="0.0" gain="0.0" pan="0.0" velTrack="0.0"/>
+      <ZONE sample="8" keyLo="82" keyHi="85" velLo="1" velHi="127" root="84"
+            keyTrack="1.0" tune="0.0" gain="0.0" pan="0.0" velTrack="0.0"/>
+      <ZONE sample="9" keyLo="86" keyHi="89" velLo="1" velHi="127" root="88"
+            keyTrack="1.0" tune="0.0" gain="0.0" pan="0.0" velTrack="0.0"/>
+      <ZONE sample="10" keyLo="90" keyHi="93" velLo="1" velHi="127" root="92"
+            keyTrack="1.0" tune="0.0" gain="0.0" pan="0.0" velTrack="0.0"/>
+      <ZONE sample="11" keyLo="94" keyHi="97" velLo="1" velHi="127" root="96"
+            keyTrack="1.0" tune="0.0" gain="0.0" pan="0.0" velTrack="0.0"/>
+      <ZONE sample="12" keyLo="98" keyHi="127" velLo="1" velHi="127" root="100"
+            keyTrack="1.0" tune="0.0" gain="0.0" pan="0.0" velTrack="0.0"/>
+    </ZONEMAP>
+    <BUSFX>
+      <SLOT pool="0" bus="3" order="0" type="12.0" on="1.0" mode="0.0" mix="0.300000011920929"
+            p1="0.5791317820549011" p2="0.449999988079071" p3="0.75" p4="0.6458333134651184"
+            p5="0.5" p6="0.0" p7="0.0" p8="0.0" p9="0.0" p10="0.0" p11="0.0"/>
+    </BUSFX>
+  </MODER>
+</ModerPatch>

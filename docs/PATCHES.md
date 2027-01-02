@@ -13,7 +13,10 @@ name travels with the host session.
 
 Bass, Leads, Pads, Keys, Plucks, Bells, Strings, Brass, Arps, FX: eight each, plus 20 WaveChain blends spread over them, five physical strings in Plucks and five per category on the
 Analog / Metallic / Texture / Geometry wavetables and the generated single cycles, each layering two or more oscillators
-or slots of different types (155 in total). The first five are ordered from bread and
+or slots of different types, and five more per category of wilder layers (slot warps, chaotic tables, spectral lenses,
+odd arp modes), and a second set of 20 WaveChain blends, two per category (synced steps, per-step pan, pinned
+steps, loop ranges) — 225 in total — plus six on the phase distortion slot (Reso Thump, Phase Piano, Line Choir,
+Trap Sweep, Ring Glass, PD Section). The first five are ordered from bread and
 butter to wild (e.g. Bass: Round Sub, Juno Pluck Bass, Reese Tide, Acid Squelch, Vowel Monster); the last
 three layer two oscillators, mixing every slot type between them.
 Every patch has a description, velocity and the mod wheel do something musical, and all are
@@ -28,6 +31,7 @@ steps), then level-matched and saved. Edit the definitions there and regenerate:
 ```sh
 cmake --build build --target moder_patchgen moder_presets   # sources must be installed first
 rm -rf presets/Patches && build/tests/moder_patchgen presets/Patches
+build/tests/moder_patchgen /tmp/out "Ring Glass,PD Section"  # only these (name contains one of the parts)
 build/tests/moder_patchgen --list                          # every parameter id, range, default
 ```
 

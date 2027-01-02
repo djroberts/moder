@@ -76,6 +76,8 @@ juce::Point<float> ModSourceHandle::socketCentre() const
     const float h = (float) getHeight() * 0.5f;
     if (! compact)
         return { 11.0f, h };
+    if (leftAligned)
+        return { kCompactDot * 0.5f + 2.0f, h };
     return { ((float) getWidth() - compactGroupWidth (text, draggable)) * 0.5f + kCompactDot * 0.5f, h };
 }
 
@@ -90,13 +92,25 @@ void ModSourceHandle::paint (juce::Graphics& g)
         // One centred group: socket dot, text, grip. The hover pill hugs the group (with padding).
         const auto font = compactFont();
         const float dotD = kCompactDot, gap = kCompactGap, gripW = kCompactGrip;
-        const float textW = juce::GlyphArrangement::getStringWidth (font, text);
-        const float groupW = compactGroupWidth (text, draggable);
+        float textW = juce::GlyphArrangement::getStringWidth (font, text);
+        float groupW = compactGroupWidth (text, draggable);
         auto group = juce::Rectangle<float> (groupW, b.getHeight()).withCentre (b.getCentre());
+        if (leftAligned)
+        {
+            // From the left edge (the hover pill's padding included); long text is cut to the width
+            const float room = b.getWidth() - 2.0f;
+            if (groupW > room)
+            {
+                textW = juce::jmax (0.0f, textW - (groupW - room));
+                groupW = room;
+            }
+            group = juce::Rectangle<float> (2.0f, 0.0f, groupW, b.getHeight());
+        }
         if (hot)
         {
             g.setColour (accent.withAlpha (0.12f));
-            g.fillRoundedRectangle (group.expanded (7.0f, 0.0f).withSizeKeepingCentre (groupW + 14.0f, 20.0f), 10.0f);
+            const auto pill = group.expanded (7.0f, 0.0f).withSizeKeepingCentre (groupW + 14.0f, 20.0f);
+            g.fillRoundedRectangle (leftAligned ? pill.withX (0.0f).withWidth (groupW + 6.0f) : pill, 10.0f);
         }
         const auto dot = group.removeFromLeft (dotD).withSizeKeepingCentre (dotD, dotD);
         g.setColour (accent);
@@ -104,7 +118,7 @@ void ModSourceHandle::paint (juce::Graphics& g)
         group.removeFromLeft (gap);
         g.setColour (theme::textStrong);
         g.setFont (font);
-        g.drawText (text, group.removeFromLeft (textW + 1.0f), juce::Justification::centredLeft, false);
+        g.drawText (text, group.removeFromLeft (textW + 1.0f), juce::Justification::centredLeft, true);
         if (draggable)
         {
             group.removeFromLeft (gap - 1.0f);
@@ -149,9 +163,16 @@ void ModSourceHandle::paint (juce::Graphics& g)
             g.fillEllipse (grip.getX() + (float) x * 5.0f, grip.getY() + (float) y * 5.0f, 2.4f, 2.4f);
 }
 
+void ModSourceHandle::mouseDown (const juce::MouseEvent& e)
+{
+    menuGesture = e.mods.isPopupMenu() && onMenu != nullptr;
+    if (menuGesture)
+        onMenu();
+}
+
 void ModSourceHandle::mouseDrag (const juce::MouseEvent& e)
 {
-    if (! draggable || (! dragging && e.getDistanceFromDragStart() < 4))
+    if (menuGesture || ! draggable || (! dragging && e.getDistanceFromDragStart() < 4))
         return;
     dragging = true;
     if (onDrag) onDrag (source, e);
@@ -486,7 +507,7 @@ static bool slotDestApplies (ModerProcessor& processor, const params::ModDest& d
     const bool slotParam = p == P::SlotLevel || p == P::SlotPan || p == P::SlotIndex || p == P::SlotPhase || p == P::SlotWidth
                            || p == P::SlotDetune || p == P::SlotBlend || p == P::SlotSpread || p == P::SlotNoiseTone
                            || p == P::SlotFmAmount || p == P::SlotFmFeedback || p == P::SlotVcoRing || p == P::SlotVcoRingHz
-                           || (pi >= (int) P::SlotPhysDecay && pi <= (int) P::SlotPhysSpread)
+                           || (pi >= (int) P::SlotPhysDecay && pi <= (int) P::SlotPhysSpread) || p == P::SlotPdWarp
                            || (pi >= (int) P::SlotWarp1 && pi < (int) P::SlotWarp1 + moder::kNumWarpStages)
                            || (pi >= (int) P::SlotFmLevel1 && pi < (int) P::SlotFmLevel1 + params::kNumFmOps);
     if (! slotParam)
@@ -499,6 +520,9 @@ static bool slotDestApplies (ModerProcessor& processor, const params::ModDest& d
         return false;   // an unused slot has no sub-menu at all
     const bool noise = t == params::TypeNoise, fm = t == params::TypeFm, vco = t == params::TypeVco64;
     const bool phys = t == params::TypePhysical;
+    const bool pdSlot = t == params::TypePhaseDist;
+    if (p == P::SlotPdWarp)
+        return pdSlot;
     if (pi >= (int) P::SlotPhysDecay && pi <= (int) P::SlotPhysSpread)
     {
         if (! phys)
@@ -513,7 +537,7 @@ static bool slotDestApplies (ModerProcessor& processor, const params::ModDest& d
     const bool sampleLayout = t == params::TypeMultisample || t == params::TypeSpectral || t == params::TypeWaveChain || t == params::TypeGranular;
 
     if (pi >= (int) P::SlotWarp1 && pi < (int) P::SlotWarp1 + moder::kNumWarpStages)
-        return ! fm && ! vco && ! phys && ! sampleLayout
+        return ! fm && ! vco && ! phys && ! pdSlot && ! sampleLayout
                && juce::roundToInt (raw (params::warpModeId (key, pi - (int) P::SlotWarp1))) != 0;   // a stage that's off moves nothing
     if (pi >= (int) P::SlotFmLevel1 && pi < (int) P::SlotFmLevel1 + params::kNumFmOps)
         return fm;
@@ -521,13 +545,13 @@ static bool slotDestApplies (ModerProcessor& processor, const params::ModDest& d
     {
         case P::SlotLevel:
         case P::SlotPan:        return true;
-        case P::SlotPhase:      return ! noise && ! fm && ! vco && ! phys && ! sampleLayout;
+        case P::SlotPhase:      return ! noise && ! fm && ! vco && ! phys && ! pdSlot && ! sampleLayout;
         case P::SlotIndex:      return t == params::TypeWavetable || t == params::TypeSpectral || t == params::TypeWaveChain || t == params::TypeGranular
                                        || (t == params::TypeCustom && processor.customFrameCount (key) > 1);
         case P::SlotWidth:      return vco || (t == params::TypeBasic && juce::roundToInt (raw (params::keyId (key, "shape"))) == params::ShapePulse);
         case P::SlotDetune:
         case P::SlotBlend:
-        case P::SlotSpread:     return ! noise && ! vco && ! phys;   // the unison page (VCO64 has its own)
+        case P::SlotSpread:     return ! noise && ! vco && ! phys && ! pdSlot;   // the unison page (VCO64 has its own)
         case P::SlotNoiseTone:  return noise;
         case P::SlotFmAmount:
         case P::SlotFmFeedback: return fm;
@@ -706,7 +730,7 @@ ModRow::ModRow (ModerProcessor& p, int index)
       amount (*p.state().getParameter (params::modId (index, "amt")), theme::textMuted)
 {
     for (int i = 0; i < params::modSources.size(); ++i)
-        sourceBox.addItem (i == 0 ? juce::String::fromUTF8 ("\xe2\x80\x94") : params::modSources[i], i + 1);
+        sourceBox.addItem (i == 0 ? juce::String::fromUTF8 ("\xe2\x80\x94") : p.modSourceName (i), i + 1);
     sourceBox.onChange = [this] { sourceAttachment.setValueAsCompleteGesture ((float) (sourceBox.getSelectedId() - 1)); };
 
     destButton.setTooltip ("Destination (or drag a source title onto a knob)");
@@ -745,6 +769,18 @@ ModRow::ModRow (ModerProcessor& p, int index)
 
 void ModRow::refresh()
 {
+    // Renamed macros (the editor, a patch)
+    for (int m = 0; m < kNumMacros; ++m)
+    {
+        const int src = (int) macroModSource (m);
+        const auto name = processor.modSourceName (src);
+        if (sourceBox.getItemText (sourceBox.indexOfItemId (src + 1)) != name)
+        {
+            sourceBox.changeItemText (src + 1, name);
+            if (source == src)
+                sourceBox.setText (name, juce::dontSendNotification);
+        }
+    }
     if (const bool w = processor.modRouteWorks (slot); w != works)
     {
         works = w;
@@ -787,7 +823,7 @@ void ModRow::updateLook()
     const bool fixable = broken && processor.modSourceCanBeGlobal (source);
     if (broken)
     {
-        const auto srcName = params::modSources[juce::jlimit (0, params::modSources.size() - 1, source)];
+        const auto srcName = processor.modSourceName (source);
         const auto why = srcName + " runs per voice, but " + processor.modDestName (dest)
                        + " is global (one value for all voices): this route does nothing.";
         fix.setButtonText (fixable ? (modSourceLfo ((ModSource) source) >= 0 ? "GLOBAL?" : "FREE?") : "PER VOICE");

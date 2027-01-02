@@ -112,6 +112,7 @@ enum class ModParam : std::uint8_t {
     SlotVcoRing, SlotVcoRingHz, // VCO64 ring pitch: semitones above the note (Track) / Hz (Fixed)
     SlotPhysDecay, SlotPhysTone, SlotPhysPosition, SlotPhysMaterial, SlotPhysForce, // Physical macros (0..1)
     SlotPhysBody, SlotPhysTension, SlotPhysSpread, // (Physical: SlotPhysDecay..SlotPhysSpread)
+    SlotPdWarp, // phase distortion: offset added to every DCW (-1..1)
     // lane (a = path, b = lane)
     LaneVolume, LanePan,
     // insert (a = path, b = insert)
@@ -129,7 +130,7 @@ enum class ModParam : std::uint8_t {
     Count
 };
 
-inline bool isSlotParam(ModParam p) noexcept { return p >= ModParam::SlotLevel && p <= ModParam::SlotPhysSpread; }
+inline bool isSlotParam(ModParam p) noexcept { return p >= ModParam::SlotLevel && p <= ModParam::SlotPdWarp; }
 inline bool isOscParam(ModParam p) noexcept { return p >= ModParam::OscPitch && p <= ModParam::OscFine; }
 inline bool isPathParam(ModParam p) noexcept { return p >= ModParam::LaneVolume && p <= ModParam::FmSharp; } // lanes and inserts
 inline bool isLaneParam(ModParam p) noexcept { return p >= ModParam::LaneVolume && p <= ModParam::LanePan; }
@@ -195,6 +196,7 @@ inline ModScale modScale(ModParam p) noexcept {
     case ModParam::LanePan:
     case ModParam::BusPan:
     case ModParam::SlotNoiseTone:
+    case ModParam::SlotPdWarp:
     case ModParam::DistShape: return {-1.0f, 1.0f};
     case ModParam::SlotWidth: return {0.01f, 0.99f};
     case ModParam::SlotDetune: return {0.0f, 100.0f, K::Skew, 0.5f};

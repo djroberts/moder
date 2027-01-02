@@ -8,6 +8,8 @@
 #include "../plugin/src/ui/FmEditor.h"
 #include "../plugin/src/ui/FmPanel.h"
 #include "../plugin/src/ui/GranularEditor.h"
+#include "../plugin/src/ui/PdEditor.h"
+#include "../plugin/src/PdLibrary.h"
 #include "../plugin/src/ui/SculptEditor.h"
 #include "../plugin/src/ui/SpectralEditor.h"
 #include "../plugin/src/ui/TabBar.h"
@@ -166,6 +168,131 @@ juce::File makeCycleFolder() {
     return dir;
 }
 
+[[gnu::noinline]] static void testPdSlot() {
+    std::puts("phase distortion slot: plays in every line mode, the store travels with the patch, voice import fits the envelope");
+    auto mp = std::make_unique<ModerProcessor>();
+    auto& m = *mp;
+    m.setRateAndBufferSizeDetails(48000.0, kBlock);
+    m.prepareToPlay(48000.0, kBlock);
+    unityLanes(m);
+    const int key = params::slotKey(1, 0);
+    setParam(m, params::slotId(1, 0, "type"), params::TypePhaseDist);
+    for (int mode = 0; mode < moder::kNumPdLineModes; ++mode)
+        for (int wave : {0, 3, 5, 7}) {
+            auto v = moder::PdSettings::init();
+            v.lineMode = mode;
+            v.lines[0].wave1 = v.lines[1].wave1 = wave;
+            v.ring = mode == moder::kPdLine12;
+            v.noise = mode == moder::kPdLine11;
+            v.detuneNote = 7;
+            v.vibDepth = 30;
+            m.setPdSettings(key, v);
+            const float level = play(m, 24, 57);
+            CHECK(level > 0.01f && level < 4.0f, "line mode %s, %s plays (%.4f)", params::pdLineModes[mode].toRawUTF8(),
+                  params::pdWaves[wave].toRawUTF8(), level);
+        }
+    {
+        const moder::SlotView v = moder::readSlot(m, 0);
+        CHECK(v.pd && v.pdSet.lineMode == moder::kPdLine12 && v.sounding(), "the display sees the slot");
+    }
+    CHECK(params::findModDest(params::slotId(1, 0, "pd_warp")) != nullptr, "PD Warp is a mod destination");
+
+    // The store and the voice name travel with the patch; Init clears them
+    auto voice = moder::PdSettings::init();
+    voice.lineMode = moder::kPdLine12;
+    voice.detuneFine = 13;
+    voice.lines[1].wave2 = 6;
+    voice.lines[1].dca.rate = {80, 30, 20, 0, 0, 0, 0, 0};
+    voice.lines[1].dca.level = {99, 60, 0, 0, 0, 0, 0, 0};
+    voice.lines[1].dca.sustain = 1;
+    voice.lines[1].dca.end = 2;
+    m.loadPdVoice(key, voice, "Glass Reed", true);
+    CHECK(m.pdSettings(key) == voice, "settings round-trip through the store");
+    const int env = juce::roundToInt(m.state().getRawParameterValue(params::oscAmpEnvId(1))->load());
+    if (env >= 0 && env < params::kAmpEnvNone) {
+        const float release = m.state().getRawParameterValue(params::envId(env + 1, "release"))->load();
+        const double expected = 60.0 / moder::pd::segmentPerSecond(20) * 1000.0 * 1.1;
+        CHECK(std::abs(release - expected) < 0.05 * expected + 1.0, "amp release fitted to the DCA release (%.1f ms, expected %.1f)",
+              double(release), expected);
+        CHECK(m.state().getRawParameterValue(params::envId(env + 1, "sustain"))->load() > 0.99f, "amp sustain opened");
+    }
+    const auto patch = m.createPatchXml("PD", {});
+    m.loadInitPatch();
+    CHECK(m.pdSettings(key) == moder::PdSettings::init() && m.pdVoiceName(key).isEmpty(), "Init resets the voice");
+    CHECK(patch != nullptr && m.loadPatchXml(*patch), "patch loads");
+    CHECK(m.pdSettings(key) == voice && m.pdVoiceName(key) == "Glass Reed", "voice restored from the patch (%s)",
+          m.pdVoiceName(key).toRawUTF8());
+
+    // The library: a folder of .syx files (a bank of two in a sub-folder, a copy of one, junk) is indexed and deduplicated
+    {
+        auto dump = [](int wave, const char* name) {
+            std::array<std::uint8_t, 144> b{};
+            b[14] = static_cast<std::uint8_t>(wave << 5);
+            b[20] = 1;
+            b[21] = 119;
+            b[22] = 99 + 28;
+            for (int i = 0; i < 16 && name[i] != 0; ++i)
+                b[static_cast<size_t>(128 + i)] = static_cast<std::uint8_t>(name[i]);
+            juce::MemoryOutputStream m;
+            for (std::uint8_t x : {0xF0, 0x44, 0x00, 0x00, 0x70, 0x20, 0x60})
+                m.writeByte(static_cast<char>(x));
+            for (auto x : b) {
+                m.writeByte(static_cast<char>(x & 0x0F));
+                m.writeByte(static_cast<char>(x >> 4));
+            }
+            m.writeByte(static_cast<char>(0xF7));
+            return m.getMemoryBlock();
+        };
+        const auto root = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("moder_pd_library");
+        root.deleteRecursively();
+        root.getChildFile("Banks").createDirectory();
+        auto bank = dump(1, "SQUARE ONE");
+        bank.append(dump(2, "PULSE TWO").getData(), dump(2, "PULSE TWO").getSize());
+        root.getChildFile("Banks/Two.syx").replaceWithData(bank.getData(), bank.getSize());
+        const auto one = dump(1, "SQUARE ONE");
+        root.getChildFile("Copy.syx").replaceWithData(one.getData(), one.getSize());
+        root.getChildFile("Junk.syx").replaceWithText("not sysex");
+        const auto read = PdLibrary::readFile(root.getChildFile("Banks/Two.syx"), root);
+        CHECK(read.size() == 2 && read[0].name == "SQUARE ONE" && read[1].settings.lines[0].wave1 == 2 && read[1].folder == "Banks",
+              "library: a bank file reads (%d voices)", (int) read.size());
+        juce::SharedResourcePointer<PdLibrary> lib;
+        lib->setFolder(root);
+        for (int i = 0; i < 200 && lib->isScanning(); ++i)
+            juce::Thread::sleep(10);
+        juce::Thread::sleep(20);
+        const auto all = lib->voices();
+        CHECK(all->size() == 2 && lib->numDuplicates() == 1 && lib->numFiles() == 2, "library: %d voices, %d duplicates, %d files",
+              (int) all->size(), lib->numDuplicates(), lib->numFiles());
+        lib->setFolder({});
+        root.deleteRecursively();
+    }
+
+    // The editor and the slot card paint (PNGs with MODER_PD_SNAPSHOT / MODER_PD_CARD_SNAPSHOT)
+    auto write = [](const juce::Image& img, const char* env) {
+        if (const char* snap = std::getenv(env)) {
+            juce::File(snap).deleteFile();
+            juce::FileOutputStream os{juce::File(snap)};
+            juce::PNGImageFormat().writeImageToStream(img, os);
+        }
+    };
+    {
+        moder::PdEditorPanel panel(m, key);
+        panel.setSize(1700, 1040);
+        juce::Image img(juce::Image::RGB, 1700, 1040, true);
+        {
+            juce::Graphics g(img);
+            panel.paintEntireComponent(g, true);
+        }
+        write(img, "MODER_PD_SNAPSHOT");
+    }
+    {
+        std::unique_ptr<juce::AudioProcessorEditor> editor(m.createEditor());
+        CHECK(editor != nullptr, "editor with a PD slot");
+        if (editor != nullptr)
+            write(editor->createComponentSnapshot(editor->getLocalBounds(), true, 1.0f), "MODER_PD_CARD_SNAPSHOT");
+    }
+}
+
 int main() {
     juce::ScopedJuceInitialiser_GUI juce;
 
@@ -175,6 +302,7 @@ int main() {
     testSettings.deleteRecursively();
     testSettings.createDirectory();
     setenv("MODER_SETTINGS_DIR", testSettings.getFullPathName().toRawUTF8(), 1);
+
 
     const auto moderWt = juce::File(MODER_TEST_PRESETS_DIR).getChildFile("Wavetables/Moder");
     const auto cello = moderWt.getChildFile("Cycles/Cello.wav");
@@ -478,6 +606,7 @@ int main() {
     }
 
     testPhysicalSlot();
+    testPdSlot();
 
     std::puts("granular slot: an .sfz and a plain sample play as grains, settings survive the state, the editor draws");
     {
@@ -2175,6 +2304,26 @@ int main() {
         const auto init = s->createPatchXml("Init", {});
         CHECK(init->getChildByName("MODER")->getNumChildElements() == 0, "Init patch stores %d children",
               init->getChildByName("MODER")->getNumChildElements());
+
+        // Macro names: default "Macro N", travel with the patch, gone again on Init
+        const int macroSrc = static_cast<int>(moder::macroModSource(2));
+        CHECK(s->macroName(2) == "Macro 3" && !s->macroHasName(2) && s->modSourceName(macroSrc) == "Macro 3",
+              "default macro name %s", s->macroName(2).toRawUTF8());
+        s->setMacroName(2, "  Brightness ");
+        CHECK(s->macroName(2) == "Brightness" && s->modSourceName(macroSrc) == "Brightness" && s->macroHasName(2),
+              "renamed macro %s", s->modSourceName(macroSrc).toRawUTF8());
+        CHECK(s->modSourceName(1) == "Env 1", "other sources keep their names");
+        const auto named = s->createPatchXml("Named", {});
+        s->loadInitPatch();
+        CHECK(!s->macroHasName(2), "Init keeps a macro name");
+        CHECK(s->loadPatchXml(*named) && s->macroName(2) == "Brightness", "macro name not restored from the patch (%s)",
+              s->macroName(2).toRawUTF8());
+        s->setMacroName(2, "Macro 3");
+        CHECK(!s->macroHasName(2), "the default name is stored");
+        s->setMacroName(2, juce::String::repeatedString("x", 60));
+        CHECK(s->macroName(2).length() == params::kMacroNameMaxLength, "name not capped");
+        s->setMacroName(2, {});
+        CHECK(!s->macroHasName(2), "empty name kept");
     }
 
     if (failures == 0)

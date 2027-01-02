@@ -3,6 +3,7 @@
 // presets/ there), so the patches store them as "@presets/...".
 //
 //   moder_patchgen <out dir>          write the patches
+//   moder_patchgen <out dir> <a,b>    only the patches whose name contains a or b
 //   moder_patchgen --list             print every parameter id with its range and default
 //
 // See docs/PATCHES.md.
@@ -14,6 +15,7 @@
 
 #include <juce_events/juce_events.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -129,6 +131,12 @@ struct G {
                 die(juce::String("unknown granular field ") + f);
             p.setGranularValue(key(osc, s), field, v);
         }
+    }
+
+    // Phase distortion: the slot plays `v` (see moder::PdSettings)
+    void pd(int osc, int s, const moder::PdSettings& v) {
+        slot(osc, s, "Phase Dist");
+        p.setPdSettings(key(osc, s), v);
     }
 
     // FM: `routes` are {to, from, amount} with from = 6 for the output; ops 0..5 = OP1..OP6
@@ -269,6 +277,21 @@ struct G {
             ++i;
         }
         pending.push_back({k, Kind::WaveChain});
+    }
+    // One step field for every step of a chain, in step order (after waveChain())
+    void chainSteps(int osc, int s, int field, std::initializer_list<float> values) {
+        int i = 0;
+        for (float v : values)
+            p.setStepValue(key(osc, s), i++, field, v);
+    }
+    // Tempo-synced steps: each step lasts the given sixteenths
+    void chainSync(int osc, int s, std::initializer_list<float> sixteenths) {
+        p.setChainValue(key(osc, s), params::ChSync, 1.0f);
+        chainSteps(osc, s, params::StSixteenths, sixteenths);
+    }
+    void chainLoop(int osc, int s, int start, int end) {
+        p.setChainValue(key(osc, s), params::ChLoopStart, static_cast<float>(start));
+        p.setChainValue(key(osc, s), params::ChLoopEnd, static_cast<float>(end));
     }
 
     // Custom wave: frames of additive harmonics (amplitude of harmonic 1, 2, ...), each normalised to peak 1
@@ -497,6 +520,31 @@ void delay(G& g, int mode, float mix, float feedback = 0.35f, float division = 8
 void chorus(G& g, int mode = moderfx::ChorusI, float mix = 0.5f) { g.fx(kMain, moderfx::FxChorus, mode, mix, {1.0f}); }
 
 // The patches ----------------------------------------------------------------------------------------------------
+
+// A phase distortion envelope: up to 8 (rate, level) steps, the sustain step (-1 = none); the end is the last step.
+moder::PdEnvelope pdEnv(std::initializer_list<std::pair<int, int>> steps, int sustain) {
+    moder::PdEnvelope e;
+    int i = 0;
+    for (const auto& [r, l] : steps) {
+        e.rate[static_cast<size_t>(i)] = static_cast<std::uint8_t>(r);
+        e.level[static_cast<size_t>(i)] = static_cast<std::uint8_t>(l);
+        ++i;
+    }
+    e.end = std::max(0, i - 1);
+    e.sustain = sustain;
+    return e;
+}
+moder::PdLine pdLine(int wave1, int wave2, moder::PdEnvelope dco, moder::PdEnvelope dcw, moder::PdEnvelope dca, int dcwKf = 0, int dcaKf = 0) {
+    moder::PdLine l;
+    l.wave1 = wave1;
+    l.wave2 = wave2;
+    l.dco = dco;
+    l.dcw = dcw;
+    l.dca = dca;
+    l.dcwKeyFollow = dcwKf;
+    l.dcaKeyFollow = dcaKf;
+    return l;
+}
 
 std::vector<Def> patches() {
     using namespace moderfx;
@@ -2733,6 +2781,1246 @@ std::vector<Def> patches() {
                      reverb(g, ReverbSpring, 0.4f);
                      g.testSeconds = 2.5f;
                  }});
+
+    // GO WILD: five more per category, leaning on slot warps, chaotic wavetables, spectral lenses, odd arp modes
+    // and layered oscillators ---------------------------------------------------------------------------------
+    d.push_back({"Bass", "Fold Sub Quake", "Osc 1: a sine sub folded by a warp that Env 2 and velocity push open; Osc 2: brown-noise rumble. Squashed hard. Wheel: deeper fold.",
+                 [](G& g) {
+                     g.basic(1, 0, "Sine");
+                     g.sset(1, 0, "warp_mode", "Fold");
+                     g.sset(1, 0, "warp_amount", 0.1f);
+                     g.noise(2, 0, "Brown", 0.1f);
+                     g.oscLevel(2, 0.05f);
+                     g.set(params::oscId(1, "octave"), -1.0f);
+                     g.env(1, 1.0f, 700.0f, 0.85f, 150.0f);
+                     g.env(2, 0.5f, 300.0f, 0.15f, 150.0f);
+                     g.mod("Env 2", params::slotId(1, 0, "warp_amount"), 0.45f);
+                     g.mod("Velocity", params::slotId(1, 0, "warp_amount"), 0.2f);
+                     g.mod("Mod Wheel", params::slotId(1, 0, "warp_amount"), 0.4f);
+                     g.filter(kVoice, 0, "LP 24", 3500.0f, 0.1f);
+                     g.fx(kMain, FxSquash, 0, 0.5f, {0.6f, 0.4f, 0.6f, 1.0f, 0.5f, 0.6f, 0.5f, 0.4f, 0.5f, 0.5f, 0.5f});
+                     g.set(params::voiceMode, "Mono");
+                     g.set(params::glideTime, 40.0f);
+                     g.testNote = 36;
+                 }});
+    d.push_back({"Bass", "Bytebeat Bass", "Osc 1: the bytebeat wavetable stepped by Mod Seq 1 every sixteenth; Osc 2: a SID triangle sub. Through the 6581 filter. Wheel: wilder steps.",
+                 [](G& g) {
+                     g.wavetable(1, 0, "Moder/Digital/ByteBeat.wav", 0.1f);
+                     g.slot(2, 0, "SID");
+                     g.sset(2, 0, "vco64_wave", "Triangle");
+                     g.set(params::oscId(2, "octave"), -1.0f);
+                     g.oscLevel(2, 0.6f);
+                     g.set(params::oscId(1, "octave"), -1.0f);
+                     g.env(1, 0.5f, 400.0f, 0.75f, 120.0f);
+                     g.env(2, 0.5f, 220.0f, 0.1f, 120.0f);
+                     g.set(params::modSeqId(1, "division"), "1/16");
+                     g.modSteps(1, {0.0f, 0.5f, 0.15f, 0.8f, 0.3f, 0.0f, 0.65f, 0.4f});
+                     g.mod("Mod Seq 1", params::slotId(1, 0, "index"), 0.35f);
+                     g.mod("Mod Wheel", params::slotId(1, 0, "index"), 0.5f);
+                     subtractive(g, "6581 LP", 1400.0f, 0.4f, 0.35f);
+                     g.set(params::voiceMode, "Mono");
+                     g.testNote = 36;
+                     g.testSeconds = 2.0f;
+                 }});
+    d.push_back({"Bass", "Hoover Dive", "Osc 1: five super-detuned voices on the hoover wavetable, diving in pitch on every note (Env 3); Osc 2: a pulse sub. Mono with long glide. Wheel: slower dive.",
+                 [](G& g) {
+                     g.wavetable(1, 0, "Moder/Growl/Hoover.wav", 0.4f);
+                     g.unison(1, 0, 5, 25.0f, 1.0f, "Super");
+                     g.basic(2, 0, "Pulse", "Mini D");
+                     g.set(params::oscId(2, "octave"), -1.0f);
+                     g.oscLevel(2, 0.5f);
+                     g.oscLevel(1, 0.6f);
+                     g.set(params::oscId(1, "octave"), -1.0f);
+                     g.env(1, 2.0f, 600.0f, 0.9f, 200.0f);
+                     g.env(3, 0.0f, 180.0f, 0.0f, 100.0f);
+                     g.mod("Env 3", params::oscPitchId(1), 0.15f);
+                     g.mod("Mod Wheel", params::envId(3, "decay"), 0.4f);
+                     g.mod("Velocity", params::slotId(1, 0, "index"), 0.3f);
+                     subtractive(g, "MG LP 24", 2200.0f, 0.15f, 0.2f);
+                     g.set(params::voiceMode, "Mono");
+                     g.set(params::glideTime, 140.0f);
+                     g.testNote = 36;
+                 }});
+    d.push_back({"Bass", "Upright Rattle", "Osc 1: the upright bass; Osc 2: a physical plucked string on a rattling bridge an octave down. Slap-back room. Wheel: tighter strings.",
+                 [](G& g) {
+                     g.multisample(1, 0, "Bass/Upright.sfz");
+                     g.physical(2, 0, "Pluck", "String", 0.45f, 0.45f, 0.12f, 0.0f, 0.7f);
+                     g.physString(2, 0, "Rattle", 1, 0.6f, 0.2f);
+                     g.set(params::oscId(2, "octave"), -1.0f);
+                     g.oscLevel(2, 0.4f);
+                     g.env(1, 0.5f, 2500.0f, 0.4f, 200.0f);
+                     g.mod("Velocity", params::slotId(2, 0, "phys_force"), 0.3f);
+                     g.mod("Mod Wheel", params::slotId(2, 0, "phys_tension"), 0.5f);
+                     g.filter(kVoice, 0, "LP 12", 3000.0f, 0.0f);
+                     reverb(g, ReverbRoom, 0.12f);
+                     g.testNote = 36;
+                 }});
+    d.push_back({"Bass", "Lorenz Attractor", "Osc 1: the Lorenz-attractor wavetable, never the same twice (smooth random); Osc 2: a two-op FM sub; asymmetric drive. Wheel: faster chaos.",
+                 [](G& g) {
+                     g.wavetable(1, 0, "Moder/Misc/Lorenz.wav", 0.3f);
+                     g.fm(2, 0, {{0, 1.0f, 1.0f, 700.0f, 0.8f, 200.0f}, {1, 2.0f, 0.2f, 300.0f, 0.2f, 200.0f}}, {{{0.0f, 6.0f, 1.0f}}, {{0.0f, 1.0f, 1.0f}}});
+                     g.set(params::oscId(2, "octave"), -1.0f);
+                     g.oscLevel(2, 0.55f);
+                     g.set(params::oscId(1, "octave"), -1.0f);
+                     g.env(1, 1.0f, 500.0f, 0.85f, 150.0f);
+                     g.lfo(1, "Smooth Random", 1.2f);
+                     g.mod("LFO 1", params::slotId(1, 0, "index"), 0.5f, true);
+                     g.mod("Mod Wheel", params::lfoId(1, "rate"), 0.5f);
+                     g.dist(kVoice, 0, "Asym", 4.0f, 0.3f, -3.0f, 0.5f);
+                     subtractive(g, "SM LP", 1800.0f, 0.25f, 0.2f);
+                     g.set(params::voiceMode, "Mono");
+                     g.testNote = 36;
+                     g.testSeconds = 2.0f;
+                 }});
+
+    d.push_back({"Leads", "Talkbox Riot", "Osc 1: the talkbox lead; Osc 2: the talker growl wavetable; a formant filter chattering in eighths. Wheel: the mouth opens wider.",
+                 [](G& g) {
+                     g.multisample(1, 0, "Lead/TalkBox.sfz");
+                     g.wavetable(2, 0, "Moder/Growl/Talker.wav", 0.3f);
+                     g.oscLevel(2, 0.45f);
+                     g.env(1, 3.0f, 400.0f, 0.9f, 200.0f);
+                     g.lfo(1, "Triangle", 4.0f, "1/8");
+                     g.mod("LFO 1", params::slotId(2, 0, "index"), 0.4f, true);
+                     const int fm = g.insert(kVoice, 0, "Formant", {{"fm_vowel", 1.0f}, {"fm_sharp", 0.55f}, {"mix", 0.6f}});
+                     g.mod("LFO 1", G::fxDest(kVoice, fm, "fm_vowel"), 0.25f, true);
+                     g.mod("Mod Wheel", G::fxDest(kVoice, fm, "fm_vowel"), 0.5f);
+                     g.mod("Velocity", G::fxDest(kVoice, fm, "mix"), 0.2f);
+                     g.set(params::voiceMode, "Legato");
+                     g.set(params::glideTime, 40.0f);
+                     delay(g, DelayPingPong, 0.18f, 0.3f, 6.0f);
+                     g.testNote = 64;
+                 }});
+    d.push_back({"Leads", "Chebyshev Laser", "Osc 1: the Chebyshev wavetable with a Chebyshev warp on top, zapping up an octave on every note; Osc 2: the crush-sync table. Wheel: more harmonics.",
+                 [](G& g) {
+                     g.wavetable(1, 0, "Moder/Synthesis/Chebyshev.wav", 0.3f);
+                     g.sset(1, 0, "warp_mode", "Chebyshev");
+                     g.sset(1, 0, "warp_amount", 0.2f);
+                     g.wavetable(2, 0, "Moder/Hybrid/CrushSync.wav", 0.4f);
+                     g.oscLevel(2, 0.35f);
+                     g.env(1, 2.0f, 400.0f, 0.85f, 250.0f);
+                     g.env(3, 0.0f, 120.0f, 0.0f, 80.0f);
+                     g.mod("Env 3", params::oscPitchId(1), -0.25f);
+                     g.mod("Env 3", params::oscPitchId(2), -0.25f);
+                     g.mod("Mod Wheel", params::slotId(1, 0, "warp_amount"), 0.6f);
+                     g.mod("Velocity", params::slotId(1, 0, "index"), 0.3f);
+                     g.filter(kVoice, 0, "LP 12", 7000.0f, 0.1f);
+                     g.set(params::voiceMode, "Legato");
+                     g.set(params::glideTime, 25.0f);
+                     delay(g, DelayPingPong, 0.25f, 0.4f, 6.0f);
+                     reverb(g, ReverbPlate, 0.15f);
+                     g.testNote = 67;
+                 }});
+    d.push_back({"Leads", "Theremin Ghost", "Osc 1: the etherwave lead; Osc 2: a pure sine; glide on every note and a slow wide vibrato, deep in the cosmos. Aftertouch: brighter. Wheel: faster vibrato.",
+                 [](G& g) {
+                     g.multisample(1, 0, "Lead/Etherwave.sfz");
+                     g.basic(2, 0, "Sine");
+                     g.oscLevel(2, 0.5f);
+                     g.env(1, 60.0f, 400.0f, 1.0f, 600.0f);
+                     vibratoWheel(g, 1, 0.2f);
+                     g.mod("LFO 2", params::oscId(2, "fine"), 0.2f, true);
+                     g.mod("Mod Wheel", params::lfoId(2, "rate"), 0.15f);
+                     const int f = g.filter(kVoice, 0, "LP 12", 3500.0f, 0.1f);
+                     g.mod("Aftertouch", G::fxDest(kVoice, f, "cutoff"), 0.4f);
+                     g.mod("Velocity", G::fxDest(kVoice, f, "cutoff"), 0.15f);
+                     g.set(params::voiceMode, "Legato");
+                     g.set(params::glideTime, 280.0f);
+                     g.set("voice_glide_always", "on");
+                     g.fx(kMain, FxCosmos, 0, 0.35f, {0.55f, 0.3f, 0.15f, 0.5f, 0.6f});
+                     g.testNote = 72;
+                 }});
+    d.push_back({"Leads", "Bitflip Hero", "Osc 1: the bit-flip wavetable; Osc 2: a SID pulse running its own octave arpeggio. An 8-bit guitar hero. Wheel: more bits flip.",
+                 [](G& g) {
+                     g.wavetable(1, 0, "Moder/Digital/BitFlip.wav", 0.2f);
+                     g.slot(2, 0, "SID");
+                     g.sset(2, 0, "vco64_wave", "Pulse");
+                     g.sset(2, 0, "vco64_arp", "Up");
+                     g.sset(2, 0, "vco64_arp_speed", 0.6f);
+                     g.set(params::oscId(2, "octave"), 1.0f);
+                     g.oscLevel(2, 0.3f);
+                     g.env(1, 1.0f, 300.0f, 0.85f, 200.0f);
+                     g.mod("Mod Wheel", params::slotId(1, 0, "index"), 0.6f);
+                     g.mod("Velocity", params::slotId(1, 0, "index"), 0.2f);
+                     vibratoWheel(g, 1, 0.1f);
+                     subtractive(g, "8580 LP", 5000.0f, 0.2f, 0.0f);
+                     g.set(params::voiceMode, "Legato");
+                     g.set(params::glideTime, 20.0f);
+                     delay(g, DelayStereo, 0.2f, 0.3f, 6.0f);
+                     g.testNote = 67;
+                 }});
+    d.push_back({"Leads", "Mandelbrot Scream", "Osc 1: five voices on the Mandelbrot wavetable, zooming with an LFO; folded, then through a screaming flanger. Wheel: more flange.",
+                 [](G& g) {
+                     g.wavetable(1, 0, "Moder/Misc/Mandelbrot.wav", 0.2f);
+                     g.unison(1, 0, 5, 18.0f, 0.9f);
+                     g.basic(2, 0, "Saw", "Curtis 3340");
+                     g.set(params::oscId(2, "octave"), -1.0f);
+                     g.oscLevel(2, 0.35f);
+                     g.env(1, 2.0f, 400.0f, 0.85f, 250.0f);
+                     g.lfo(1, "Triangle", 0.35f);
+                     g.mod("LFO 1", params::slotId(1, 0, "index"), 0.45f, true);
+                     g.dist(kVoice, 0, "Fold", 5.0f, 0.3f, -6.0f, 0.5f);
+                     const int fl = g.insert(kVoice, 0, "Flanger", {{"fl_rate", 0.25f}, {"fl_depth", 0.7f}, {"fl_feedback", 0.75f}, {"mix", 0.2f}});
+                     g.mod("Mod Wheel", G::fxDest(kVoice, fl, "mix"), 0.5f);
+                     g.mod("Velocity", params::slotId(1, 0, "index"), 0.2f);
+                     g.filter(kVoice, 0, "LP 12", 6500.0f, 0.1f);
+                     g.set(params::voiceMode, "Legato");
+                     g.set(params::glideTime, 35.0f);
+                     reverb(g, ReverbPlate, 0.18f);
+                     g.testNote = 64;
+                 }});
+
+    d.push_back({"Pads", "Cathedral Breath", "Osc 1: the cathedral pad; Osc 2: a granular cloud of the humming choir. Into a shimmer an octave and a twelfth up. Wheel: more breath.",
+                 [](G& g) {
+                     g.multisample(1, 0, "Pads/Cathedral.sfz");
+                     g.granular(2, 0, "Multisamples/Voice/ChoirMmm.sfz", {{"size", 300.0f}, {"density", 8.0f}, {"spray", 0.5f}, {"pan_rand", 1.0f}, {"window", 5.0f}});
+                     g.oscLevel(2, 0.4f);
+                     g.env(1, 1200.0f, 1500.0f, 1.0f, 3500.0f);
+                     g.mod("Mod Wheel", params::slotId(2, 0, "level"), 0.5f);
+                     subtractive(g, "SM LP", 3500.0f, 0.1f, 0.0f);
+                     g.fx(kMain, FxShimmer, 0, 0.35f, {fxmap::expInv(9.0f, 0.5f, 60.0f), 0.45f, fxmap::shimmerSemisValue(12), fxmap::shimmerSemisValue(19), 0.5f});
+                     g.testSeconds = 3.0f;
+                 }});
+    d.push_back({"Pads", "Aurora Weave", "Osc 1: six voices on the aurora wavetable; Osc 2: the weave texture a fifth up; two slow LFOs braid them. Wide in the cosmos. Wheel: brighter weave.",
+                 [](G& g) {
+                     g.wavetable(1, 0, "Moder/Evolving/Aurora.wav", 0.0f);
+                     g.unison(1, 0, 6, 14.0f, 1.0f);
+                     g.wavetable(2, 0, "Moder/Texture/Weave.wav", 0.3f);
+                     g.set(params::oscId(2, "semi"), 7.0f);
+                     g.oscLevel(2, 0.35f);
+                     g.env(1, 1600.0f, 2000.0f, 1.0f, 3500.0f);
+                     g.lfo(1, "Sine", 0.07f);
+                     g.lfo(3, "Triangle", 0.11f);
+                     g.mod("LFO 1", params::slotId(1, 0, "index"), 0.9f);
+                     g.mod("LFO 3", params::slotId(2, 0, "index"), 0.3f, true);
+                     g.mod("Mod Wheel", params::slotId(2, 0, "index"), 0.4f);
+                     subtractive(g, "JP-6 LP", 4000.0f, 0.1f, 0.0f);
+                     g.fx(kMain, FxCosmos, 0, 0.4f, {0.65f, 0.5f, 0.1f, 0.6f, 0.6f});
+                     g.testSeconds = 3.5f;
+                 }});
+    d.push_back({"Pads", "Rossler Bloom", "Osc 1: the Rossler-attractor wavetable spiralling slowly; Osc 2: the fold-bloom pad smeared spectrally. Macro 1: longer smear. Wheel: faster spiral.",
+                 [](G& g) {
+                     g.wavetable(1, 0, "Moder/Misc/Rossler.wav", 0.2f);
+                     g.unison(1, 0, 4, 12.0f, 1.0f);
+                     g.spectral(2, 0, "Multisamples/Pads/FoldBloom.sfz", {{"play", 0.0f}, {"speed", 0.4f}, {"stereo", 1.0f}},
+                                {{"Smear", 0.0f, 1.0f, 0.0f, 1.0f, 0.7f, 0.5f}});
+                     g.oscLevel(2, 0.55f);
+                     g.oscLevel(1, 0.6f);
+                     g.env(1, 1500.0f, 1500.0f, 1.0f, 3000.0f);
+                     g.lfo(1, "Smooth Random", 0.1f);
+                     g.mod("LFO 1", params::slotId(1, 0, "index"), 0.7f);
+                     g.mod("Mod Wheel", params::lfoId(1, "rate"), 0.4f);
+                     g.mod("Macro 1", params::slotId(2, 0, "level"), 0.4f);
+                     subtractive(g, "LP 12", 4000.0f, 0.0f, 0.0f);
+                     reverb(g, ReverbVintageHall, 0.45f, 0.75f);
+                     g.testSeconds = 3.5f;
+                 }});
+    d.push_back({"Pads", "Rule 30 Rain", "Osc 1: the Rule 30 cellular-automaton wavetable, a new generation every half note; Osc 2: the rain loop; a comb warp drips through it. Wheel: heavier rain.",
+                 [](G& g) {
+                     g.wavetable(1, 0, "Moder/Misc/Rule30.wav", 0.2f);
+                     g.unison(1, 0, 3, 10.0f, 1.0f);
+                     g.sset(1, 0, "warp_mode", "Comb");
+                     g.sset(1, 0, "warp_amount", 0.25f);
+                     g.multisample(2, 0, "Fx/RainLoop.sfz");
+                     g.oscLevel(2, 0.25f);
+                     g.oscLevel(1, 0.7f);
+                     g.env(1, 900.0f, 1500.0f, 1.0f, 3000.0f);
+                     g.lfo(1, "S&H", 1.0f, "1/2");
+                     g.lset(1, "smooth", 0.6f);
+                     g.mod("LFO 1", params::slotId(1, 0, "index"), 0.4f, true);
+                     g.mod("Mod Wheel", params::slotId(2, 0, "level"), 0.5f);
+                     g.mod("Velocity", params::slotId(1, 0, "warp_amount"), 0.2f);
+                     subtractive(g, "SM LP", 3500.0f, 0.15f, 0.0f);
+                     delay(g, DelayTape, 0.2f, 0.4f, 8.0f);
+                     reverb(g, ReverbVintageHall, 0.4f, 0.7f);
+                     g.testSeconds = 3.0f;
+                 }});
+    d.push_back({"Pads", "Galaxy Choir", "Osc 1: the galaxy wavetable stacked octave + fifth; Osc 2: the women's choir. A shimmer climbing an octave and a twelfth. Wheel: more galaxy.",
+                 [](G& g) {
+                     g.wavetable(1, 0, "Moder/Evolving/Galaxy.wav", 0.2f);
+                     g.unison(1, 0, 3, 10.0f, 1.0f);
+                     g.sset(1, 0, "stack_on", "on");
+                     g.sset(1, 0, "stack_interval", "Oct + 5th");
+                     g.multisample(2, 0, "Voice/WomenChoirAah.sfz");
+                     g.oscLevel(1, 0.35f);
+                     g.env(1, 1100.0f, 1500.0f, 1.0f, 3000.0f);
+                     g.lfo(1, "Sine", 0.09f);
+                     g.mod("LFO 1", params::slotId(1, 0, "index"), 0.5f);
+                     g.mod("Mod Wheel", params::slotId(1, 0, "level"), 0.5f);
+                     subtractive(g, "LP 12", 5000.0f, 0.0f, 0.0f);
+                     g.fx(kMain, FxShimmer, 0, 0.3f, {fxmap::expInv(8.0f, 0.5f, 60.0f), 0.4f, fxmap::shimmerSemisValue(12), fxmap::shimmerSemisValue(19), 0.55f});
+                     g.testSeconds = 3.0f;
+                 }});
+
+    d.push_back({"Keys", "Felt Lullaby", "Osc 1: the felt piano; Osc 2: the lullaby wavetable softly underneath; wobbly tape echoes. A late-night upright. Wheel: more lullaby.",
+                 [](G& g) {
+                     g.multisample(1, 0, "Keys/FeltPiano.sfz");
+                     g.wavetable(2, 0, "Moder/Evolving/Lullaby.wav", 0.2f);
+                     g.oscLevel(2, 0.15f);
+                     g.env(1, 0.5f, 3500.0f, 0.3f, 800.0f);
+                     g.lfo(1, "Sine", 0.2f);
+                     g.mod("LFO 1", params::slotId(2, 0, "index"), 0.3f, true);
+                     g.mod("Mod Wheel", params::slotId(2, 0, "level"), 0.4f);
+                     const int f = g.filter(kVoice, 0, "LP 12", 4500.0f, 0.0f);
+                     g.mod("Velocity", G::fxDest(kVoice, f, "cutoff"), 0.25f);
+                     g.fx(kMain, FxDelay, DelayTape, 0.2f, {0.5f, 0.35f, 0.3f, fxmap::divisionValue(10), 0.4f});
+                     reverb(g, ReverbRoom, 0.25f);
+                     g.testSeconds = 2.0f;
+                 }});
+    d.push_back({"Keys", "Glitched Harpsichord", "Osc 1: the harpsichord; Osc 2: the stutter wavetable stepped by Mod Seq 1, gated in by velocity. Baroque, broken. Wheel: more glitch.",
+                 [](G& g) {
+                     g.multisample(1, 0, "Keys/Harpsichord.sfz");
+                     g.wavetable(2, 0, "Moder/Digital/Stutter.wav", 0.0f);
+                     g.sset(2, 0, "level", 0.15f);
+                     g.env(1, 0.5f, 2500.0f, 0.3f, 400.0f);
+                     g.set(params::modSeqId(1, "division"), "1/32");
+                     g.modSteps(1, {0.0f, 0.9f, 0.3f, 0.6f, 0.1f, 1.0f, 0.4f});
+                     g.mod("Mod Seq 1", params::slotId(2, 0, "index"), 0.8f);
+                     g.mod("Velocity", params::slotId(2, 0, "level"), 0.15f);
+                     g.mod("Mod Wheel", params::slotId(2, 0, "level"), 0.4f);
+                     g.filter(kVoice, 0, "LP 12", 9000.0f, 0.0f);
+                     delay(g, DelayPingPong, 0.15f, 0.3f, 6.0f);
+                     reverb(g, ReverbRoom, 0.2f);
+                     g.testSeconds = 2.0f;
+                 }});
+    d.push_back({"Keys", "Saloon Tape", "Osc 1: the honky-tonk; Osc 2: vinyl dust; tape wow on the pitch and a slapback tape echo. A dusty saloon on cassette. Wheel: more dust.",
+                 [](G& g) {
+                     g.multisample(1, 0, "Keys/HonkyTonk.sfz");
+                     g.noise(2, 0, "Dust", 0.4f);
+                     g.oscLevel(2, 0.03f);
+                     g.env(1, 0.5f, 3000.0f, 0.35f, 500.0f);
+                     g.lfo(1, "Smooth Random", 0.6f);
+                     g.mod("LFO 1", params::oscId(1, "fine"), 0.06f, true);
+                     g.mod("Mod Wheel", params::slotId(2, 0, "level"), 0.3f);
+                     g.filter(kVoice, 0, "HP 12", 120.0f, 0.0f);
+                     const int f = g.filter(kVoice, 0, "SP LP", 6000.0f, 0.0f);
+                     g.mod("Velocity", G::fxDest(kVoice, f, "cutoff"), 0.2f);
+                     g.fx(kMain, FxCompressor, CompPeak, 1.0f, {0.5f, 0.4f, 0.3f, 0.4f, 0.5f});
+                     g.fx(kMain, FxDelay, DelayTape, 0.2f, {fxmap::expInv(110.0f, 10.0f, 2000.0f), 0.15f, 0.4f, 0.0f, 0.2f});
+                     g.testSeconds = 2.0f;
+                 }});
+    d.push_back({"Keys", "Drawbar Overdrive", "Osc 1: the drawbar organ; Osc 2: the drawbar wavetable, pulled out by the wheel; overdriven and spun through a fast tremolo and chorus. Velocity: more drive.",
+                 [](G& g) {
+                     g.multisample(1, 0, "Keys/DrawbarOrgan.sfz");
+                     g.wavetable(2, 0, "Moder/Basic/Drawbars.wav", 0.2f);
+                     g.oscLevel(2, 0.4f);
+                     g.env(1, 3.0f, 100.0f, 1.0f, 80.0f);
+                     g.mod("Mod Wheel", params::slotId(2, 0, "index"), 0.7f);
+                     const int ds = g.dist(kVoice, 0, "Soft", 5.0f, 0.1f, -4.0f, 0.5f);
+                     g.mod("Velocity", G::fxDest(kVoice, ds, "dist_drive"), 0.2f);
+                     g.filter(kVoice, 0, "LP 12", 6000.0f, 0.0f);
+                     g.fx(kMain, FxTremolo, FxWaveSine, 0.35f, {fxmap::expInv(6.5f, 0.1f, 20.0f), 0.3f, 1.0f, 0.0f});
+                     chorus(g, ChorusI_II, 0.4f);
+                     reverb(g, ReverbRoom, 0.18f);
+                     g.testSeconds = 2.0f;
+                 }});
+    d.push_back({"Keys", "Kalimba EP", "Osc 1: the FM tine piano; Osc 2: the kalimba wavetable, plucked harder with velocity. Half thumb piano, half Rhodes, phased. Wheel: more kalimba.",
+                 [](G& g) {
+                     g.multisample(1, 0, "Keys/FMTine.sfz");
+                     g.wavetable(2, 0, "Moder/Acoustic/Kalimba.wav", 0.4f);
+                     g.oscLevel(2, 0.35f);
+                     g.env(1, 0.5f, 2500.0f, 0.35f, 500.0f);
+                     g.mod("Velocity", params::slotId(2, 0, "index"), 0.4f);
+                     g.mod("Mod Wheel", params::slotId(2, 0, "level"), 0.5f);
+                     g.filter(kVoice, 0, "LP 12", 8000.0f, 0.0f);
+                     g.fx(kMain, FxPhaser, 1, 0.3f, {0.25f, 0.5f, 0.3f, 0.6f});
+                     reverb(g, ReverbRoom, 0.2f);
+                     g.testSeconds = 2.0f;
+                 }});
+
+    d.push_back({"Plucks", "Sympathetic Buzz", "Osc 1: a physical string in two courses on a buzzing jawari bridge; Osc 2: the buzz-bridge wavetable; a harmonic resonator for the sympathetic strings. Wheel: more buzz.",
+                 [](G& g) {
+                     g.physical(1, 0, "Pluck", "String", 0.7f, 0.65f, 0.08f, 0.1f, 0.7f);
+                     g.physString(1, 0, "Buzz", 2, 0.4f, 0.25f, 0.2f);
+                     g.wavetable(2, 0, "Moder/Acoustic/BuzzBridge.wav", 0.3f);
+                     g.oscLevel(2, 0.25f);
+                     g.env(1, 0.5f, 4000.0f, 1.0f, 900.0f);
+                     g.env(2, 0.5f, 600.0f, 0.0f, 300.0f);
+                     g.mod("Env 2", params::slotId(2, 0, "level"), 0.4f);
+                     g.mod("Velocity", params::slotId(1, 0, "phys_force"), 0.3f);
+                     g.mod("Mod Wheel", params::slotId(2, 0, "index"), 0.6f);
+                     g.insert(kVoice, 0, "Resonator", {{"rs_mode", 0.0f}, {"rs_decay", 2000.0f}, {"rs_bright", 0.55f}, {"mix", 0.25f}});
+                     g.fx(kMain, FxCompressor, CompPeak, 1.0f, {0.45f, 0.45f, 0.2f, 0.45f, 0.5f});
+                     reverb(g, ReverbPlate, 0.2f);
+                     g.testNote = 62;
+                     g.testSeconds = 2.0f;
+                 }});
+    d.push_back({"Plucks", "Steel Pan Drops", "Osc 1: the steel-drum wavetable; Osc 2: a struck modal resonator. Dotted ping-pong echoes. Wheel: harder mallets.",
+                 [](G& g) {
+                     g.wavetable(1, 0, "Moder/Acoustic/SteelDrum.wav", 0.3f);
+                     g.physical(2, 0, "Strike", "Modal", 0.45f, 0.55f, 0.3f, 0.35f, 0.6f);
+                     g.oscLevel(2, 0.4f);
+                     g.env(1, 0.5f, 1200.0f, 0.0f, 500.0f);
+                     g.mod("Velocity", params::slotId(1, 0, "index"), 0.35f);
+                     g.mod("Mod Wheel", params::slotId(2, 0, "phys_force"), 0.4f);
+                     g.mod("Mod Wheel", params::slotId(1, 0, "index"), 0.3f);
+                     g.fx(kMain, FxDelay, DelayPingPong, 0.25f, {0.5f, 0.4f, 0.55f, fxmap::divisionValue(9), 0.0f});
+                     reverb(g, ReverbPlate, 0.18f);
+                     g.testNote = 67;
+                     g.testSeconds = 2.0f;
+                 }});
+    d.push_back({"Plucks", "Pizzicato Glitch", "Osc 1: string pizzicato; Osc 2: the downsample wavetable jumping at random each sixteenth; crushed a little. Wheel: more bits lost.",
+                 [](G& g) {
+                     g.multisample(1, 0, "Strings/Pizzicato.sfz");
+                     g.wavetable(2, 0, "Moder/Digital/Downsample.wav", 0.2f);
+                     g.oscLevel(2, 0.3f);
+                     g.env(1, 0.5f, 900.0f, 0.0f, 300.0f);
+                     g.lfo(1, "S&H", 4.0f, "1/16");
+                     g.mod("LFO 1", params::slotId(2, 0, "index"), 0.4f, true);
+                     g.mod("Mod Wheel", params::slotId(2, 0, "index"), 0.5f);
+                     g.mod("Velocity", params::slotId(2, 0, "level"), 0.2f);
+                     g.dist(kVoice, 0, "Crush", 4.0f, 0.3f, -2.0f, 0.25f);
+                     g.fx(kMain, FxCompressor, CompPeak, 1.0f, {0.5f, 0.4f, 0.2f, 0.4f, 0.4f});
+                     delay(g, DelayPingPong, 0.2f, 0.3f, 6.0f);
+                     reverb(g, ReverbRoom, 0.2f);
+                     g.testNote = 64;
+                 }});
+    d.push_back({"Plucks", "Marimba Fold", "Osc 1: the marimba wavetable, folded harder the harder you play; Osc 2: a struck bar. Wooden, then metallic. Wheel: more fold.",
+                 [](G& g) {
+                     g.wavetable(1, 0, "Moder/Acoustic/Marimba.wav", 0.3f);
+                     g.sset(1, 0, "warp_mode", "Fold");
+                     g.sset(1, 0, "warp_amount", 0.0f);
+                     g.physical(2, 0, "Strike", "Modal", 0.4f, 0.5f, 0.2f, 0.2f, 0.6f);
+                     g.oscLevel(2, 0.35f);
+                     g.env(1, 0.5f, 900.0f, 0.0f, 400.0f);
+                     g.mod("Velocity", params::slotId(1, 0, "warp_amount"), 0.4f);
+                     g.mod("Mod Wheel", params::slotId(1, 0, "warp_amount"), 0.4f);
+                     g.filter(kVoice, 0, "LP 12", 7000.0f, 0.0f);
+                     delay(g, DelayStereo, 0.15f, 0.3f, 6.0f);
+                     reverb(g, ReverbRoom, 0.2f);
+                     g.testNote = 64;
+                 }});
+    d.push_back({"Plucks", "Harp of Primes", "Osc 1: the prime-gaps wavetable; Osc 2: a physical string in three courses. A harp tuned by number theory into a shimmer. Wheel: further along the primes.",
+                 [](G& g) {
+                     g.wavetable(1, 0, "Moder/Misc/PrimeGaps.wav", 0.1f);
+                     g.physical(2, 0, "Pluck", "String", 0.6f, 0.6f, 0.15f, 0.0f, 0.6f);
+                     g.physString(2, 0, "Flat", 3, 0.5f, 0.1f, 0.4f);
+                     g.oscLevel(1, 0.6f);
+                     g.env(1, 0.5f, 1800.0f, 0.0f, 900.0f);
+                     g.env(2, 0.5f, 600.0f, 0.2f, 300.0f);
+                     g.mod("Mod Wheel", params::slotId(1, 0, "index"), 0.7f);
+                     subtractive(g, "LP 12", 4500.0f, 0.1f, 0.3f);
+                     g.fx(kMain, FxCompressor, CompPeak, 1.0f, {0.5f, 0.4f, 0.2f, 0.4f, 0.4f});
+                     g.fx(kMain, FxShimmer, 0, 0.25f, {fxmap::expInv(5.0f, 0.5f, 60.0f), 0.4f, fxmap::shimmerSemisValue(12), fxmap::shimmerSemisValue(7), 0.6f});
+                     g.testNote = 64;
+                     g.testSeconds = 2.0f;
+                 }});
+
+    d.push_back({"Bells", "Tubular Storm", "Osc 1: the tubular bells; Osc 2: the stiff-bar wavetable; Osc 3: metallic noise. Into a long cosmos tail. Wheel: more storm.",
+                 [](G& g) {
+                     g.multisample(1, 0, "Bells/TubularBell.sfz");
+                     g.wavetable(2, 0, "Moder/Metallic/StiffBar.wav", 0.3f);
+                     g.oscLevel(2, 0.35f);
+                     g.noise(3, 0, "Metallic", 0.5f);
+                     g.sset(3, 0, "level", 0.0f);
+                     g.env(1, 0.5f, 5000.0f, 0.0f, 3500.0f);
+                     g.mod("Mod Wheel", params::slotId(3, 0, "level"), 0.08f);
+                     g.mod("Mod Wheel", params::slotId(2, 0, "index"), 0.4f);
+                     g.mod("Velocity", params::slotId(2, 0, "index"), 0.3f);
+                     g.fx(kMain, FxCosmos, 0, 0.35f, {0.7f, 0.2f, 0.1f, 0.5f, 0.6f});
+                     g.testNote = 60;
+                     g.testSeconds = 3.0f;
+                 }});
+    d.push_back({"Bells", "Warped Music Box", "Osc 1: the music box; Osc 2: vinyl crackle; the pitch wobbling like a stretched tape, echoes on tape. Wheel: faster flutter.",
+                 [](G& g) {
+                     g.multisample(1, 0, "Bells/MusicBox.sfz");
+                     g.multisample(2, 0, "Fx/VinylCrackle.sfz");
+                     g.oscLevel(2, 0.1f);
+                     g.env(1, 0.5f, 3000.0f, 0.0f, 2000.0f);
+                     g.lfo(1, "Sine", 0.6f);
+                     g.mod("LFO 1", params::oscId(1, "fine"), 0.06f, true);
+                     g.lfo(3, "Smooth Random", 2.0f);
+                     g.mod("LFO 3", params::oscId(1, "fine"), 0.05f, true);
+                     const int f = g.filter(kVoice, 0, "SP LP", 5000.0f, 0.0f);
+                     g.mod("Velocity", G::fxDest(kVoice, f, "cutoff"), 0.2f);
+                     g.mod("Mod Wheel", params::lfoId(3, "rate"), 0.4f);
+                     g.fx(kMain, FxDelay, DelayTape, 0.25f, {0.5f, 0.4f, 0.3f, fxmap::divisionValue(8), 0.3f});
+                     reverb(g, ReverbRoom, 0.25f);
+                     g.testNote = 79;
+                     g.testSeconds = 2.5f;
+                 }});
+    d.push_back({"Bells", "Temple Shift", "Osc 1: the temple bell; Osc 2: the anvil wavetable; a frequency shifter pulls the partials out of tune. Wheel: further shifted.",
+                 [](G& g) {
+                     g.multisample(1, 0, "Bells/TempleBell.sfz");
+                     g.wavetable(2, 0, "Moder/Metallic/Anvil.wav", 0.2f);
+                     g.oscLevel(2, 0.3f);
+                     g.env(1, 0.5f, 4500.0f, 0.0f, 3000.0f);
+                     g.mod("Velocity", params::slotId(2, 0, "index"), 0.4f);
+                     const int ring = g.insert(kVoice, 0, "Ring", {{"ring_mode", 2.0f}, {"ring_track", 1.0f}, {"ring_hz", 7.0f}, {"mix", 0.3f}});
+                     g.mod("Mod Wheel", G::fxDest(kVoice, ring, "mix"), 0.5f);
+                     reverb(g, ReverbVintageHall, 0.4f, 0.7f);
+                     g.testNote = 60;
+                     g.testSeconds = 2.5f;
+                 }});
+    d.push_back({"Bells", "Crystal Ladder", "Osc 1: a four-op FM bell on inharmonic ratios (1, 3.5, 7.1, 11.3); Osc 2: the crystal wavetable. Shimmer climbs two octaves. Wheel: more crystal.",
+                 [](G& g) {
+                     g.fm(1, 0, {{0, 1.0f, 1.0f, 3000.0f, 0.0f, 2500.0f}, {1, 3.5f, 0.45f, 1500.0f, 0.0f, 1200.0f, 0.0f, 0.0f, 0.5f},
+                                 {2, 7.1f, 0.3f, 800.0f, 0.0f, 800.0f, 0.0f, 3.0f}, {3, 11.3f, 0.2f, 400.0f, 0.0f, 400.0f}},
+                          {{{0.0f, 6.0f, 1.0f}}, {{0.0f, 1.0f, 1.0f}}, {{1.0f, 2.0f, 0.6f}}, {{0.0f, 3.0f, 0.4f}}});
+                     g.wavetable(2, 0, "Moder/Evolving/Crystal.wav", 0.3f);
+                     g.oscLevel(2, 0.3f);
+                     g.env(1, 0.5f, 3500.0f, 0.0f, 2500.0f);
+                     g.mod("Mod Wheel", params::slotId(2, 0, "level"), 0.4f);
+                     g.mod("Mod Wheel", params::slotId(2, 0, "index"), 0.4f);
+                     g.fx(kMain, FxShimmer, 0, 0.3f, {fxmap::expInv(7.0f, 0.5f, 60.0f), 0.4f, fxmap::shimmerSemisValue(12), fxmap::shimmerSemisValue(24), 0.55f});
+                     g.testNote = 72;
+                     g.testSeconds = 2.5f;
+                 }});
+    d.push_back({"Bells", "Bonang Circuit", "Osc 1: the bonang (Javanese gong-kettles); Osc 2: a console FM chip bell an octave up; dotted echoes. Wheel: brighter chip.",
+                 [](G& g) {
+                     g.multisample(1, 0, "Bells/Bonang.sfz");
+                     g.chipFm(2, 0, FmChipModel::Console4, {{0, 2, 0, 31, 5, 10, 2, 6}, {1, 7, 32, 31, 9, 12, 2, 6}}, {{{0.0f, 6.0f, 1.0f}}, {{0.0f, 1.0f, 1.0f}}});
+                     g.set(params::oscId(2, "octave"), 1.0f);
+                     g.oscLevel(2, 0.25f);
+                     g.env(1, 0.5f, 2500.0f, 0.0f, 1500.0f);
+                     g.mod("Mod Wheel", params::slotId(2, 0, "level"), 0.4f);
+                     const int f = g.filter(kVoice, 0, "LP 12", 6000.0f, 0.0f);
+                     g.mod("Velocity", G::fxDest(kVoice, f, "cutoff"), 0.25f);
+                     g.fx(kMain, FxDelay, DelayPingPong, 0.2f, {0.5f, 0.35f, 0.5f, fxmap::divisionValue(9), 0.0f});
+                     reverb(g, ReverbVintageHall, 0.3f);
+                     g.testNote = 67;
+                     g.testSeconds = 2.0f;
+                 }});
+
+    d.push_back({"Strings", "Ponticello Fog", "Osc 1: strings sul ponticello; Osc 2: a granular cloud of the tremolo section, sprayed wide. Glassy and uneasy. Wheel: thicker fog.",
+                 [](G& g) {
+                     g.multisample(1, 0, "Strings/SulPonticello.sfz");
+                     g.granular(2, 0, "Multisamples/Strings/Tremolo.sfz", {{"size", 180.0f}, {"density", 12.0f}, {"spray", 0.6f}, {"pan_rand", 1.0f}, {"pitch_rand", 0.3f}});
+                     g.oscLevel(2, 0.4f);
+                     g.env(1, 500.0f, 1000.0f, 1.0f, 1800.0f);
+                     g.mod("Mod Wheel", params::slotId(2, 0, "level"), 0.5f);
+                     subtractive(g, "LP 12", 5000.0f, 0.0f, 0.0f);
+                     reverb(g, ReverbVintageHall, 0.4f, 0.7f);
+                     g.testSeconds = 3.0f;
+                 }});
+    d.push_back({"Strings", "Solina Dream", "Osc 1: the Solina string machine; Osc 2: seven Juno saws; through the I+II chorus and a slow phaser. Wheel: more saws.",
+                 [](G& g) {
+                     g.multisample(1, 0, "Strings/Solina.sfz");
+                     g.basic(2, 0, "Saw", "Juno DCO");
+                     g.unison(2, 0, 7, 16.0f, 1.0f);
+                     g.oscLevel(2, 0.2f);
+                     g.env(1, 300.0f, 800.0f, 1.0f, 1200.0f);
+                     g.mod("Mod Wheel", params::slotId(2, 0, "level"), 0.3f);
+                     subtractive(g, "JN LP", 4500.0f, 0.0f, 0.0f);
+                     chorus(g, ChorusI_II, 0.45f);
+                     g.fx(kMain, FxPhaser, 2, 0.3f, {0.1f, 0.6f, 0.3f, 0.6f});
+                     reverb(g, ReverbVintageHall, 0.3f);
+                     g.testSeconds = 3.0f;
+                 }});
+    d.push_back({"Strings", "Cello Engine", "Osc 1: the solo cello; Osc 2: a physical bowed string, rosin harder with velocity and aftertouch. Legato with portamento. Wheel: vibrato.",
+                 [](G& g) {
+                     g.multisample(1, 0, "Strings/SoloCello.sfz");
+                     g.physical(2, 0, "Bow", "String", 0.6f, 0.45f, 0.15f, 0.0f, 0.5f);
+                     g.physString(2, 0, "Flat", 1, 0.7f, 0.0f);
+                     g.oscLevel(2, 0.4f);
+                     g.env(1, 120.0f, 600.0f, 1.0f, 600.0f);
+                     g.mod("Velocity", params::slotId(2, 0, "phys_force"), 0.3f);
+                     g.mod("Aftertouch", params::slotId(2, 0, "phys_force"), 0.3f);
+                     vibratoWheel(g, 1, 0.12f);
+                     g.mod("LFO 2", params::oscId(2, "fine"), 0.12f, true);
+                     subtractive(g, "LP 12", 4000.0f, 0.0f, 0.0f);
+                     g.set(params::voiceMode, "Legato");
+                     g.set(params::glideTime, 90.0f);
+                     reverb(g, ReverbVintageHall, 0.3f);
+                     g.testNote = 48;
+                     g.testSeconds = 2.5f;
+                 }});
+    d.push_back({"Strings", "Spectral Orchestra", "Osc 1: the orchestral strings resynthesised, harmonized and combed; Osc 2: the full section dry. Macro 1: more comb. Wheel: more harmonizing.",
+                 [](G& g) {
+                     g.spectral(1, 0, "Multisamples/Strings/Orchestral.sfz", {{"play", 0.0f}, {"speed", 0.5f}, {"stereo", 1.0f}},
+                                {{"Harmonize", 0.0f, 1.0f, 0.0f, 1.0f, 0.5f, 0.3f}, {"Comb", 0.0f, 1.0f, 0.2f, 1.0f, 0.3f, 0.4f}});
+                     g.multisample(2, 0, "Strings/FullStrings.sfz");
+                     g.oscLevel(2, 0.5f);
+                     g.env(1, 400.0f, 1000.0f, 1.0f, 1500.0f);
+                     g.mod("Mod Wheel", params::slotId(1, 0, "level"), 0.3f);
+                     g.mod("Macro 1", params::slotId(2, 0, "level"), -0.4f);
+                     subtractive(g, "LP 12", 5000.0f, 0.0f, 0.0f);
+                     reverb(g, ReverbVintageHall, 0.35f, 0.65f);
+                     g.testSeconds = 3.0f;
+                 }});
+    d.push_back({"Strings", "Harmonics Lattice", "Osc 1: string harmonics; Osc 2: the glass-bow wavetable an octave up, scanned slowly; shimmer above. Flageolet heaven. Wheel: more glass.",
+                 [](G& g) {
+                     g.multisample(1, 0, "Strings/Harmonics.sfz");
+                     g.wavetable(2, 0, "Moder/Acoustic/GlassBow.wav", 0.2f);
+                     g.unison(2, 0, 3, 8.0f, 1.0f);
+                     g.set(params::oscId(2, "octave"), 1.0f);
+                     g.oscLevel(2, 0.2f);
+                     g.env(1, 400.0f, 1000.0f, 1.0f, 2000.0f);
+                     g.lfo(1, "Sine", 0.1f);
+                     g.mod("LFO 1", params::slotId(2, 0, "index"), 0.3f, true);
+                     g.mod("Mod Wheel", params::slotId(2, 0, "level"), 0.3f);
+                     g.mod("Velocity", params::slotId(2, 0, "index"), 0.2f);
+                     g.fx(kMain, FxShimmer, 0, 0.3f, {fxmap::expInv(8.0f, 0.5f, 60.0f), 0.45f, fxmap::shimmerSemisValue(12), fxmap::shimmerSemisValue(7), 0.5f});
+                     g.testNote = 67;
+                     g.testSeconds = 3.0f;
+                 }});
+
+    d.push_back({"Brass", "French Horn Dusk", "Osc 1: the French horn; Osc 2: the muted-horn wavetable opening with Env 2; a hall at sunset. Wheel: brassier.",
+                 [](G& g) {
+                     g.multisample(1, 0, "Wind/FrenchHorn.sfz");
+                     g.wavetable(2, 0, "Moder/Acoustic/MutedHorn.wav", 0.1f);
+                     g.oscLevel(2, 0.3f);
+                     g.env(1, 40.0f, 600.0f, 0.9f, 400.0f);
+                     g.env(2, 60.0f, 800.0f, 0.3f, 400.0f);
+                     g.mod("Env 2", params::slotId(2, 0, "index"), 0.4f);
+                     g.mod("Mod Wheel", params::slotId(2, 0, "index"), 0.5f);
+                     subtractive(g, "LP 12", 2200.0f, 0.0f, 0.25f);
+                     reverb(g, ReverbVintageHall, 0.35f, 0.65f);
+                     g.testNote = 55;
+                 }});
+    d.push_back({"Brass", "Trombone Slide", "Osc 1: the trombone, every note slid into from the last; Osc 2: the brass cycle an octave down. Mono. Wheel: vibrato.",
+                 [](G& g) {
+                     g.multisample(1, 0, "Wind/Trombone.sfz");
+                     g.waveform(2, 0, "Moder/Cycles/Brass.wav");
+                     g.set(params::oscId(2, "octave"), -1.0f);
+                     g.oscLevel(2, 0.2f);
+                     g.env(1, 20.0f, 500.0f, 0.9f, 250.0f);
+                     g.env(2, 30.0f, 600.0f, 0.4f, 300.0f);
+                     vibratoWheel(g, 1, 0.15f);
+                     g.mod("LFO 2", params::oscId(2, "fine"), 0.15f, true);
+                     subtractive(g, "LP 12", 2000.0f, 0.0f, 0.3f);
+                     g.set(params::voiceMode, "Mono");
+                     g.set(params::glideTime, 180.0f);
+                     g.set("voice_glide_always", "on");
+                     reverb(g, ReverbRoom, 0.22f);
+                     g.testNote = 48;
+                 }});
+    d.push_back({"Brass", "Poly Brass Stab", "Osc 1: the poly brass; Osc 2: three OB-style saws; a snappy JP-8 lowpass blat on every note. Eighties stabs. Wheel: brighter.",
+                 [](G& g) {
+                     g.multisample(1, 0, "Synth/PolyBrass.sfz");
+                     g.basic(2, 0, "Saw", "OB SEM");
+                     g.unison(2, 0, 3, 12.0f, 0.8f);
+                     g.oscLevel(2, 0.4f);
+                     g.env(1, 8.0f, 400.0f, 0.7f, 250.0f);
+                     g.env(2, 5.0f, 250.0f, 0.2f, 200.0f);
+                     subtractive(g, "JP-8 LP 24", 900.0f, 0.15f, 0.5f);
+                     chorus(g, ChorusI, 0.3f);
+                     reverb(g, ReverbPlate, 0.2f);
+                     g.testNote = 60;
+                 }});
+    d.push_back({"Brass", "Muted Trumpet Noir", "Osc 1: the muted trumpet; Osc 2: the vox-o cycle as a growl underneath; smoky tape echo and plate. Wheel: the growl opens.",
+                 [](G& g) {
+                     g.multisample(1, 0, "Wind/MutedTrumpet.sfz");
+                     g.waveform(2, 0, "Moder/Cycles/VoxO.wav");
+                     g.sset(2, 0, "level", 0.1f);
+                     g.env(1, 15.0f, 500.0f, 0.85f, 300.0f);
+                     g.mod("Mod Wheel", params::slotId(2, 0, "level"), 0.3f);
+                     const int fm = g.insert(kVoice, 0, "Formant", {{"fm_vowel", 3.0f}, {"fm_sharp", 0.4f}, {"mix", 0.25f}});
+                     g.mod("Mod Wheel", G::fxDest(kVoice, fm, "fm_vowel"), -0.4f);
+                     const int f = g.filter(kVoice, 0, "LP 12", 3500.0f, 0.0f);
+                     g.mod("Velocity", G::fxDest(kVoice, f, "cutoff"), 0.25f);
+                     vibratoWheel(g, 1, 0.08f);
+                     g.fx(kMain, FxDelay, DelayTape, 0.2f, {0.5f, 0.35f, 0.3f, fxmap::divisionValue(10), 0.3f});
+                     reverb(g, ReverbPlate, 0.25f);
+                     g.testNote = 62;
+                 }});
+    d.push_back({"Brass", "Warp Section", "Osc 1: the CZ saw wavetable bent by a warp Env 2 opens; Osc 2: the brass section. A synth-brass hybrid, squashed. Wheel: more bend.",
+                 [](G& g) {
+                     g.wavetable(1, 0, "Moder/Synthesis/CZSaw.wav", 0.3f);
+                     g.unison(1, 0, 3, 10.0f, 0.8f);
+                     g.sset(1, 0, "warp_mode", "Bend +");
+                     g.sset(1, 0, "warp_amount", 0.1f);
+                     g.multisample(2, 0, "Wind/BrassSection.sfz");
+                     g.oscLevel(1, 0.4f);
+                     g.env(1, 25.0f, 500.0f, 0.85f, 300.0f);
+                     g.env(2, 40.0f, 600.0f, 0.25f, 300.0f);
+                     g.mod("Env 2", params::slotId(1, 0, "warp_amount"), 0.5f);
+                     g.mod("Mod Wheel", params::slotId(1, 0, "warp_amount"), 0.35f);
+                     subtractive(g, "SM LP", 1800.0f, 0.1f, 0.35f);
+                     g.fx(kMain, FxSquash, 0, 0.35f, {0.45f, 0.5f, 0.5f, 0.9f, 0.5f, 0.5f, 0.55f, 0.5f, 0.5f, 0.5f, 0.5f});
+                     reverb(g, ReverbVintageHall, 0.22f);
+                     g.testNote = 60;
+                 }});
+
+    d.push_back({"Arps", "Converge Bells", "Osc 1: the additive-bell wavetable; Osc 2: a two-op FM bell. The arpeggio converges from both ends of the chord over two octaves. Wheel: brighter.",
+                 [](G& g) {
+                     g.wavetable(1, 0, "Moder/Synthesis/AdditiveBell.wav", 0.2f);
+                     g.fm(2, 0, {{0, 1.0f, 1.0f, 900.0f, 0.0f, 600.0f}, {1, 3.5f, 0.35f, 400.0f, 0.0f, 300.0f}}, {{{0.0f, 6.0f, 1.0f}}, {{0.0f, 1.0f, 1.0f}}});
+                     g.oscLevel(2, 0.4f);
+                     g.env(1, 0.5f, 400.0f, 0.0f, 300.0f);
+                     g.mod("Mod Wheel", params::slotId(1, 0, "index"), 0.6f);
+                     g.mod("Velocity", params::slotId(1, 0, "index"), 0.2f);
+                     g.set(params::arpSeqId(1, "arp"), "Converge");
+                     g.set(params::arpSeqId(1, "octaves"), 2.0f);
+                     g.set(params::arpSeqId(1, "division"), "1/16");
+                     g.arpSteps(1, {0});
+                     g.mod("Arp Seq 1", params::envGateId(1), 1.0f);
+                     g.fx(kMain, FxShimmer, 0, 0.25f, {fxmap::expInv(5.0f, 0.5f, 60.0f), 0.35f, fxmap::shimmerSemisValue(12), fxmap::shimmerSemisValue(7), 0.6f});
+                     g.testNote = 67;
+                     g.testSeconds = 2.0f;
+                 }});
+    d.push_back({"Arps", "Hypersaw Gate", "Osc 1: the hypersaw; Osc 2: a sine sub. A trance-gate sequence with rests and octave jumps, Mod Seq 1 accenting the filter. Wheel: opens up.",
+                 [](G& g) {
+                     g.multisample(1, 0, "Synth/HyperSaw.sfz");
+                     g.basic(2, 0, "Sine");
+                     g.set(params::oscId(2, "octave"), -1.0f);
+                     g.oscLevel(2, 0.35f);
+                     g.env(1, 0.5f, 180.0f, 0.6f, 80.0f);
+                     g.set(params::arpSeqId(1, "division"), "1/16");
+                     g.set(params::arpSeqId(1, "gate"), 0.6f);
+                     g.arpSteps(1, {0, 0, 12, R, 0, 7, R, 12, 0, R, 0, 12, 7, R, 0, 3});
+                     g.mod("Arp Seq 1", params::envGateId(1), 1.0f);
+                     g.mod("Arp Seq 1", params::envGateId(2), 1.0f);
+                     g.env(2, 0.5f, 150.0f, 0.1f, 80.0f);
+                     const int f = subtractive(g, "JP-8 LP 24", 1500.0f, 0.25f, 0.35f);
+                     g.set(params::modSeqId(1, "division"), "1/16");
+                     g.modSteps(1, {1.0f, 0.2f, 0.5f, 0.2f, 0.8f, 0.2f, 0.4f, 0.6f});
+                     g.mod("Mod Seq 1", G::fxDest(kVoice, f, "cutoff"), 0.2f);
+                     delay(g, DelayPingPong, 0.2f, 0.35f, 9.0f);
+                     reverb(g, ReverbPlate, 0.15f);
+                     g.testNote = 57;
+                     g.testSeconds = 2.0f;
+                 }});
+    d.push_back({"Arps", "Collatz Machine", "Osc 1: the Collatz wavetable, a new step every sixteenth; Osc 2: a SID pulse. Random order with a 70 % chance per step. Wheel: wilder steps.",
+                 [](G& g) {
+                     g.wavetable(1, 0, "Moder/Misc/Collatz.wav", 0.0f);
+                     g.slot(2, 0, "SID");
+                     g.sset(2, 0, "vco64_wave", "Pulse");
+                     g.oscLevel(2, 0.35f);
+                     g.env(1, 0.5f, 220.0f, 0.0f, 120.0f);
+                     g.set(params::modSeqId(1, "division"), "1/16");
+                     g.modSteps(1, {0.0f, 0.25f, 0.75f, 0.5f, 1.0f, 0.125f, 0.625f});
+                     g.mod("Mod Seq 1", params::slotId(1, 0, "index"), 0.5f);
+                     g.mod("Mod Wheel", params::slotId(1, 0, "index"), 0.4f);
+                     g.set(params::arpSeqId(1, "arp"), "Random");
+                     g.set(params::arpSeqId(1, "octaves"), 2.0f);
+                     g.set(params::arpSeqId(1, "chance"), 0.7f);
+                     g.set(params::arpSeqId(1, "division"), "1/16");
+                     g.arpSteps(1, {0});
+                     g.mod("Arp Seq 1", params::envGateId(1), 1.0f);
+                     g.filter(kVoice, 0, "6581 LP", 4000.0f, 0.3f);
+                     delay(g, DelayStereo, 0.25f, 0.4f, 6.0f);
+                     g.testNote = 60;
+                     g.testSeconds = 2.0f;
+                 }});
+    d.push_back({"Arps", "Rubber Bounce", "Osc 1: the rubber mono bass; Osc 2: a SID triangle. Down the chord in swung eighths, the filter snapping on every step. Wheel: more snap.",
+                 [](G& g) {
+                     g.multisample(1, 0, "Bass/RubberMono.sfz");
+                     g.slot(2, 0, "SID");
+                     g.sset(2, 0, "vco64_wave", "Triangle");
+                     g.oscLevel(2, 0.3f);
+                     g.env(1, 0.5f, 300.0f, 0.0f, 120.0f);
+                     g.env(2, 0.5f, 160.0f, 0.0f, 100.0f);
+                     g.set(params::arpSeqId(1, "arp"), "Down");
+                     g.set(params::arpSeqId(1, "octaves"), 2.0f);
+                     g.set(params::arpSeqId(1, "division"), "1/8");
+                     g.set(params::arpSeqId(1, "swing"), 0.35f);
+                     g.arpSteps(1, {0});
+                     g.mod("Arp Seq 1", params::envGateId(1), 1.0f);
+                     g.mod("Arp Seq 1", params::envGateId(2), 1.0f);
+                     const int f = g.filter(kVoice, 0, "MS LP", 900.0f, 0.45f, 0.1f, 0.5f);
+                     g.mod("Env 2", G::fxDest(kVoice, f, "cutoff"), 0.4f);
+                     g.mod("Mod Wheel", G::fxDest(kVoice, f, "res"), 0.3f);
+                     g.mod("Velocity", G::fxDest(kVoice, f, "cutoff"), 0.15f);
+                     delay(g, DelayTape, 0.2f, 0.3f, 8.0f);
+                     g.testNote = 48;
+                     g.testSeconds = 2.0f;
+                 }});
+    d.push_back({"Arps", "Kalimba Cascade", "Osc 1: the kalimba wavetable; Osc 2: a struck modal bar. Up and down three octaves in swung sixteenths into a shimmer. Wheel: brighter tines.",
+                 [](G& g) {
+                     g.wavetable(1, 0, "Moder/Acoustic/Kalimba.wav", 0.3f);
+                     g.physical(2, 0, "Strike", "Modal", 0.35f, 0.55f, 0.25f, 0.15f, 0.55f);
+                     g.oscLevel(2, 0.4f);
+                     g.env(1, 0.5f, 350.0f, 0.0f, 200.0f);
+                     g.mod("Mod Wheel", params::slotId(1, 0, "index"), 0.5f);
+                     g.mod("Velocity", params::slotId(2, 0, "phys_force"), 0.3f);
+                     g.set(params::arpSeqId(1, "arp"), "Up & Down");
+                     g.set(params::arpSeqId(1, "octaves"), 3.0f);
+                     g.set(params::arpSeqId(1, "division"), "1/16");
+                     g.set(params::arpSeqId(1, "swing"), 0.25f);
+                     g.arpSteps(1, {0});
+                     g.mod("Arp Seq 1", params::envGateId(1), 1.0f);
+                     g.fx(kMain, FxShimmer, 0, 0.22f, {fxmap::expInv(4.0f, 0.5f, 60.0f), 0.35f, fxmap::shimmerSemisValue(12), fxmap::shimmerSemisValue(7), 0.6f});
+                     g.testNote = 64;
+                     g.testSeconds = 2.0f;
+                 }});
+
+    d.push_back({"FX", "Shepard Ascent", "Osc 1: the Shepard riser, endlessly climbing; Osc 2: the spiral wavetable turning with a slow saw LFO. Wide cosmos. Wheel: faster spiral.",
+                 [](G& g) {
+                     g.multisample(1, 0, "Fx/ShepardRiser.sfz");
+                     g.wavetable(2, 0, "Moder/Evolving/Spiral.wav", 0.0f);
+                     g.unison(2, 0, 4, 14.0f, 1.0f);
+                     g.oscLevel(2, 0.3f);
+                     g.env(1, 400.0f, 1000.0f, 1.0f, 2500.0f);
+                     g.lfo(1, "Saw Up", 0.15f);
+                     g.mod("LFO 1", params::slotId(2, 0, "index"), 1.0f);
+                     g.mod("Mod Wheel", params::lfoId(1, "rate"), 0.4f);
+                     g.mod("Velocity", params::slotId(2, 0, "level"), 0.2f);
+                     g.fx(kMain, FxCosmos, 0, 0.4f, {0.6f, 0.4f, 0.1f, 0.6f, 0.6f});
+                     g.testSeconds = 3.0f;
+                 }});
+    d.push_back({"FX", "Teleporter", "Osc 1: the teleport sweep; Osc 2: a SID pulse diving two octaves on every note; a ring modulator over the bus. Wheel: longer dive.",
+                 [](G& g) {
+                     g.multisample(1, 0, "Fx/Teleport.sfz");
+                     g.slot(2, 0, "SID");
+                     g.sset(2, 0, "vco64_wave", "Tri + Pulse");
+                     g.oscLevel(2, 0.3f);
+                     g.env(1, 1.0f, 1500.0f, 0.6f, 1200.0f);
+                     g.env(3, 0.0f, 600.0f, 0.0f, 300.0f);
+                     g.mod("Env 3", params::oscPitchId(2), 0.5f);
+                     g.mod("Mod Wheel", params::envId(3, "decay"), 0.4f);
+                     g.mod("Velocity", params::slotId(2, 0, "level"), 0.15f);
+                     g.fx(kMain, FxRingMod, FxWaveSine, 0.25f, {fxmap::expInv(330.0f, 20.0f, 5000.0f), 0.3f, fxmap::expInv(2.0f, 0.05f, 20.0f), 0.5f});
+                     delay(g, DelayPingPong, 0.25f, 0.45f, 6.0f);
+                     g.testSeconds = 2.0f;
+                 }});
+    d.push_back({"FX", "Machine Room", "Osc 1: the machine hum; Osc 2: the gravel texture stepped by Mod Seq 1; a band-pass on the beat. Industrial ambience. Wheel: the band-pass sings.",
+                 [](G& g) {
+                     g.multisample(1, 0, "Fx/MachineHum.sfz");
+                     g.wavetable(2, 0, "Moder/Texture/Gravel.wav", 0.2f);
+                     g.oscLevel(2, 0.4f);
+                     g.env(1, 300.0f, 1000.0f, 1.0f, 1500.0f);
+                     g.set(params::modSeqId(1, "division"), "1/8");
+                     g.modSteps(1, {1.0f, 0.2f, 0.6f, 0.1f, 0.9f, 0.3f, 0.5f, 0.0f});
+                     g.mod("Mod Seq 1", params::slotId(2, 0, "index"), 0.6f);
+                     const int f = g.filter(kVoice, 0, "SM BP", 1200.0f, 0.4f);
+                     g.mod("Mod Seq 1", G::fxDest(kVoice, f, "cutoff"), 0.25f);
+                     g.mod("Mod Wheel", G::fxDest(kVoice, f, "res"), 0.4f);
+                     g.mod("Velocity", G::fxDest(kVoice, f, "cutoff"), 0.15f);
+                     g.fx(kMain, FxDelay, DelayTape, 0.25f, {0.5f, 0.5f, 0.35f, fxmap::divisionValue(8), 0.4f});
+                     reverb(g, ReverbRoom, 0.3f);
+                     g.testNote = 48;
+                     g.testSeconds = 2.5f;
+                 }});
+    d.push_back({"FX", "Glitch Storm", "Osc 1: the glitch stutter; Osc 2: the scramble wavetable jumping at random thirty-second notes; bit-crushed. Wheel: more crush.",
+                 [](G& g) {
+                     g.multisample(1, 0, "Fx/GlitchStutter.sfz");
+                     g.wavetable(2, 0, "Moder/Digital/Scramble.wav", 0.3f);
+                     g.oscLevel(2, 0.35f);
+                     g.env(1, 1.0f, 1000.0f, 0.8f, 500.0f);
+                     g.lfo(1, "S&H", 8.0f, "1/32");
+                     g.mod("LFO 1", params::slotId(2, 0, "index"), 0.5f, true);
+                     g.mod("LFO 1", params::slotId(2, 0, "pan"), 0.6f, true);
+                     const int cr = g.dist(kVoice, 0, "Crush", 4.0f, 0.3f, -3.0f, 0.3f);
+                     g.mod("Mod Wheel", G::fxDest(kVoice, cr, "mix"), 0.6f);
+                     g.mod("Velocity", params::slotId(2, 0, "level"), 0.2f);
+                     delay(g, DelayPingPong, 0.2f, 0.4f, 9.0f);
+                     g.testSeconds = 2.0f;
+                 }});
+    d.push_back({"FX", "Ocean Organ", "Osc 1: ocean waves; Osc 2: the organ-pipe wavetable, swelling with the tide (slow LFO). A sea organ in the cosmos. Wheel: higher tide.",
+                 [](G& g) {
+                     g.multisample(1, 0, "Fx/OceanWaves.sfz");
+                     g.wavetable(2, 0, "Moder/Acoustic/OrganPipe.wav", 0.2f);
+                     g.unison(2, 0, 3, 8.0f, 1.0f);
+                     g.sset(2, 0, "level", 0.15f);
+                     g.env(1, 1000.0f, 1500.0f, 1.0f, 3000.0f);
+                     g.lfo(1, "Sine", 0.12f);
+                     g.mod("LFO 1", params::slotId(2, 0, "level"), 0.15f);
+                     g.mod("LFO 1", params::slotId(2, 0, "index"), 0.4f);
+                     g.mod("Mod Wheel", params::slotId(2, 0, "level"), 0.3f);
+                     g.mod("Velocity", params::slotId(1, 0, "level"), 0.2f);
+                     g.filter(kVoice, 0, "LP 12", 5000.0f, 0.0f);
+                     g.fx(kMain, FxCosmos, 0, 0.4f, {0.7f, 0.4f, 0.1f, 0.6f, 0.5f});
+                     g.testNote = 48;
+                     g.testSeconds = 3.0f;
+                 }});
+
+    // WAVECHAIN, SET 2: two per category on the set-4 one-shots, chains with synced steps, per-step pan, pinned
+    // (non key-tracked) steps and loop ranges, beside other slot types ----------------------------------------
+    d.push_back({"Bass", "Cajon Sub", "Osc 1: a WaveChain that knocks a cajon, then drops into an FM bass an octave down; Osc 2: the FM-bass single cycle. A bass with a box drum in its attack. Wheel: brighter.",
+                 [](G& g) {
+                     g.waveChain(1, 0, {"OneShots/Fixed/Cajon.sfz", "OneShots/Pitched/FmBass.sfz"}, {{0, 0.05f, 0.0f, 0.8f}, {1, 1.0f, -12.0f, 1.0f, 0.3f}}, "Once");
+                     g.waveform(2, 0, "Moder/Cycles/FMBass.wav");
+                     g.sset(2, 0, "octave", -1.0f);
+                     g.oscLevel(2, 0.4f);
+                     g.env(1, 0.5f, 700.0f, 0.7f, 180.0f);
+                     g.env(2, 0.5f, 220.0f, 0.0f, 150.0f);
+                     subtractive(g, "MG LP 24", 700.0f, 0.2f, 0.35f);
+                     g.set(params::voiceMode, "Mono");
+                     g.set(params::glideTime, 30.0f);
+                     g.testNote = 36;
+                 }});
+    d.push_back({"Bass", "Udu Drop", "Osc 1: a WaveChain from an udu bloop through a muted guitar into a sub drop; Osc 2: the upright bass. Earthy, round and short. Wheel: more growl.",
+                 [](G& g) {
+                     g.waveChain(1, 0, {"OneShots/Fixed/Udu.sfz", "OneShots/Pitched/MutedGuitar.sfz", "OneShots/Pitched/SubDrop.sfz"},
+                                 {{0, 0.08f, 0.0f, 0.7f}, {1, 0.12f, -12.0f, 1.0f, 0.2f}, {2, 1.0f, 0.0f, 0.9f, 0.3f}}, "Once");
+                     g.multisample(2, 0, "Bass/Upright.sfz");
+                     g.oscLevel(2, 0.6f);
+                     g.env(1, 0.5f, 900.0f, 0.5f, 200.0f);
+                     g.env(2, 0.5f, 300.0f, 0.0f, 150.0f);
+                     subtractive(g, "LP 24", 900.0f, 0.15f, 0.3f);
+                     const int dr = g.dist(kVoice, 0, "Soft", 3.0f, 0.0f, 0.0f, 0.3f);
+                     g.mod("Mod Wheel", G::fxDest(kVoice, dr, "mix"), 0.6f);
+                     g.testNote = 36;
+                 }});
+
+    d.push_back({"Leads", "Harmonica Run", "Osc 1: a WaveChain from a harmonica scoop into a looping clarinet sustain; Osc 2: a hollow pulse. A reedy, breathing lead. Wheel: vibrato.",
+                 [](G& g) {
+                     g.waveChain(1, 0, {"OneShots/Pitched/Harmonica.sfz", "OneShots/Pitched/Clarinet.sfz"},
+                                 {{0, 0.2f}, {1, 0.5f, 0.0f, 0.9f, 0.4f}, {0, 0.5f, 0.0f, 0.7f, 0.4f}});
+                     g.chainLoop(1, 0, 1, 2);
+                     g.basic(2, 0, "Pulse", "Curtis 3340");
+                     g.oscLevel(2, 0.25f);
+                     g.env(1, 12.0f, 400.0f, 0.9f, 250.0f);
+                     subtractive(g, "LP 12", 4000.0f, 0.1f, 0.0f);
+                     vibratoWheel(g);
+                     g.set(params::voiceMode, "Mono");
+                     g.set(params::glideTime, 60.0f);
+                     delay(g, DelayStereo, 0.2f, 0.3f, 6.0f);
+                     reverb(g, ReverbRoom, 0.2f);
+                     g.testNote = 67;
+                 }});
+    d.push_back({"Leads", "Coin Hero", "Osc 1: a WaveChain that blips a coin, then stutters a chip pluck in synced sixteenths; Osc 2: a SID pulse. A level-up lead. Wheel: crunchier.",
+                 [](G& g) {
+                     g.waveChain(1, 0, {"OneShots/Fixed/CoinBlip.sfz", "OneShots/Pitched/ChipPluck.sfz"},
+                                 {{0, 0.1f, 0.0f, 0.5f}, {1, 0.1f}, {1, 0.1f, 12.0f, 0.7f}, {1, 0.1f, 7.0f, 0.8f}}, "Loop");
+                     g.chainSync(1, 0, {2.0f, 1.0f, 1.0f, 1.0f});
+                     g.chainLoop(1, 0, 1, 3);
+                     g.slot(2, 0, "SID");
+                     g.sset(2, 0, "vco64_wave", "Pulse");
+                     g.oscLevel(2, 0.4f);
+                     g.env(1, 0.5f, 300.0f, 0.8f, 150.0f);
+                     g.filter(kVoice, 0, "6581 LP", 5000.0f, 0.2f);
+                     const int cr = g.dist(kVoice, 0, "Crush", 3.0f, 0.3f, -2.0f, 0.0f);
+                     g.mod("Mod Wheel", G::fxDest(kVoice, cr, "mix"), 0.5f);
+                     g.mod("Velocity", params::slotId(2, 0, "level"), 0.2f);
+                     g.set(params::voiceMode, "Mono");
+                     delay(g, DelayPingPong, 0.2f, 0.35f, 6.0f);
+                     g.testNote = 72;
+                     g.testSeconds = 2.0f;
+                 }});
+
+    d.push_back({"Pads", "Harmonium Mist", "Osc 1: a WaveChain ping-ponging harmonium, a hum and accordion with long crossfades; Osc 2: a granular cloud of the hummed choir. Wheel: more cloud.",
+                 [](G& g) {
+                     g.waveChain(1, 0, {"OneShots/Pitched/Harmonium.sfz", "OneShots/Pitched/VocalHum.sfz", "OneShots/Pitched/Accordion.sfz"},
+                                 {{0, 1.0f, 0.0f, 1.0f, 0.9f}, {1, 1.0f, 0.0f, 0.9f, 0.9f}, {2, 1.0f, 0.0f, 0.8f, 0.9f}}, "Ping-Pong");
+                     g.chainSteps(1, 0, params::StPan, {-0.4f, 0.0f, 0.4f});
+                     g.unison(1, 0, 3, 8.0f, 1.0f);
+                     g.granular(2, 0, "Multisamples/Voice/ChoirMmm.sfz", {{"size", 250.0f}, {"density", 8.0f}, {"spray", 0.3f}, {"pan_rand", 0.7f}});
+                     g.oscLevel(2, 0.4f);
+                     g.mod("Mod Wheel", params::slotId(2, 0, "level"), 0.3f);
+                     g.env(1, 900.0f, 1500.0f, 0.9f, 2500.0f);
+                     subtractive(g, "LP 12", 3000.0f, 0.0f, 0.0f);
+                     chorus(g, ChorusI_II, 0.35f);
+                     reverb(g, ReverbVintageHall, 0.45f, 0.7f);
+                     g.testSeconds = 3.0f;
+                 }});
+    d.push_back({"Pads", "Hang Cloud", "Osc 1: a WaveChain looping hang drum, crotale and a mark-tree glissando, panned around; Osc 2: a spectral freeze of the nebula pad. Into a shimmer. Wheel: more nebula.",
+                 [](G& g) {
+                     g.waveChain(1, 0, {"OneShots/Pitched/HangDrum.sfz", "OneShots/Pitched/Crotale.sfz", "OneShots/Fixed/MarkTree.sfz"},
+                                 {{0, 1.0f, 0.0f, 1.0f, 0.5f}, {1, 0.8f, 12.0f, 0.5f, 0.5f}, {0, 1.0f, 7.0f, 0.8f, 0.5f}, {2, 1.2f, 0.0f, 0.3f, 0.6f}});
+                     g.chainSteps(1, 0, params::StPan, {0.0f, -0.6f, 0.3f, 0.6f});
+                     g.spectral(2, 0, "Multisamples/Pads/Nebula.sfz", {{"play", 0.0f}, {"speed", 0.3f}, {"stereo", 1.0f}});
+                     g.oscLevel(2, 0.35f);
+                     g.mod("Mod Wheel", params::slotId(2, 0, "level"), 0.4f);
+                     g.env(1, 300.0f, 2000.0f, 1.0f, 3500.0f);
+                     g.fx(kMain, FxShimmer, 0, 0.3f, {fxmap::expInv(8.0f, 0.5f, 60.0f), 0.4f, fxmap::shimmerSemisValue(12), fxmap::shimmerSemisValue(7), 0.6f});
+                     g.testSeconds = 3.5f;
+                 }});
+
+    d.push_back({"Keys", "Bark and Reed", "Osc 1: a WaveChain that barks a driven FM tine, then settles on a reed piano; Osc 2: the tine EP. Velocity barks harder. Wheel: auto-pan.",
+                 [](G& g) {
+                     g.waveChain(1, 0, {"OneShots/Pitched/EpBark.sfz", "OneShots/Pitched/ReedPiano.sfz"}, {{0, 0.08f}, {1, 2.0f, 0.0f, 0.9f, 0.3f}}, "Once");
+                     g.multisample(2, 0, "Keys/TineEP.sfz");
+                     g.oscLevel(2, 0.6f);
+                     g.mod("Velocity", params::slotId(1, 0, "level"), 0.3f);
+                     g.env(1, 0.5f, 2500.0f, 0.0f, 400.0f);
+                     g.filter(kVoice, 0, "LP 12", 6000.0f, 0.0f);
+                     g.lfo(1, "Sine", 5.0f);
+                     g.lset(1, "amount", 0.0f);
+                     g.mod("LFO 1", params::slotId(1, 0, "pan"), 0.4f, true);
+                     g.mod("LFO 1", params::slotId(2, 0, "pan"), -0.5f, true);
+                     g.mod("Mod Wheel", params::lfoId(1, "amount"), 1.0f);
+                     chorus(g, ChorusI, 0.3f);
+                     reverb(g, ReverbRoom, 0.2f);
+                     g.testSeconds = 2.0f;
+                 }});
+    d.push_back({"Keys", "Toy Box Piano", "Osc 1: a WaveChain striking a toy piano, a music box an octave up behind it; Osc 2: a small struck modal bar. Nursery keys with a wobble. Wheel: wobble.",
+                 [](G& g) {
+                     g.waveChain(1, 0, {"OneShots/Pitched/ToyPiano.sfz", "OneShots/Pitched/MusicBox.sfz"}, {{0, 0.12f}, {1, 1.5f, 12.0f, 0.5f, 0.3f}}, "Once");
+                     g.physical(2, 0, "Strike", "Modal", 0.4f, 0.65f, 0.25f, 0.25f, 0.6f);
+                     g.oscLevel(2, 0.35f);
+                     g.mod("Velocity", params::slotId(2, 0, "phys_force"), 0.3f);
+                     g.env(1, 0.5f, 1800.0f, 0.0f, 500.0f);
+                     g.lfo(2, "Sine", 4.5f);
+                     g.lset(2, "amount", 0.0f);
+                     g.mod("LFO 2", params::oscId(1, "fine"), 0.15f, true);
+                     g.mod("Mod Wheel", params::lfoId(2, "amount"), 1.0f);
+                     delay(g, DelayTape, 0.2f, 0.3f, 6.0f);
+                     reverb(g, ReverbRoom, 0.2f);
+                     g.testNote = 67;
+                 }});
+
+    d.push_back({"Plucks", "Mbira Ripple", "Osc 1: a WaveChain rippling mbira, balafon and mbira up a fifth and an octave in synced sixteenths; Osc 2: the kalimba wavetable. One key, a buzzing figure. Wheel: brighter tines.",
+                 [](G& g) {
+                     g.waveChain(1, 0, {"OneShots/Pitched/Mbira.sfz", "OneShots/Pitched/Balafon.sfz"},
+                                 {{0, 0.1f}, {1, 0.1f, 7.0f, 0.8f}, {0, 0.1f, 12.0f, 0.7f}, {1, 0.8f, 0.0f, 0.6f}}, "Once");
+                     g.chainSync(1, 0, {1.0f, 1.0f, 1.0f, 4.0f});
+                     g.chainSteps(1, 0, params::StPan, {0.0f, -0.4f, 0.4f, 0.0f});
+                     g.wavetable(2, 0, "Moder/Acoustic/Kalimba.wav", 0.2f);
+                     g.oscLevel(2, 0.3f);
+                     g.mod("Mod Wheel", params::slotId(2, 0, "index"), 0.6f);
+                     g.env(1, 0.5f, 1500.0f, 0.0f, 500.0f);
+                     g.filter(kVoice, 0, "LP 12", 7000.0f, 0.0f);
+                     delay(g, DelayPingPong, 0.2f, 0.3f, 6.0f);
+                     reverb(g, ReverbRoom, 0.2f);
+                     g.testNote = 62;
+                     g.testSeconds = 2.0f;
+                 }});
+    d.push_back({"Plucks", "Zither Strum", "Osc 1: a WaveChain strumming a zither up a major chord, left to right; Osc 2: a paired physical string. Every key a strum. Wheel: wider pairs.",
+                 [](G& g) {
+                     g.waveChain(1, 0, {"OneShots/Pitched/Zither.sfz"},
+                                 {{0, 0.04f, 0.0f, 0.9f}, {0, 0.04f, 4.0f, 0.8f}, {0, 0.04f, 7.0f, 0.8f}, {0, 1.5f, 12.0f, 0.7f}}, "Once");
+                     g.chainSteps(1, 0, params::StPan, {-0.6f, -0.2f, 0.2f, 0.6f});
+                     g.physical(2, 0, "Pluck", "String", 0.55f, 0.6f, 0.12f, 0.05f, 0.7f);
+                     g.physString(2, 0, "Flat", 2, 0.4f, 0.1f, 0.2f);
+                     g.oscLevel(2, 0.8f);
+                     g.mod("Mod Wheel", params::slotId(2, 0, "phys_spread"), 0.5f);
+                     g.mod("Velocity", params::slotId(2, 0, "phys_force"), 0.25f);
+                     g.env(1, 0.5f, 3000.0f, 0.0f, 700.0f);
+                     reverb(g, ReverbPlate, 0.25f);
+                     g.testNote = 60;
+                     g.testSeconds = 1.0f;
+                 }});
+
+    d.push_back({"Bells", "Agogo Chapel", "Osc 1: a WaveChain ringing a crotale, a pinned agogo and the crotale an octave up; Osc 2: the handbells. Bright and ceremonial. Wheel: longer ring.",
+                 [](G& g) {
+                     g.waveChain(1, 0, {"OneShots/Pitched/Crotale.sfz", "OneShots/Fixed/Agogo.sfz"},
+                                 {{0, 0.15f}, {1, 0.15f, 0.0f, 0.4f}, {0, 2.5f, 12.0f, 0.6f, 0.3f}}, "Once");
+                     g.multisample(2, 0, "Bells/Handbell.sfz");
+                     g.oscLevel(2, 0.5f);
+                     g.env(1, 0.5f, 3000.0f, 0.0f, 1800.0f);
+                     g.mod("Mod Wheel", params::envId(1, "release"), 0.4f);
+                     g.mod("Velocity", params::slotId(1, 0, "level"), 0.2f);
+                     reverb(g, ReverbVintageHall, 0.4f);
+                     g.testNote = 72;
+                     g.testSeconds = 2.5f;
+                 }});
+    d.push_back({"Bells", "Crystal Steps", "Osc 1: a WaveChain looping crystal plucks through a pentatonic figure in synced eighths, panned; Osc 2: a two-op FM bell. Hold for a music box. Wheel: brighter.",
+                 [](G& g) {
+                     g.waveChain(1, 0, {"OneShots/Pitched/CrystalPluck.sfz"},
+                                 {{0, 0.25f}, {0, 0.25f, 7.0f, 0.8f}, {0, 0.25f, 12.0f, 0.7f}, {0, 0.25f, 9.0f, 0.8f}, {0, 0.25f, 4.0f, 0.7f}, {0, 0.25f, 14.0f, 0.6f}});
+                     g.chainSync(1, 0, {2.0f, 2.0f, 2.0f, 2.0f, 2.0f, 2.0f});
+                     g.chainSteps(1, 0, params::StPan, {0.0f, 0.5f, -0.5f, 0.3f, -0.3f, 0.6f});
+                     g.fm(2, 0, {{0, 1.0f, 1.0f, 1200.0f, 0.0f, 800.0f}, {1, 3.5f, 0.3f, 500.0f, 0.0f, 400.0f}}, {{{0.0f, 6.0f, 1.0f}}, {{0.0f, 1.0f, 1.0f}}});
+                     g.oscLevel(2, 0.35f);
+                     g.env(1, 0.5f, 2000.0f, 0.8f, 1500.0f);
+                     g.env(2, 0.5f, 600.0f, 0.3f, 600.0f);
+                     subtractive(g, "LP 12", 5000.0f, 0.0f, 0.2f);
+                     delay(g, DelayPingPong, 0.2f, 0.35f, 6.0f);
+                     reverb(g, ReverbVintageHall, 0.35f);
+                     g.testNote = 72;
+                     g.testSeconds = 3.0f;
+                 }});
+
+    d.push_back({"Strings", "Pizzicato Ostinato", "Osc 1: a WaveChain looping pizzicato, spiccato and a plucked one-shot in synced eighths; Osc 2: chamber strings swelling underneath. Wheel: more section.",
+                 [](G& g) {
+                     g.waveChain(1, 0, {"Multisamples/Strings/Pizzicato.sfz", "Multisamples/Strings/Spiccato.sfz", "OneShots/Pitched/Pizz.sfz"},
+                                 {{0, 0.25f}, {1, 0.25f, 7.0f, 0.7f}, {2, 0.25f, 12.0f, 0.7f}, {1, 0.25f, 7.0f, 0.6f}});
+                     g.chainSync(1, 0, {2.0f, 2.0f, 2.0f, 2.0f});
+                     g.multisample(2, 0, "Strings/ChamberStrings.sfz");
+                     g.oscLevel(2, 0.25f);
+                     g.mod("Mod Wheel", params::slotId(2, 0, "level"), 0.4f);
+                     g.env(1, 5.0f, 800.0f, 1.0f, 600.0f);
+                     g.filter(kVoice, 0, "LP 12", 6000.0f, 0.0f);
+                     reverb(g, ReverbVintageHall, 0.35f);
+                     g.testNote = 55;
+                     g.testSeconds = 2.5f;
+                 }});
+    d.push_back({"Strings", "Bowed Zither", "Osc 1: a WaveChain from a zither pluck into the sul tasto strings; Osc 2: a bowed physical string. A plucked onset that blooms into a soft section. Wheel: vibrato.",
+                 [](G& g) {
+                     g.waveChain(1, 0, {"OneShots/Pitched/Zither.sfz", "Multisamples/Strings/SulTasto.sfz"}, {{0, 0.2f}, {1, 3.0f, 0.0f, 1.0f, 0.6f}}, "Once");
+                     g.physical(2, 0, "Bow", "String", 0.6f, 0.45f, 0.2f, 0.0f, 0.5f);
+                     g.oscLevel(2, 0.3f);
+                     g.env(1, 5.0f, 600.0f, 1.0f, 1000.0f);
+                     subtractive(g, "LP 12", 5000.0f, 0.0f, 0.0f);
+                     vibratoWheel(g, 1, 0.08f);
+                     reverb(g, ReverbVintageHall, 0.35f);
+                     g.testSeconds = 3.0f;
+                 }});
+
+    d.push_back({"Brass", "Brass Bellows", "Osc 1: a WaveChain blowing an FM brass attack into a looping accordion sustain; Osc 2: the brass section. Brass with a squeezebox body. Wheel: brighter.",
+                 [](G& g) {
+                     g.waveChain(1, 0, {"OneShots/Pitched/FmBrass.sfz", "OneShots/Pitched/Accordion.sfz"}, {{0, 0.3f}, {1, 0.8f, 0.0f, 0.8f, 0.4f}});
+                     g.chainLoop(1, 0, 1, 1);
+                     g.multisample(2, 0, "Wind/BrassSection.sfz");
+                     g.oscLevel(2, 0.6f);
+                     g.env(1, 20.0f, 400.0f, 0.9f, 350.0f);
+                     g.env(2, 40.0f, 500.0f, 0.5f, 300.0f);
+                     subtractive(g, "LP 24", 1800.0f, 0.1f, 0.35f);
+                     vibratoWheel(g, 1, 0.06f);
+                     reverb(g, ReverbPlate, 0.2f);
+                 }});
+    d.push_back({"Brass", "Stab Section", "Osc 1: a WaveChain hitting a detuned saw stab with an FM brass an octave up behind it; Osc 2: the poly brass. Squashed and punchy. Wheel: opens up.",
+                 [](G& g) {
+                     g.waveChain(1, 0, {"OneShots/Pitched/SawStab.sfz", "OneShots/Pitched/FmBrass.sfz"}, {{0, 0.15f}, {1, 0.8f, 12.0f, 0.4f, 0.2f}}, "Once");
+                     g.multisample(2, 0, "Synth/PolyBrass.sfz");
+                     g.oscLevel(2, 0.6f);
+                     g.env(1, 2.0f, 500.0f, 0.5f, 250.0f);
+                     g.env(2, 2.0f, 300.0f, 0.2f, 200.0f);
+                     subtractive(g, "JP-8 LP 24", 2000.0f, 0.15f, 0.35f);
+                     g.fx(kMain, FxSquash, 0, 0.35f, {0.45f, 0.5f, 0.5f, 0.9f, 0.5f, 0.5f, 0.55f, 0.5f, 0.5f, 0.5f, 0.5f});
+                     reverb(g, ReverbRoom, 0.2f);
+                 }});
+
+    d.push_back({"Arps", "Djembe Circle", "Hold a chord: an up-down arpeggio in sixteenths, each step a WaveChain of a djembe slap and a balafon pinned to C; Osc 2: a sine body that follows. Wheel: more balafon.",
+                 [](G& g) {
+                     g.waveChain(1, 0, {"OneShots/Fixed/Djembe.sfz", "OneShots/Pitched/Balafon.sfz", "OneShots/Pitched/Marimba.sfz"},
+                                 {{0, 0.04f, 0.0f, 0.6f}, {1, 0.05f, 0.0f, 0.4f}, {2, 0.5f}}, "Once");
+                     g.chainSteps(1, 0, params::StKeyTrack, {1.0f, 0.0f, 1.0f}); // the balafon stays on C4 as a drone tick
+                     g.basic(2, 0, "Sine");
+                     g.oscLevel(2, 0.35f);
+                     g.mod("Mod Wheel", params::slotId(1, 0, "level"), 0.2f);
+                     g.env(1, 0.5f, 220.0f, 0.0f, 120.0f);
+                     g.set(params::arpSeqId(1, "arp"), "Up & Down");
+                     g.set(params::arpSeqId(1, "octaves"), 2.0f);
+                     g.set(params::arpSeqId(1, "division"), "1/16");
+                     g.set(params::arpSeqId(1, "swing"), 0.2f);
+                     g.arpSteps(1, {0});
+                     g.mod("Arp Seq 1", params::envGateId(1), 1.0f);
+                     delay(g, DelayPingPong, 0.2f, 0.3f, 6.0f);
+                     reverb(g, ReverbRoom, 0.2f);
+                     g.testSeconds = 2.0f;
+                 }});
+    d.push_back({"Arps", "Chip Coins", "A one-finger sequence on a WaveChain of chip plucks with a coin blip every other step; Osc 2: a SID triangle. Bonus stage music. Wheel: filter.",
+                 [](G& g) {
+                     g.waveChain(1, 0, {"OneShots/Pitched/ChipPluck.sfz", "OneShots/Fixed/CoinBlip.sfz"}, {{0, 0.1f}, {1, 0.3f, 0.0f, 0.3f}}, "Once");
+                     g.slot(2, 0, "SID");
+                     g.sset(2, 0, "vco64_wave", "Triangle");
+                     g.oscLevel(2, 0.35f);
+                     g.env(1, 0.5f, 250.0f, 0.0f, 120.0f);
+                     g.env(2, 0.5f, 150.0f, 0.0f, 100.0f);
+                     subtractive(g, "6581 LP", 2500.0f, 0.2f, 0.3f);
+                     g.set(params::arpSeqId(1, "division"), "1/16");
+                     g.arpSteps(1, {0, 7, 12, 7, 0, R, 4, 7, 12, 16, 12, R, 7, 4, 0, R});
+                     g.mod("Arp Seq 1", params::envGateId(1), 1.0f);
+                     g.mod("Arp Seq 1", params::envGateId(2), 1.0f);
+                     delay(g, DelayStereo, 0.2f, 0.3f, 6.0f);
+                     g.testNote = 60;
+                     g.testSeconds = 2.0f;
+                 }});
+
+    d.push_back({"FX", "Storm Front", "Osc 1: a WaveChain rolling thunder into whooshes and back with long fades; Osc 2: the rain loop; Osc 3: brown noise wind. Hold for weather. Wheel: more rain.",
+                 [](G& g) {
+                     g.waveChain(1, 0, {"OneShots/Fixed/Thunder.sfz", "OneShots/Fixed/Whoosh.sfz"},
+                                 {{0, 3.0f, 0.0f, 1.0f, 0.4f}, {1, 1.2f, 0.0f, 0.6f, 0.5f}, {1, 1.2f, -5.0f, 0.5f, 0.5f}});
+                     g.chainSteps(1, 0, params::StPan, {0.0f, -0.6f, 0.6f});
+                     g.multisample(2, 0, "Fx/RainLoop.sfz");
+                     g.oscLevel(2, 0.4f);
+                     g.mod("Mod Wheel", params::slotId(2, 0, "level"), 0.4f);
+                     g.noise(3, 0, "Brown", 0.2f);
+                     g.oscLevel(3, 0.1f);
+                     g.env(1, 200.0f, 1000.0f, 1.0f, 2500.0f);
+                     reverb(g, ReverbVintageHall, 0.4f, 0.7f);
+                     g.testNote = 60;
+                     g.testSeconds = 4.0f;
+                 }});
+    d.push_back({"FX", "Sonar Station", "Osc 1: a WaveChain pinging sonar, a ratchet, a vibraslap and a cuica in synced quarters; Osc 2: the static texture wavetable. A submarine control room. Wheel: more static.",
+                 [](G& g) {
+                     g.waveChain(1, 0, {"OneShots/Fixed/Sonar.sfz", "OneShots/Fixed/Ratchet.sfz", "OneShots/Fixed/Vibraslap.sfz", "OneShots/Fixed/Cuica.sfz"},
+                                 {{0, 0.5f}, {1, 0.5f, 0.0f, 0.5f}, {2, 0.5f, 0.0f, 0.5f}, {3, 0.5f, 0.0f, 0.6f}});
+                     g.chainSync(1, 0, {8.0f, 4.0f, 4.0f, 4.0f});
+                     g.chainSteps(1, 0, params::StPan, {0.0f, -0.5f, 0.5f, 0.2f});
+                     g.wavetable(2, 0, "Moder/Texture/Static.wav", 0.3f);
+                     g.oscLevel(2, 0.15f);
+                     g.mod("Mod Wheel", params::slotId(2, 0, "level"), 0.3f);
+                     g.env(1, 1.0f, 1000.0f, 1.0f, 1500.0f);
+                     g.filter(kVoice, 0, "SM BP", 1800.0f, 0.2f);
+                     g.fx(kMain, FxDelay, DelayTape, 0.3f, {0.5f, 0.45f, 0.4f, fxmap::divisionValue(8), 0.4f});
+                     reverb(g, ReverbVintageHall, 0.35f);
+                     g.testSeconds = 3.0f;
+                 }});
+    // Phase distortion: two lines of warped cosines, their DCW envelopes doing what a filter would elsewhere
+    {
+        using moder::PdSettings;
+        constexpr int Saw = 0, Square = 1, Pulse = 2, DoubleSine = 3, SawPulse = 4, ResoSaw = 5, ResoTri = 6, ResoTrap = 7, None = -1;
+        const auto flat = pdEnv({{99, 0}}, -1);
+        (void)ResoTri;
+        d.push_back({"Bass", "Reso Thump", "Phase distortion resonant saw: the DCW sweeps the resonance down from the top on every note, no filter. Velocity and the wheel open it.",
+                     [=](G& g) {
+                         PdSettings v;
+                         v.lines[0] = pdLine(ResoSaw, None, flat, pdEnv({{99, 92}, {62, 30}, {50, 0}}, 1), pdEnv({{99, 99}, {75, 0}}, 0), 3, 2);
+                         g.pd(1, 0, v);
+                         g.basic(1, 1, "Sine");
+                         g.sset(1, 1, "octave", -1.0f);
+                         g.sset(1, 1, "level", 0.45f);
+                         g.set(params::oscId(1, "octave"), -1.0f);
+                         g.env(1, 0.0f, 0.0f, 1.0f, 140.0f);
+                         g.mod("Velocity", params::slotId(1, 0, "pd_warp"), 0.2f);
+                         g.mod("Mod Wheel", params::slotId(1, 0, "pd_warp"), 0.35f);
+                         g.set(params::voiceMode, "Mono");
+                         g.set(params::glideTime, 30.0f);
+                         g.testNote = 36;
+                     }});
+        d.push_back({"Keys", "Phase Piano", "A saw and a detuned double sine on two phase distortion lines, the DCW and DCA decaying together like a struck string. Velocity: brighter.",
+                     [=](G& g) {
+                         PdSettings v;
+                         v.lineMode = moder::kPdLine12;
+                         v.detuneFine = 5;
+                         v.lines[0] = pdLine(Saw, None, flat, pdEnv({{99, 75}, {48, 25}, {35, 5}}, -1), pdEnv({{99, 99}, {50, 72}, {28, 0}}, -1), 5, 4);
+                         v.lines[1] = pdLine(DoubleSine, None, flat, pdEnv({{99, 50}, {40, 10}}, -1), pdEnv({{99, 90}, {45, 60}, {26, 0}}, -1), 5, 4);
+                         g.pd(1, 0, v);
+                         g.env(1, 0.0f, 0.0f, 1.0f, 900.0f);
+                         g.mod("Velocity", params::slotId(1, 0, "pd_warp"), 0.3f);
+                         g.mod("Mod Wheel", params::slotId(1, 0, "pd_warp"), -0.3f);
+                         chorus(g, ChorusI, 0.3f);
+                         reverb(g, ReverbRoom, 0.15f);
+                     }});
+        d.push_back({"Pads", "Line Choir", "Square and double sine alternating on two detuned phase distortion lines; the DCW rises slowly while held, a delayed vibrato. Wheel: more warp.",
+                     [=](G& g) {
+                         PdSettings v;
+                         v.lineMode = moder::kPdLine11;
+                         v.detuneFine = 9;
+                         v.vibWave = 0;
+                         v.vibDelay = 45;
+                         v.vibRate = 55;
+                         v.vibDepth = 18;
+                         v.lines[0] = pdLine(Square, DoubleSine, flat, pdEnv({{45, 20}, {22, 55}, {40, 0}}, 1), pdEnv({{42, 99}, {50, 0}}, 0), 2, 0);
+                         g.pd(1, 0, v);
+                         g.env(1, 0.0f, 0.0f, 1.0f, 2500.0f);
+                         g.mod("Mod Wheel", params::slotId(1, 0, "pd_warp"), 0.4f);
+                         chorus(g, ChorusI, 0.4f);
+                         reverb(g, ReverbVintageHall, 0.3f, 0.6f);
+                     }});
+        d.push_back({"Leads", "Trap Sweep", "Phase distortion trapezoid resonance with a pitch blip at the start; the DCW climbs to a nasal peak. Mono with glide. Wheel: resonance up.",
+                     [=](G& g) {
+                         PdSettings v;
+                         v.vibDelay = 30;
+                         v.vibRate = 62;
+                         v.vibDepth = 20;
+                         v.lines[0] = pdLine(ResoTrap, None, pdEnv({{99, 10}, {70, 0}}, -1), pdEnv({{55, 70}, {30, 45}, {60, 0}}, 1), pdEnv({{99, 99}, {68, 0}}, 0), 4, 0);
+                         g.pd(1, 0, v);
+                         g.env(1, 0.0f, 0.0f, 1.0f, 300.0f);
+                         g.mod("Mod Wheel", params::slotId(1, 0, "pd_warp"), 0.35f);
+                         g.mod("Velocity", params::slotId(1, 0, "pd_warp"), 0.15f);
+                         g.set(params::voiceMode, "Legato");
+                         g.set(params::glideTime, 60.0f);
+                         delay(g, DelayStereo, 0.2f, 0.3f);
+                     }});
+        d.push_back({"Bells", "Ring Glass", "Two phase distortion lines a twelfth apart, ring-modulated: a double sine and a pulse make clangy glass partials that ring out. Velocity: brighter.",
+                     [=](G& g) {
+                         PdSettings v;
+                         v.lineMode = moder::kPdLine12;
+                         v.ring = true;
+                         v.detuneOctave = 1;
+                         v.detuneNote = 7;
+                         v.detuneFine = 3;
+                         v.lines[0] = pdLine(DoubleSine, None, flat, pdEnv({{99, 40}, {30, 10}}, -1), pdEnv({{99, 99}, {24, 0}}, -1), 0, 3);
+                         v.lines[1] = pdLine(Pulse, None, flat, pdEnv({{99, 60}, {40, 15}}, -1), pdEnv({{99, 99}, {34, 0}}, -1), 0, 3);
+                         g.pd(1, 0, v);
+                         g.env(1, 0.0f, 0.0f, 1.0f, 3000.0f);
+                         g.mod("Velocity", params::slotId(1, 0, "pd_warp"), 0.25f);
+                         g.mod("Mod Wheel", params::slotId(1, 0, "pd_warp"), -0.4f);
+                         reverb(g, ReverbPlate, 0.3f, 0.6f);
+                     }});
+        d.push_back({"Brass", "PD Section", "Two detuned phase distortion saws with a swelling DCW, like a brass filter opening, and a saw-pulse octave for bite. Velocity: harder attack.",
+                     [=](G& g) {
+                         PdSettings v;
+                         v.lineMode = moder::kPdLine12;
+                         v.detuneOctave = 1;
+                         v.detuneFine = 8;
+                         v.vibDelay = 50;
+                         v.vibRate = 50;
+                         v.vibDepth = 10;
+                         v.lines[0] = pdLine(Saw, None, flat, pdEnv({{68, 85}, {45, 62}, {55, 0}}, 1), pdEnv({{80, 99}, {60, 0}}, 0), 3, 1);
+                         v.lines[1] = pdLine(SawPulse, None, flat, pdEnv({{60, 60}, {45, 40}, {55, 0}}, 1), pdEnv({{78, 70}, {60, 0}}, 0), 3, 1);
+                         g.pd(1, 0, v);
+                         g.env(1, 0.0f, 0.0f, 1.0f, 400.0f);
+                         g.mod("Velocity", params::slotId(1, 0, "pd_warp"), 0.25f);
+                         g.mod("Mod Wheel", params::slotId(1, 0, "pd_warp"), 0.3f);
+                         chorus(g, ChorusI, 0.25f);
+                         reverb(g, ReverbRoom, 0.15f);
+                     }});
+    }
+
     return d;
 }
 
@@ -2751,7 +4039,7 @@ void listParameters() {
 int main(int argc, char** argv) {
     juce::ScopedJuceInitialiser_GUI juce;
     if (argc < 2) {
-        std::fprintf(stderr, "usage: moder_patchgen <out dir> | --list\n");
+        std::fprintf(stderr, "usage: moder_patchgen <out dir> [name filter] | --list\n");
         return 2;
     }
     if (juce::String(argv[1]) == "--list") {
@@ -2762,6 +4050,17 @@ int main(int argc, char** argv) {
     constexpr double kTargetDb = -20.0; // RMS of the test chord
 
     auto defs = patches();
+    if (argc >= 3) { // only the patches whose name contains one of argv[2]'s comma-separated parts (to (re)generate a few)
+        const auto parts = juce::StringArray::fromTokens(argv[2], ",", "");
+        defs.erase(std::remove_if(defs.begin(), defs.end(),
+                                  [&](const Def& d) {
+                                      for (const auto& part : parts)
+                                          if (part.isNotEmpty() && juce::String(d.name).containsIgnoreCase(part.trim()))
+                                              return false;
+                                      return true;
+                                  }),
+                   defs.end());
+    }
     std::map<juce::String, int> perCategory;
     for (const auto& def : defs) {
         auto p = std::make_unique<ModerProcessor>();

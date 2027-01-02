@@ -40,6 +40,9 @@ struct SlotView
     float vcoWidth = 0.5f;
     bool physical = false;                    // a Physical slot: the preview renders its response (no single cycle)
     PhysicalSettings physSet;
+    bool pd = false;                          // a phase distortion slot: drawn from pdSet at its peak DCW (+ pdWarp)
+    PdSettings pdSet;
+    float pdWarp = 0.0f;
 
     UnisonSettings unisonSettings() const noexcept
     {
@@ -56,7 +59,7 @@ struct SlotView
         return u;
     }
 
-    bool sounding() const noexcept { return (table != nullptr || fm || vco) && level > 0.0f; }
+    bool sounding() const noexcept { return (table != nullptr || fm || vco || pd) && level > 0.0f; }
 
     /** Display gain: a pulse (saw - shifted saw) peaks at max(2w, 2 - 2w); scale it back to +-1. */
     float displayScale() const noexcept
@@ -84,6 +87,7 @@ struct SlotView
             && direction == o.direction && assign == o.assign && curve == o.curve && fm == o.fm && (! fm || sameFm (o))
             && multisample == o.multisample && spectral == o.spectral && waveChain == o.waveChain
             && granular == o.granular && vco == o.vco && physical == o.physical
+            && pd == o.pd && (! pd || (pdSet == o.pdSet && juce::exactlyEqual (pdWarp, o.pdWarp)))
             && (! physical || (physSet.exciter == o.physSet.exciter && physSet.resonator == o.physSet.resonator
                                && juce::exactlyEqual (physSet.decay, o.physSet.decay) && juce::exactlyEqual (physSet.tone, o.physSet.tone)
                                && juce::exactlyEqual (physSet.position, o.physSet.position)
@@ -157,11 +161,12 @@ private:
     void paintWaveChain (juce::Graphics&);              // a WaveChain slot: its steps and playheads
     void paintGranular (juce::Graphics&);               // a Granular slot: its waveform, loop, heads and grains
     void paintPhysical (juce::Graphics&);               // a Physical slot: the envelope of one rendered note
-    bool hasSculpt() const { return view.type != params::TypeMultisample && view.type != params::TypeSpectral && ! isWaveChain() && ! isGranular() && ! view.vco && ! view.physical; }
+    bool hasSculpt() const { return view.type != params::TypeMultisample && view.type != params::TypeSpectral && ! isWaveChain() && ! isGranular() && ! view.vco && ! view.physical && ! view.pd; }
     bool isSpectral() const { return view.type == params::TypeSpectral; }   // a click opens the spectral editor
     bool isWaveChain() const { return view.type == params::TypeWaveChain; } // a click opens the chain editor
     bool isGranular() const { return view.type == params::TypeGranular; }   // a click opens the granular editor
     bool isMultisample() const { return view.type == params::TypeMultisample; }   // a click opens the zone editor
+    bool isPd() const { return view.pd; }                                         // a click opens the phase distortion editor
     juce::Rectangle<float> sculptButton() const { return { 16.0f, 16.0f, 68.0f, 24.0f }; }
 
     ModerProcessor& processor;

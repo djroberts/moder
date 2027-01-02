@@ -65,6 +65,9 @@ public:
     // (not scanned; "" = none). Stored in the same settings file.
     juce::File sampleFolder() const;
     void setSampleFolder(const juce::File&); // juce::File() clears it
+    // The phase distortion library's folder (scanned by PdLibrary; stored here so both share one settings file).
+    juce::File pdFolder() const;
+    void setPdFolder(const juce::File&); // juce::File() clears it
 
     // A snapshot of the library (cheap to copy, never changes; a new one replaces it after a scan). Any thread.
     std::shared_ptr<const VoiceList> voices() const;

@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<ModerPatch name="Hang Cloud" category="Pads" version="1">
+  <Description>Osc 1: a WaveChain looping hang drum, crotale and a mark-tree glissando, panned around; Osc 2: a spectral freeze of the nebula pad. Into a shimmer. Wheel: more nebula.</Description>
+  <MODER osc2_s1_spectral_path="@presets/Multisamples/Pads/Nebula.sfz"
+         mod1_dst="osc2_s1_level" patch_name="Hang Cloud" patch_category="Pads">
+    <PARAM id="env1_attack" value="300.0"/>
+    <PARAM id="env1_decay" value="1999.999755859375"/>
+    <PARAM id="env1_release" value="3500.000244140625"/>
+    <PARAM id="env1_sustain" value="1.0"/>
+    <PARAM id="mod1_amt" value="0.3999999761581421"/>
+    <PARAM id="mod1_src" value="9.0"/>
+    <PARAM id="osc1_s1_send1" value="1.0"/>
+    <PARAM id="osc1_s1_type" value="9.0"/>
+    <PARAM id="osc1_s2_send1" value="1.0"/>
+    <PARAM id="osc1_s3_send1" value="1.0"/>
+    <PARAM id="osc1_s4_send1" value="1.0"/>
+    <PARAM id="osc1_s5_send1" value="1.0"/>
+    <PARAM id="osc2_s1_level" value="0.3499999940395355"/>
+    <PARAM id="osc2_s1_send1" value="1.0"/>
+    <PARAM id="osc2_s1_type" value="8.0"/>
+    <PARAM id="osc2_s2_send1" value="1.0"/>
+    <PARAM id="osc2_s3_send1" value="1.0"/>
+    <PARAM id="osc2_s4_send1" value="1.0"/>
+    <PARAM id="osc2_s5_send1" value="1.0"/>
+    <PARAM id="voice_lane1_volume" value="0.6299999952316284"/>
+    <PARAM id="voice_lane2_volume" value="0.3149999976158142"/>
+    <PARAM id="voice_lane3_volume" value="0.3149999976158142"/>
+    <PARAM id="voice_lane4_volume" value="0.3149999976158142"/>
+    <BUSFX>
+      <SLOT pool="0" bus="3" order="0" type="12.0" on="1.0" mode="0.0" mix="0.300000011920929"
+            p1="0.5791317820549011" p2="0.4000000059604645" p3="0.75" p4="0.6458333134651184"
+            p5="0.6000000238418579" p6="0.0" p7="0.0" p8="0.0" p9="0.0" p10="0.0"
+            p11="0.0"/>
+    </BUSFX>
+    <SPECTRAL>
+      <SLOT speed="0.300000011920929" stereo="1.0" key="8"/>
+    </SPECTRAL>
+    <WAVECHAIN>
+      <SLOT steps="4.0" loop_end="3.0" s1_seconds="1.0" s1_fade="0.5" s2_source="1.0"
+            s2_seconds="0.800000011920929" s2_fade="0.5" s2_level="0.5" s2_pan="-0.6000000238418579"
+            s2_semis="12.0" s3_seconds="1.0" s3_fade="0.5" s3_level="0.800000011920929"
+            s3_pan="0.300000011920929" s3_semis="7.0" s4_source="2.0" s4_seconds="1.200000047683716"
+            s4_fade="0.6000000238418579" s4_level="0.300000011920929" s4_pan="0.6000000238418579"
+            key="0">
+        <SOURCE path="@presets/OneShots/Pitched/HangDrum.sfz"/>
+        <SOURCE path="@presets/OneShots/Pitched/Crotale.sfz"/>
+        <SOURCE path="@presets/OneShots/Fixed/MarkTree.sfz"/>
+      </SLOT>
+    </WAVECHAIN>
+  </MODER>
+</ModerPatch>

@@ -199,6 +199,7 @@ ModerProcessor::ModerProcessor()
         p.physSpread = raw(params::keyId(key, "phys_spread"));
         p.physBridge = raw(params::keyId(key, "phys_bridge"));
         p.physCourses = raw(params::keyId(key, "phys_courses"));
+        p.pdWarp = raw(params::keyId(key, "pd_warp"));
     }
     for (int path = 0; path < params::kNumPaths; ++path) {
         auto& pp = paths_[static_cast<size_t>(path)];
@@ -264,6 +265,7 @@ ModerProcessor::ModerProcessor()
     clearWaveChain();
     clearGranular();
     clearVco64Tables();
+    clearPd();
     clearInserts();
     clearBusFx();
     for (int i = 0; i < params::kNumAutomationSlots; ++i) {
@@ -670,6 +672,13 @@ juce::AudioProcessorValueTreeState::ParameterLayout ModerProcessor::createLayout
                                                          Attr().withStringFromValueFunction([](float v, int) {
                                                              return String(v * moder::phys::kMaxSpreadCents, 1) + " ct";
                                                          })));
+        // Phase distortion generator (version 13): Warp, added to every DCW (the voice itself is in the PD store)
+        layout.add(std::make_unique<AudioParameterFloat>(ParameterID{params::slotId(kOsc, s, "pd_warp"), 13}, slot + "PD Warp",
+                                                         NormalisableRange<float>{-1.0f, 1.0f}, 0.0f,
+                                                         Attr().withStringFromValueFunction([](float v, int) {
+                                                             const int pct = roundToInt(v * 100.0f);
+                                                             return (pct > 0 ? "+" : "") + String(pct) + " %";
+                                                         }).withValueFromStringFunction([](const String& t) { return t.getFloatValue() / 100.0f; })));
     }
     } // oscillators
 
@@ -1195,6 +1204,15 @@ void ModerProcessor::pullParameters() {
             slot.unison = 1;
             slot.stack = 0;
             break;
+        case params::TypePhaseDist:
+            // As noise: the engine plays the two lines; the table only marks the slot as active.
+            slot.table = &moder::builtinWavetable(moder::Waveform::Sine);
+            slot.pd = true;
+            slot.pdSettings = pdSettings(s);
+            slot.pdWarp = sp.pdWarp->load();
+            slot.unison = 1;
+            slot.stack = 0;
+            break;
         case params::TypeSpectral:
             // As noise: the engine resynthesises the analysed source; the table only marks the slot as active.
             slot.spectral = sources_.getSpectral(s);
@@ -1243,7 +1261,7 @@ void ModerProcessor::pullParameters() {
             slot.unison = 1;
             slot.stack = 0;
         }
-        if (slot.noise || slot.fm || slot.physical || slot.multisample != nullptr || slot.spectral != nullptr || slot.waveChain != nullptr
+        if (slot.noise || slot.fm || slot.physical || slot.pd || slot.multisample != nullptr || slot.spectral != nullptr || slot.waveChain != nullptr
             || slot.granular != nullptr) {
             slot.phase = 0.0f;
             slot.pulseWidth = 0.0f;
@@ -1255,8 +1273,8 @@ void ModerProcessor::pullParameters() {
             slot.warp.second[w] = sp.warpSecond[w]->load();
             slot.warp.src[w] = juce::jlimit(0, moder::kNumGeneratorSlots - 1, static_cast<int>(sp.warpSource[w]->load()));
         }
-        if (slot.multisample != nullptr || slot.vco64 || slot.physical)
-            slot.warp = moder::WarpStack{}; // warps don't apply to samples (yet) or the VCO64 chip oscillator
+        if (slot.multisample != nullptr || slot.vco64 || slot.physical || slot.pd)
+            slot.warp = moder::WarpStack{}; // warps don't apply to samples (yet), the VCO64 chip oscillator or phase distortion
         if (slot.spectral != nullptr || slot.granular != nullptr || slot.waveChain != nullptr)
             slot.warp.mode.fill(moder::WarpMode::Off); // no warps: the amounts are the spectral / granular / chain macros
         // Spectral stages play a baked copy of the source once it's ready (until then the plain source).
@@ -1531,6 +1549,16 @@ void ModerProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBu
                 voice.isActive() && !synthParams_.lfo[static_cast<size_t>(l)].global ? static_cast<float>(voice.lfoPhase(l)) : -1.0f,
                 std::memory_order_relaxed);
         uiVoices_.age[vs].store(voice.age(), std::memory_order_relaxed);
+        if (const int pw = uiVoices_.pdWatch.load(std::memory_order_relaxed); pw >= 0 && pw < params::kNumSlotKeys) {
+            const auto& st = voice.oscillator(params::keyOsc(pw) - 1).pdVoice(static_cast<size_t>(params::keySlot(pw)));
+            auto& live = uiVoices_.pdLive[vs];
+            const bool on = voice.isActive() && st.started;
+            for (size_t i = 0; i < 6; ++i) {
+                const auto& e = st.env[i / 3][i % 3];
+                live[i].store(on ? static_cast<float>(e.step + (e.released ? 100 : 0)) : -1.0f, std::memory_order_relaxed);
+                live[6 + i].store(static_cast<float>(e.value), std::memory_order_relaxed);
+            }
+        }
         if (voice.isActive() && (newest < 0 || voice.age() > synth_.voice(newest).age()))
             newest = v;
     }
@@ -2206,6 +2234,7 @@ std::unique_ptr<juce::XmlElement> ModerProcessor::createStateXml() {
     saveWaveChainToState();
     saveGranularToState();
     saveVco64TablesToState();
+    savePdToState();
     return apvts_.copyState().createXml();
 }
 
@@ -2382,6 +2411,7 @@ void ModerProcessor::applyStateXml(const juce::XmlElement& source) {
             loadWaveChainFromState();
             loadGranularFromState();
             loadVco64TablesFromState();
+            loadPdFromState();
             loadCurvesFromState();
             loadModFromState();
             loadLfoPullsFromState();
@@ -2928,9 +2958,40 @@ bool ModerProcessor::modSourceCanBeGlobal(int source) const {
 juce::String ModerProcessor::modSourceGlobalAction(int source) const {
     if (modSourceIsGlobal(source) || !modSourceCanBeGlobal(source))
         return {};
-    const auto name = params::modSources[source];
+    const auto name = modSourceName(source);
     return moder::modSourceLfo(static_cast<moder::ModSource>(source)) >= 0 ? "makes " + name + " global"
                                                                              : "sets " + name + " to Free";
+}
+
+// ---------------------------------------------------------------------------------------------
+// Macro names
+
+juce::String ModerProcessor::macroName(int macro) const {
+    if (macro < 0 || macro >= params::kNumMacros)
+        return {};
+    const auto name = apvts_.state.getProperty(params::macroNameProperty(macro)).toString().trim();
+    return name.isNotEmpty() ? name : "Macro " + juce::String(macro + 1);
+}
+
+bool ModerProcessor::macroHasName(int macro) const {
+    return macro >= 0 && macro < params::kNumMacros
+        && apvts_.state.getProperty(params::macroNameProperty(macro)).toString().trim().isNotEmpty();
+}
+
+void ModerProcessor::setMacroName(int macro, const juce::String& name) {
+    if (macro < 0 || macro >= params::kNumMacros)
+        return;
+    const auto clean = name.trim().substring(0, params::kMacroNameMaxLength);
+    if (clean.isEmpty() || clean == "Macro " + juce::String(macro + 1))
+        apvts_.state.removeProperty(params::macroNameProperty(macro), nullptr);
+    else
+        apvts_.state.setProperty(params::macroNameProperty(macro), clean, nullptr);
+}
+
+juce::String ModerProcessor::modSourceName(int source) const {
+    if (const int m = moder::modSourceMacro(static_cast<moder::ModSource>(source)); m >= 0)
+        return macroName(m);
+    return params::modSources[juce::jlimit(0, params::modSources.size() - 1, source)];
 }
 
 void ModerProcessor::makeModSourceGlobal(int source) {
@@ -4877,4 +4938,171 @@ void ModerProcessor::loadWaveChainFromState() {
 
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter() {
     return new ModerProcessor();
+}
+
+// ---------------------------------------------------------------------------------------------
+// Phase distortion store
+
+float ModerProcessor::pdValue(int slot, int field) const {
+    if (slot < 0 || slot >= params::kNumSlotKeys || field < 0 || field >= params::kNumPdFields)
+        return 0.0f;
+    return (*pd_)[static_cast<size_t>(slot)][static_cast<size_t>(field)].load(std::memory_order_relaxed);
+}
+
+void ModerProcessor::setPdValue(int slot, int field, float value) {
+    if (slot < 0 || slot >= params::kNumSlotKeys || field < 0 || field >= params::kNumPdFields)
+        return;
+    const auto& f = params::pdFields[field];
+    (*pd_)[static_cast<size_t>(slot)][static_cast<size_t>(field)].store(juce::jlimit(f.min, f.max, std::round(value)), std::memory_order_relaxed);
+}
+
+moder::PdSettings ModerProcessor::pdSettings(int slot) const {
+    moder::PdSettings s;
+    auto i = [&](int f) { return juce::roundToInt(pdValue(slot, f)); };
+    s.lineMode = juce::jlimit(0, moder::kNumPdLineModes - 1, i(params::PdLine));
+    s.ring = i(params::PdRing) != 0;
+    s.noise = i(params::PdNoise) != 0;
+    s.octave = i(params::PdOctave);
+    s.detuneDown = i(params::PdDetDown) != 0;
+    s.detuneOctave = i(params::PdDetOct);
+    s.detuneNote = i(params::PdDetNote);
+    s.detuneFine = i(params::PdDetFine);
+    s.vibWave = i(params::PdVibWave);
+    s.vibDelay = i(params::PdVibDelay);
+    s.vibRate = i(params::PdVibRate);
+    s.vibDepth = i(params::PdVibDepth);
+    for (int l = 0; l < 2; ++l) {
+        auto& line = s.lines[static_cast<size_t>(l)];
+        line.wave1 = i(params::pdLineField(l, params::PdWave1));
+        line.wave2 = i(params::pdLineField(l, params::PdWave2));
+        line.dcwKeyFollow = i(params::pdLineField(l, params::PdDcwKf));
+        line.dcaKeyFollow = i(params::pdLineField(l, params::PdDcaKf));
+        moder::PdEnvelope* envs[3] = {&line.dco, &line.dcw, &line.dca};
+        for (int e = 0; e < 3; ++e) {
+            auto& env = *envs[e];
+            env.sustain = i(params::pdEnvField(l, e, params::PdSus));
+            env.end = i(params::pdEnvField(l, e, params::PdEnd));
+            for (int k = 0; k < moder::kPdSteps; ++k) {
+                env.rate[static_cast<size_t>(k)] = static_cast<std::uint8_t>(i(params::pdEnvField(l, e, params::PdRate + k)));
+                env.level[static_cast<size_t>(k)] = static_cast<std::uint8_t>(i(params::pdEnvField(l, e, params::PdLevel + k)));
+            }
+        }
+    }
+    return s;
+}
+
+void ModerProcessor::setPdSettings(int slot, const moder::PdSettings& s) {
+    auto set = [&](int f, int v) { setPdValue(slot, f, static_cast<float>(v)); };
+    set(params::PdLine, s.lineMode);
+    set(params::PdRing, s.ring ? 1 : 0);
+    set(params::PdNoise, s.noise ? 1 : 0);
+    set(params::PdOctave, s.octave);
+    set(params::PdDetDown, s.detuneDown ? 1 : 0);
+    set(params::PdDetOct, s.detuneOctave);
+    set(params::PdDetNote, s.detuneNote);
+    set(params::PdDetFine, s.detuneFine);
+    set(params::PdVibWave, s.vibWave);
+    set(params::PdVibDelay, s.vibDelay);
+    set(params::PdVibRate, s.vibRate);
+    set(params::PdVibDepth, s.vibDepth);
+    for (int l = 0; l < 2; ++l) {
+        const auto& line = s.lines[static_cast<size_t>(l)];
+        set(params::pdLineField(l, params::PdWave1), line.wave1);
+        set(params::pdLineField(l, params::PdWave2), line.wave2);
+        set(params::pdLineField(l, params::PdDcwKf), line.dcwKeyFollow);
+        set(params::pdLineField(l, params::PdDcaKf), line.dcaKeyFollow);
+        const moder::PdEnvelope* envs[3] = {&line.dco, &line.dcw, &line.dca};
+        for (int e = 0; e < 3; ++e) {
+            const auto& env = *envs[e];
+            set(params::pdEnvField(l, e, params::PdSus), env.sustain);
+            set(params::pdEnvField(l, e, params::PdEnd), env.end);
+            for (int k = 0; k < moder::kPdSteps; ++k) {
+                set(params::pdEnvField(l, e, params::PdRate + k), env.rate[static_cast<size_t>(k)]);
+                set(params::pdEnvField(l, e, params::PdLevel + k), env.level[static_cast<size_t>(k)]);
+            }
+        }
+    }
+}
+
+void ModerProcessor::resetPd(int slot) {
+    if (slot < 0 || slot >= params::kNumSlotKeys)
+        return;
+    for (int f = 0; f < params::kNumPdFields; ++f)
+        setPdValue(slot, f, params::pdFields[f].def);
+    pdNames_[static_cast<size_t>(slot)] = {};
+}
+
+void ModerProcessor::loadPdVoice(int slot, const moder::PdSettings& voice, const juce::String& name, bool fitAmpEnvelope) {
+    if (slot < 0 || slot >= params::kNumSlotKeys)
+        return;
+    setPdSettings(slot, voice);
+    pdNames_[static_cast<size_t>(slot)] = name;
+    if (!fitAmpEnvelope)
+        return;
+    const int env = juce::roundToInt(apvts_.getRawParameterValue(params::oscAmpEnvId(params::keyOsc(slot)))->load());
+    if (env < 0 || env >= params::kAmpEnvNone)
+        return;
+    // The longest DCA release of the sounding lines: from the sustain level down through the steps after it
+    const int mode = juce::jlimit(0, moder::kNumPdLineModes - 1, voice.lineMode);
+    double release = 0.05;
+    for (int l = 0; l < 2; ++l) {
+        if ((mode == moder::kPdLine1 || mode == moder::kPdLine11) && l == 1)
+            continue;
+        if (mode == moder::kPdLine2 && l == 0)
+            continue;
+        const auto& e = voice.lines[static_cast<size_t>(l)].dca;
+        const int end = juce::jlimit(0, moder::kPdSteps - 1, e.end);
+        const int from = e.sustain >= 0 && e.sustain < end ? e.sustain : end;
+        double level = e.level[static_cast<size_t>(juce::jmax(0, from))], t = 0.0;
+        for (int k = e.sustain >= 0 && e.sustain < end ? from + 1 : end; k <= end; ++k) {
+            const double target = e.level[static_cast<size_t>(k)];
+            t += std::abs(target - level) / moder::pd::segmentPerSecond(e.rate[static_cast<size_t>(k)]);
+            level = target;
+        }
+        release = std::max(release, t);
+    }
+    const int e = env + 1;
+    setParam(apvts_, params::envId(e, "attack"), 0.0f);
+    setParam(apvts_, params::envId(e, "hold"), 0.0f);
+    setParam(apvts_, params::envId(e, "sustain"), 1.0f);
+    setParam(apvts_, params::envId(e, "release"), static_cast<float>(std::min(10000.0, release * 1000.0 * 1.1)));
+}
+
+void ModerProcessor::clearPd() {
+    for (int s = 0; s < params::kNumSlotKeys; ++s)
+        resetPd(s);
+}
+
+// As the VCO64 table store: a PHASEDIST child with one SLOT per slot that differs from the defaults (or has a name).
+void ModerProcessor::savePdToState() {
+    static const juce::Identifier type{"PHASEDIST"}, slotType{"SLOT"};
+    auto state = apvts_.state;
+    state.removeChild(state.getChildWithName(type), nullptr);
+    juce::ValueTree tree(type);
+    for (int s = 0; s < params::kNumSlotKeys; ++s) {
+        juce::ValueTree t(slotType);
+        for (int f = 0; f < params::kNumPdFields; ++f)
+            if (const float v = pdValue(s, f); !juce::approximatelyEqual(v, params::pdFields[f].def))
+                t.setProperty(params::pdFields[f].name, v, nullptr);
+        if (pdNames_[static_cast<size_t>(s)].isNotEmpty())
+            t.setProperty("voice_name", pdNames_[static_cast<size_t>(s)], nullptr);
+        if (t.getNumProperties() > 0) {
+            t.setProperty("slot", s, nullptr);
+            tree.appendChild(t, nullptr);
+        }
+    }
+    state.appendChild(tree, nullptr);
+}
+
+void ModerProcessor::loadPdFromState() {
+    clearPd();
+    for (const auto& t : apvts_.state.getChildWithName("PHASEDIST")) {
+        const int s = t.getProperty("slot", -1);
+        if (s < 0 || s >= params::kNumSlotKeys)
+            continue;
+        for (int f = 0; f < params::kNumPdFields; ++f)
+            if (const juce::Identifier id{params::pdFields[f].name}; t.hasProperty(id))
+                setPdValue(s, f, t.getProperty(id));
+        pdNames_[static_cast<size_t>(s)] = t.getProperty("voice_name").toString();
+    }
 }

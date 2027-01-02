@@ -229,6 +229,9 @@ public:
     double envSeqPos(int envSeq) const noexcept { return envSeqShown_[static_cast<size_t>(envSeq)]; }
     float envSeqValue(int envSeq) const noexcept { return envSeqValue_[static_cast<size_t>(envSeq)]; }
 
+    // An oscillator's slots (for displays: e.g. a phase distortion slot's running envelopes).
+    const SlotOscillator& oscillator(int o) const noexcept { return osc_[static_cast<size_t>(o)]; }
+
     // For displays: -1 idle; 0..1 attack, 1..2 hold, 2..3 decay, 3 sustain, 4..5 release.
     // env 0 = amp, 1..7 = the modulation envelopes (idle once the voice is).
     float envelopePosition(int env = 0) const noexcept {

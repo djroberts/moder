@@ -62,6 +62,7 @@ struct FilterSettings {
     float res = 0.0f;       // 0..1
     float drive = 0.0f;     // 0..1
     float keyTrack = 0.0f;  // 0..1 (1 = cutoff follows the keyboard 1:1, around C4)
+    float cutoffModOct = 0.0f; // modulation, octaves on top of cutoff: ramped across the block, not glided
 };
 
 // One stereo filter, ported from aptum's FilterSlot. All topologies are zero-delay-feedback (TPT):
@@ -86,6 +87,7 @@ public:
     static constexpr int kMaxDisperserPoles = 100;
     static constexpr double kParamSmoothingSeconds = 0.003;
     static constexpr double kCutoffSmoothingSeconds = 0.03; // knob glide: host / UI updates arrive once per block
+                                                            // (modulation bypasses it, see cutoffModOct)
 
     void prepare(double sampleRate);
     void reset() noexcept;
@@ -170,6 +172,7 @@ private:
     std::array<Chan, 2> chans_{};
     std::array<float*, 2> combLine_{};
     int combMask_ = 0;
+    double modOct_ = 0.0; // cutoff modulation reached at the end of the last block
     double smoothedLog2Hz_ = 0.0, smoothedRes_ = 0.0, smoothCoeff_ = 0.1, cutoffCoeff_ = 0.02;
     float smoothedDrive_ = 0.0f;
     float driveGain_ = 1.0f, makeup_ = 1.0f; // from smoothedDrive_, refreshed per control tick

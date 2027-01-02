@@ -1,0 +1,69 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<ModerPatch name="Bitflip Hero" category="Leads" version="1">
+  <Description>Osc 1: the bit-flip wavetable; Osc 2: a SID pulse running its own octave arpeggio. An 8-bit guitar hero. Wheel: more bits flip.</Description>
+  <MODER osc1_s1_wavetable_path="@presets/Wavetables/Moder/Digital/BitFlip.wav"
+         mod1_dst="osc1_s1_index" mod2_dst="osc1_s1_index" mod3_dst="osc1_fine"
+         mod4_dst="voice_fx1_cutoff" mod5_dst="voice_fx1_cutoff" patch_name="Bitflip Hero"
+         patch_category="Leads">
+    <PARAM id="env1_attack" value="0.9999998807907104"/>
+    <PARAM id="env1_decay" value="300.0"/>
+    <PARAM id="env1_release" value="200.0"/>
+    <PARAM id="env1_sustain" value="0.8500000238418579"/>
+    <PARAM id="lfo2_delay" value="249.9999847412109"/>
+    <PARAM id="lfo2_fade" value="400.0"/>
+    <PARAM id="lfo2_rate" value="5.200001239776611"/>
+    <PARAM id="mod1_amt" value="0.6000000238418579"/>
+    <PARAM id="mod1_src" value="9.0"/>
+    <PARAM id="mod2_amt" value="0.2000000476837158"/>
+    <PARAM id="mod2_src" value="7.0"/>
+    <PARAM id="mod3_amt" value="0.1000000238418579"/>
+    <PARAM id="mod3_bipolar" value="1.0"/>
+    <PARAM id="mod3_src" value="5.0"/>
+    <PARAM id="mod4_amt" value="0.1200000047683716"/>
+    <PARAM id="mod4_src" value="7.0"/>
+    <PARAM id="mod5_amt" value="0.2999999523162842"/>
+    <PARAM id="mod5_src" value="9.0"/>
+    <PARAM id="osc1_s1_index" value="0.2000000029802322"/>
+    <PARAM id="osc1_s1_send1" value="1.0"/>
+    <PARAM id="osc1_s1_type" value="3.0"/>
+    <PARAM id="osc1_s2_send1" value="1.0"/>
+    <PARAM id="osc1_s3_send1" value="1.0"/>
+    <PARAM id="osc1_s4_send1" value="1.0"/>
+    <PARAM id="osc1_s5_send1" value="1.0"/>
+    <PARAM id="osc2_octave" value="1.0"/>
+    <PARAM id="osc2_s1_level" value="0.300000011920929"/>
+    <PARAM id="osc2_s1_send1" value="1.0"/>
+    <PARAM id="osc2_s1_type" value="11.0"/>
+    <PARAM id="osc2_s1_vco64_arp" value="1.0"/>
+    <PARAM id="osc2_s1_vco64_arp_speed" value="0.6000000238418579"/>
+    <PARAM id="osc2_s1_vco64_wave" value="3.0"/>
+    <PARAM id="osc2_s2_send1" value="1.0"/>
+    <PARAM id="osc2_s3_send1" value="1.0"/>
+    <PARAM id="osc2_s4_send1" value="1.0"/>
+    <PARAM id="osc2_s5_send1" value="1.0"/>
+    <PARAM id="voice_glide" value="20.0"/>
+    <PARAM id="voice_lane1_volume" value="0.2520000040531158"/>
+    <PARAM id="voice_lane2_volume" value="0.1260000020265579"/>
+    <PARAM id="voice_lane3_volume" value="0.1260000020265579"/>
+    <PARAM id="voice_lane4_volume" value="0.1260000020265579"/>
+    <PARAM id="voice_mode" value="2.0"/>
+    <FX>
+      <INSERT path="0" slot="0" lane="0" order="0" kind="1.0" mix="1.0" filter="45.0"
+              cutoff="5000.00048828125" res="0.2000000029802322" drive="0.0"
+              keytrack="0.5" shaper_mode="0.0" smooth="0.0" floor="-54.0" pre="3.576278686523438e-7"
+              post="3.576278686523438e-7" dist_mode="0.0" dist_drive="12.0"
+              dist_shape="0.0" dist_out="3.576278686523438e-7" ring_mode="0.0"
+              ring_track="0.0" ring_ratio="1.0" ring_hz="100.0000076293945"
+              rs_mode="0.0" rs_tune="0.0" rs_decay="400.0" rs_bright="0.5"
+              fl_rate="0.300000011920929" fl_depth="0.6000000238418579" fl_delay="2.0"
+              fl_feedback="0.5" fm_vowel="0.0" fm_shift="0.0" fm_sharp="0.3499999940395355"/>
+    </FX>
+    <BUSFX>
+      <SLOT pool="0" bus="3" order="0" type="3.0" on="1.0" mode="0.0" mix="0.2000000029802322"
+            p1="0.5" p2="0.300000011920929" p3="0.5" p4="0.4000000059604645"
+            p5="0.2000000029802322" p6="0.0" p7="0.0" p8="0.0" p9="0.0" p10="0.0"
+            p11="0.0"/>
+    </BUSFX>
+  </MODER>
+</ModerPatch>

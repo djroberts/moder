@@ -73,8 +73,6 @@ private:
     int uiProp(const juce::Identifier&, int fallback, int lo, int hi) const;
     void setUiProp(const juce::Identifier&, int value);
     void showOsc(int osc);
-    juce::Rectangle<int> ampEnvBounds() const;
-    void layoutAmpEnv();
     void showEnv(int index);
     void showLfo(int index);
     void refreshModulation();
@@ -95,7 +93,6 @@ private:
     // Created after the look-and-feel is set, so sliders build their value boxes with it.
     std::unique_ptr<moder::OscPanel> osc_; // the shown oscillator (rebuilt when another is picked)
     std::unique_ptr<moder::TabBar> oscTabs_;
-    std::unique_ptr<moder::Selector> ampEnv_; // the shown oscillator's amp envelope (title row, right)
     std::unique_ptr<moder::TabBar> envTabs_, lfoTabs_;
     std::unique_ptr<moder::ModSourceHandle> envHandle_, lfoHandle_;
     std::array<std::unique_ptr<moder::EnvPanel>, params::kNumEnvs> envs_;

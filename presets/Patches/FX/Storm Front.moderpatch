@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<ModerPatch name="Storm Front" category="FX" version="1">
+  <Description>Osc 1: a WaveChain rolling thunder into whooshes and back with long fades; Osc 2: the rain loop; Osc 3: brown noise wind. Hold for weather. Wheel: more rain.</Description>
+  <MODER osc2_s1_multisample_path="@presets/Multisamples/Fx/RainLoop.sfz"
+         mod1_dst="osc2_s1_level" patch_name="Storm Front" patch_category="FX">
+    <PARAM id="env1_attack" value="200.0"/>
+    <PARAM id="env1_decay" value="999.9999389648438"/>
+    <PARAM id="env1_release" value="2500.0"/>
+    <PARAM id="env1_sustain" value="1.0"/>
+    <PARAM id="mod1_amt" value="0.3999999761581421"/>
+    <PARAM id="mod1_src" value="9.0"/>
+    <PARAM id="osc1_s1_send1" value="1.0"/>
+    <PARAM id="osc1_s1_type" value="9.0"/>
+    <PARAM id="osc1_s2_send1" value="1.0"/>
+    <PARAM id="osc1_s3_send1" value="1.0"/>
+    <PARAM id="osc1_s4_send1" value="1.0"/>
+    <PARAM id="osc1_s5_send1" value="1.0"/>
+    <PARAM id="osc2_s1_level" value="0.4000000059604645"/>
+    <PARAM id="osc2_s1_send1" value="1.0"/>
+    <PARAM id="osc2_s1_type" value="7.0"/>
+    <PARAM id="osc2_s2_send1" value="1.0"/>
+    <PARAM id="osc2_s3_send1" value="1.0"/>
+    <PARAM id="osc2_s4_send1" value="1.0"/>
+    <PARAM id="osc2_s5_send1" value="1.0"/>
+    <PARAM id="osc3_s1_level" value="0.1000000014901161"/>
+    <PARAM id="osc3_s1_noise_tone" value="0.2000000476837158"/>
+    <PARAM id="osc3_s1_noise_type" value="3.0"/>
+    <PARAM id="osc3_s1_type" value="5.0"/>
+    <PARAM id="voice_lane1_volume" value="1.0"/>
+    <PARAM id="voice_lane2_volume" value="0.8669999837875366"/>
+    <PARAM id="voice_lane3_volume" value="0.8669999837875366"/>
+    <PARAM id="voice_lane4_volume" value="0.8669999837875366"/>
+    <ZONEMAP slot="8" name="RainLoop" warnings="">
+      <SAMPLE path="@presets/Multisamples/Fx/RainLoop_S1.flac" start="0" end="479999"
+              loop="2" loopStart="96000" loopEnd="479999" crossfade="0.0"/>
+      <ZONE sample="0" keyLo="0" keyHi="127" velLo="1" velHi="127" root="60"
+            keyTrack="1.0" tune="0.0" gain="0.0" pan="0.0" velTrack="0.0"/>
+    </ZONEMAP>
+    <BUSFX>
+      <SLOT pool="0" bus="3" order="0" type="1.0" on="1.0" mode="3.0" mix="0.4000000059604645"
+            p1="0.699999988079071" p2="0.6000000238418579" p3="0.2000000029802322"
+            p4="1.0" p5="0.800000011920929" p6="0.0" p7="0.0" p8="0.0" p9="0.0"
+            p10="0.0" p11="0.0"/>
+    </BUSFX>
+    <WAVECHAIN>
+      <SLOT steps="3.0" loop_end="2.0" s1_seconds="3.0" s1_fade="0.4000000059604645"
+            s2_source="1.0" s2_seconds="1.200000047683716" s2_fade="0.5"
+            s2_level="0.6000000238418579" s2_pan="-0.6000000238418579" s3_source="1.0"
+            s3_seconds="1.200000047683716" s3_fade="0.5" s3_level="0.5" s3_pan="0.6000000238418579"
+            s3_semis="-5.0" key="0">
+        <SOURCE path="@presets/OneShots/Fixed/Thunder.sfz"/>
+        <SOURCE path="@presets/OneShots/Fixed/Whoosh.sfz"/>
+      </SLOT>
+    </WAVECHAIN>
+  </MODER>
+</ModerPatch>

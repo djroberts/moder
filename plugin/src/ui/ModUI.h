@@ -22,21 +22,29 @@ public:
     int getSource() const noexcept { return source; }
     /** Compact (narrow spots, e.g. the macros): the socket dot and the text only, no grip dots. */
     void setCompact (bool c) { compact = c; repaint(); }
+    /** Compact only: the group starts at the left edge (long text is cut with an ellipsis) instead of centred. */
+    void setLeftAligned (bool l) { leftAligned = l; repaint(); }
+    const juce::String& getText() const noexcept { return text; }
+    void setText (const juce::String& t) { if (t != text) { text = t; repaint(); } }
     /** Where the cable starts: the socket dot's centre. */
     juce::Point<float> socketCentre() const;
 
     std::function<void (int source, const juce::MouseEvent&)> onDrag, onDrop;
+    /** Optional: a double-click, and a right-click (no drag starts from a right-click). */
+    std::function<void()> onDoubleClick, onMenu;
 
     void paint (juce::Graphics&) override;
     void mouseEnter (const juce::MouseEvent&) override { repaint(); }
     void mouseExit (const juce::MouseEvent&) override  { repaint(); }
+    void mouseDown (const juce::MouseEvent&) override;
     void mouseDrag (const juce::MouseEvent&) override;
     void mouseUp (const juce::MouseEvent&) override;
+    void mouseDoubleClick (const juce::MouseEvent&) override { if (onDoubleClick) onDoubleClick(); }
 
 private:
     int source = 0;
     juce::String text;
-    bool draggable = true, dragging = false, compact = false;
+    bool draggable = true, dragging = false, compact = false, leftAligned = false, menuGesture = false;
 };
 
 //==============================================================================

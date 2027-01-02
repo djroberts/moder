@@ -1,4 +1,5 @@
 #include "DxBrowser.h"
+#include "../PdLibrary.h"
 #include "TabBar.h"
 #include "Theme.h"
 
@@ -481,10 +482,19 @@ public:
         addAndMakeVisible (clearSamples);
         clearSamples.onClick = [this] { lib->setSampleFolder ({}); };
         clearSamples.setEnabled (lib->sampleFolder() != juce::File {});
+        pdLib->addChangeListener (this);
+        addAndMakeVisible (choosePd);
+        choosePd.onClick = [this] { choosePdFolder(); };
+        addAndMakeVisible (rescanPd);
+        rescanPd.onClick = [this] { pdLib->rescan(); };
         updateCounts();
         startTimerHz (10);
     }
-    ~SettingsPanel() override { lib->removeChangeListener (this); }
+    ~SettingsPanel() override
+    {
+        lib->removeChangeListener (this);
+        pdLib->removeChangeListener (this);
+    }
 
     void paint (juce::Graphics& g) override
     {
@@ -599,6 +609,39 @@ public:
         g.setFont (theme::font (12.5f, ! none));
         g.drawFittedText (none ? juce::String ("No folder chosen") : sDir.isDirectory() ? sDir.getFullPathName() : sDir.getFullPathName() + "  (not found)",
                           sampleFolderArea.reduced (16, 0), juce::Justification::centredLeft, 1, 0.7f);
+
+        // phase distortion library section
+        g.setColour (theme::well);
+        g.fillRoundedRectangle (pdArea.toFloat(), 12.0f);
+        g.setColour (theme::panelBorder);
+        g.drawRoundedRectangle (pdArea.toFloat(), 12.0f, 1.0f);
+        auto ps = pdArea.reduced (18, 14);
+        auto ph = ps.removeFromTop (22);
+        drawChip (g, ph.removeFromLeft (44).toFloat().withSizeKeepingCentre (40.0f, 18.0f), "PD", pdAccent, true);
+        ph.removeFromLeft (8);
+        g.setColour (theme::textStrong);
+        g.setFont (theme::font (14.0f, true));
+        g.drawText ("Phase distortion library", ph, juce::Justification::centredLeft);
+        ps.removeFromTop (4);
+        g.setColour (theme::textMuted);
+        g.setFont (theme::font (12.0f));
+        g.drawFittedText ("A folder of phase distortion sysex files (.syx: single tone dumps and banks). Every file in it and its sub-folders "
+                          "is indexed, so a Phase Dist slot's LOAD can browse, search and load its voices.",
+                          ps.removeFromTop (34), juce::Justification::topLeft, 2, 1.0f);
+        const auto pField = pdFolderArea.toFloat();
+        g.setColour (theme::panel);
+        g.fillRoundedRectangle (pField, pField.getHeight() * 0.5f);
+        g.setColour (theme::panelBorder.darker (0.05f));
+        g.drawRoundedRectangle (pField, pField.getHeight() * 0.5f, 1.0f);
+        const auto pDir = pdLib->folder();
+        const bool noPd = pDir == juce::File {};
+        g.setColour (noPd ? theme::textMuted : pDir.isDirectory() ? theme::textStrong : juce::Colour (0xffe5484d));
+        g.setFont (theme::font (12.5f, ! noPd));
+        g.drawFittedText (noPd ? juce::String ("No folder chosen") : pDir.getFullPathName(), pdFolderArea.reduced (16, 0),
+                          juce::Justification::centredLeft, 1, 0.7f);
+        g.setColour (pdLib->hasFolder() || noPd ? theme::textMuted : juce::Colour (0xffe5484d));
+        g.setFont (theme::font (12.0f));
+        g.drawText (pdLib->status(), pdStatusArea, juce::Justification::centredLeft);
     }
 
     void resized() override
@@ -637,6 +680,18 @@ public:
         chooseSamples.setBounds (sRow.removeFromRight (120));
         sRow.removeFromRight (10);
         sampleFolderArea = sRow;
+
+        b.removeFromTop (14);
+        pdArea = b.removeFromTop (140);
+        auto ps = pdArea.reduced (18, 14);
+        ps.removeFromTop (22 + 4 + 34 + 4);
+        auto pRow = ps.removeFromTop (34);
+        rescanPd.setBounds (pRow.removeFromRight (96));
+        pRow.removeFromRight (8);
+        choosePd.setBounds (pRow.removeFromRight (120));
+        pRow.removeFromRight (10);
+        pdFolderArea = pRow;
+        pdStatusArea = ps.removeFromTop (20);
     }
 
 private:
@@ -664,6 +719,23 @@ private:
     {
         if (lib->isScanning())
             repaint (statusArea);
+        if (pdLib->isScanning())
+            repaint (pdStatusArea);
+    }
+    void choosePdFolder()
+    {
+        const auto current = pdLib->folder();
+        chooser = std::make_unique<juce::FileChooser> ("Choose your phase distortion library folder",
+                                                       current.isDirectory() ? current : juce::File::getSpecialLocation (juce::File::userDocumentsDirectory));
+        juce::Component::SafePointer<SettingsPanel> safe (this);
+        chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories, [safe] (const juce::FileChooser& fc)
+        {
+            if (safe == nullptr)
+                return;
+            if (const auto f = fc.getResult(); f.isDirectory())
+                safe->pdLib->setFolder (f);
+            safe->repaint();
+        });
     }
     void updateCounts()
     {
@@ -692,6 +764,10 @@ private:
     PillButton choose { "Choose...", dxAccent, true }, rescan { "Rescan", dxAccent, false };
     const juce::Colour sampleAccent { 0xff2bb5a0 };
     PillButton chooseSamples { "Choose...", sampleAccent, true }, clearSamples { "Clear", sampleAccent, false };
+    juce::SharedResourcePointer<PdLibrary> pdLib;
+    const juce::Colour pdAccent { 0xffd9752b };
+    PillButton choosePd { "Choose...", pdAccent, true }, rescanPd { "Rescan", pdAccent, false };
+    juce::Rectangle<int> pdArea, pdFolderArea, pdStatusArea;
     juce::ToggleButton fit { "Fit the amp envelope when loading a voice" }, audition { "Audition voices as you browse" };
     std::unique_ptr<juce::FileChooser> chooser;
     std::array<int, DxLibrary::kNumCategories> counts {};
@@ -1504,7 +1580,7 @@ void showSettings (juce::Component& from)
     if (host == nullptr)
         host = from.findParentComponentOfClass<OverlayHost>();
     if (host != nullptr)
-        host->showOverlay (std::make_unique<Overlay> (std::make_unique<SettingsPanel>(), 640, 562));
+        host->showOverlay (std::make_unique<Overlay> (std::make_unique<SettingsPanel>(), 640, 716));
 }
 
 void showDxBrowser (juce::Component& from, ModerProcessor& p, int slotKey)

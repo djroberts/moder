@@ -222,6 +222,7 @@ void Voice::applyTarget(int t, const ModTarget& target, float offset, const Voic
         case ModParam::SlotPhysBody: r.phys.body = mod(r.phys.body); break;
         case ModParam::SlotPhysTension: r.phys.tension = mod(r.phys.tension); break;
         case ModParam::SlotPhysSpread: r.phys.spread = mod(r.phys.spread); break;
+        case ModParam::SlotPdWarp: r.pdWarp = mod(r.pdWarp); break;
         case ModParam::SlotFmLevel1:
         case ModParam::SlotFmLevel2:
         case ModParam::SlotFmLevel3:
@@ -252,7 +253,11 @@ void Voice::applyTarget(int t, const ModTarget& target, float offset, const Voic
         }
         auto& ins = insertCopy(target.a, target.b, params);
         switch (target.param) {
-        case ModParam::InsCutoff: ins.filter.cutoff = mod(ins.filter.cutoff); break;
+        case ModParam::InsCutoff: { // as an octave offset: the filter glides knob moves, not modulation
+            const float base = std::max(ins.filter.cutoff, 10.0f);
+            ins.filter.cutoffModOct = std::log2(mod(base) / base);
+            break;
+        }
         case ModParam::InsRes: ins.filter.res = mod(ins.filter.res); break;
         case ModParam::InsDrive: ins.filter.drive = mod(ins.filter.drive); break;
         case ModParam::InsKeyTrack: ins.filter.keyTrack = mod(ins.filter.keyTrack); break;
@@ -1128,6 +1133,8 @@ void Synth::render(float* const* channels, int numChannels, int startSample, int
                 r.vcoRingHz = slot.vco64Settings.ringHz;
                 r.physical = slot.physical ? &slot.physicalSettings : nullptr;
                 r.phys = slot.physicalSettings.macros();
+                r.pd = slot.pd ? &slot.pdSettings : nullptr;
+                r.pdWarp = slot.pdWarp;
                 r.multisample = slot.multisample;
                 r.playheads = slot.playheads;
                 r.spectral = slot.spectral;
